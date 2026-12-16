@@ -1,0 +1,28 @@
+<!-- START BLOCK: page_404 -->
+    <div class="page">
+        404 - page not found
+    </div>
+<!-- END BLOCK: page_404 -->
+
+<!-- START BLOCK: page_500 -->
+    <div class="page">
+        <div class="error_msg visible">{msg}</div>
+    </div>
+<!-- END BLOCK: page_500 -->
+
+<!-- START BLOCK: page -->
+    <div class="topbar">
+        <div class="topbar_title">{topbar_title}</div>
+        <!-- START BLOCK: logout_btn -->
+            <div class="topbar_user">{user_name}</div>
+            <a class="btn btn_small btn_gray" onclick="ui.pushUiEvent('logout', {}, 'login')">Выход</a>
+        <!-- END BLOCK: logout_btn -->
+    </div>
+
+    <div class="page_content">
+        <!-- START BLOCK: module_html -->
+            {html}
+        <!-- END BLOCK: module_html -->
+    </div>
+
+<!-- END BLOCK: page -->

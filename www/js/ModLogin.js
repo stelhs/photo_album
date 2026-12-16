@@ -1,0 +1,67 @@
+import { ModuleBase } from './ModuleBase.js'
+import { Ui } from './Ui.js'
+
+
+export class ModLogin extends ModuleBase {
+    constructor(ui) {
+        super(ui, 'login');
+    }
+
+    async html(args) {
+        const tpl = this.ui.tplOpen('mod_login.html')
+        tpl.assign()
+        return tpl.result()
+    }
+
+    async onLoginBtn() {
+        let login = $$('login_input').value
+        let password = $$('password_input').value
+        try {
+            const resp = await this.ui.requestPost('/api/login',
+                                                  {'login': login,
+                                                   'password': password})
+            this.ui.userInfo = resp['userInfo']
+        } catch (err) {
+            switch(true) {
+            case err instanceof Ui.NetworkError:
+                switch (err.errCode) {
+                case 'userCredentialsErr':
+                    this.errorMsgShow("Неверный логин или пароль")
+                    break;
+                default:
+                    this.errorMsgShow(err)
+                }
+                return;
+            default: throw err;
+            }
+        }
+        this.ui.redirect("album_list")
+    }
+
+    async onLogoutBtn() {
+        try {
+            await this.ui.requestGet('/api/logout')
+        } catch (err) {
+        }
+        this.ui.userInfo = null
+        this.ui.redirect("login")
+    }
+
+    errorMsgShow(msg) {
+        const loginDiv = $$('login_error')
+        const msgBoxDiv = $$('login_error_msg_box')
+        msgBoxDiv.innerHTML = escapeHtml(msg)
+        loginDiv.className = 'error_msg visible'
+    }
+
+    uiEventHandler(evType, evData={}) {
+        switch (evType) {
+        case 'loginBtn':
+            return this.onLoginBtn()
+        case 'logout':
+            return this.onLogoutBtn()
+        }
+    }
+
+    eventHandler(type, data) {}
+}

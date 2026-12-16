@@ -1,0 +1,17 @@
+<div class="page page_narrow">
+    <div class="login_box">
+        <h1>Фотоальбом</h1>
+        <div class="field">
+            <label for="login_input">Логин</label>
+            <input type="text" class="input_text" id="login_input" autocomplete="username">
+        </div>
+        <div class="field">
+            <label for="password_input">Пароль</label>
+            <input type="password" class="input_text" id="password_input" autocomplete="current-password">
+        </div>
+        <a class="btn btn_block" onclick="ui.pushUiEvent('loginBtn', {}, 'login')">Войти</a>
+        <div class="error_msg" id="login_error">
+            <span id="login_error_msg_box"></span>
+        </div>
+    </div>
+</div>

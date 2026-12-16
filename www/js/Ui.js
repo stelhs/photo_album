@@ -1,0 +1,261 @@
+import { StrontiumTpl } from './StrontiumTpl.js'
+import { ModuleBase } from './ModuleBase.js'
+import { ModLogin } from './ModLogin.js'
+import { ModAlbumList } from './ModAlbumList.js'
+import { ModAlbum } from './ModAlbum.js'
+
+export class Ui {
+    static Error = class extends Error {}
+    static ModuleNotRegistred = class extends Ui.Error {}
+    static AuthError = class extends Ui.Error {}
+    static NetworkError = class extends Ui.Error {
+        constructor(msg, errCode=null) {
+            super(msg);
+            this.errCode = errCode;
+        }
+    }
+
+    constructor() {
+        this.templates = {}
+        this.divMainContent = $$('mainContent')
+        this.userInfo = null
+        this.modules = [new ModLogin(this), new ModAlbumList(this),
+                        new ModAlbum(this)]
+    }
+
+    async init() {
+        await this.obtainSetup();
+        window.addEventListener('hashchange', () => this.render())
+        this.render()
+    }
+
+    urlParse() {
+        let url = window.location.hash
+        if (url.startsWith('#'))
+            url = url.slice(1)
+
+        let [moduleName, queryString] = url.split('?')
+        const args = {}
+
+        if (queryString) {
+            const urlParams = new URLSearchParams(queryString)
+            for (const [key, value] of urlParams.entries())
+                args[key] = value
+        }
+
+        if (!moduleName)
+            moduleName = "album_list"
+
+        let mod = null
+        try {
+            mod = this.moduleByName(moduleName)
+        } catch (err) {
+            switch(true) {
+            case err instanceof Ui.ModuleNotRegistred:
+                break;
+            default: throw err;
+            }
+        }
+
+        return [mod, args]
+    }
+
+    async render() {
+        const [module, args] = this.urlParse()
+        this.currentArgs = args
+        const tpl = this.tplOpen('body.html')
+
+        if (!module) {
+            tpl.assign('page_404')
+            this.contentSet(tpl.result())
+            return
+        }
+
+        try {
+            if (module.name() == 'login') {
+                const html = await module.html(args)
+                tpl.assign('page', {'topbar_title': 'Фотоальбом'})
+                tpl.assign('module_html', {'html': html})
+                this.contentSet(tpl.result())
+                return
+            }
+
+            if (!this.userInfo)
+                this.userInfo = await this.obtainUserInfo()
+
+            const html = await module.html(args)
+            tpl.assign('page', {'topbar_title': escapeHtml(module.menuName() || '')})
+            tpl.assign('logout_btn', {'user_name': escapeHtml(this.userInfo.name)})
+            tpl.assign('module_html', {'html': html})
+            this.contentSet(tpl.result())
+        } catch (err) {
+            switch(true) {
+            case err instanceof Ui.AuthError:
+                this.userInfo = null
+                this.redirect("login")
+                break;
+            case err instanceof Ui.Error:
+            case err instanceof ModuleBase.Error:
+                tpl.assign('page_500', {'msg': escapeHtml(err)})
+                this.contentSet(tpl.result())
+                return
+            default:
+                throw err;
+            }
+        }
+    }
+
+    moduleByName(name) {
+        for (var mod of this.modules) {
+            if (mod.name() == name)
+                return mod
+        }
+        throw new Ui.ModuleNotRegistred(sprintf("Module %s is not registred", name))
+    }
+
+    async pushUiEvent(evType, evData={}, moduleName=null) {
+        if (moduleName) {
+            let mod = this.moduleByName(moduleName)
+            return mod.uiEventHandler(evType, evData)
+        }
+        let [module, args] = this.urlParse()
+        module.uiEventHandler(evType, evData, args)
+    }
+
+    async request(url, opts={}) {
+        let resp = null
+        try {
+            resp = await fetch(url, opts)
+        } catch (err) {
+            throw new Ui.NetworkError(sprintf("Can't fetch %s", url))
+        }
+
+        let data = null
+        try {
+            data = await resp.json()
+        } catch (err) {
+            throw new Ui.NetworkError(sprintf('%s request error: %s', url, resp.statusText))
+        }
+
+        if (!('status' in data))
+            throw new Ui.NetworkError("field 'status' is absent")
+
+        if (data['status'] != 'ok') {
+            let reason = 'unknown'
+            let errCode = ''
+            if ('reason' in data)
+                reason = data['reason']
+            if ('errCode' in data)
+                errCode = data['errCode']
+            if (errCode == "authErr")
+                throw new Ui.AuthError("Autentification error")
+            throw new Ui.NetworkError(sprintf("error responce: %s", reason), errCode)
+        }
+        return data
+    }
+
+    async requestGet(url, params={}) {
+        if (Object.keys(params).length) {
+            const urlParams = new URLSearchParams(params)
+            url += sprintf("?%s", urlParams)
+        }
+        return this.request(url, {credentials: 'same-origin'})
+    }
+
+    async requestPost(url, params={}) {
+        return this.request(url, {method: 'POST',
+                                  credentials: 'same-origin',
+                                  headers: {'Content-Type': 'application/json'},
+                                  body: JSON.stringify(params)})
+    }
+
+    async requestDelete(url, params={}) {
+        return this.request(url, {method: 'DELETE',
+                                  credentials: 'same-origin'})
+    }
+
+    // upload photo by raw body (not multipart). Progress is available
+    // because fetch doesn't report upload progress, XMLHttpRequest does.
+    uploadPhoto(url, file, onProgress) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest()
+            xhr.open('POST', url, true)
+            xhr.withCredentials = true
+            xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+            if (xhr.upload && onProgress) {
+                xhr.upload.onprogress = (e) => {
+                    if (e.lengthComputable)
+                        onProgress(e.loaded / e.total)
+                }
+            }
+            xhr.onload = () => {
+                let data = null
+                try {
+                    data = JSON.parse(xhr.responseText)
+                } catch (err) {
+                    reject(new Ui.NetworkError(sprintf('upload error: %s', xhr.statusText)))
+                    return
+                }
+                if (data['status'] == 'ok') {
+                    resolve(data)
+                    return
+                }
+                const errCode = data['errCode'] || ''
+                const reason = data['reason'] || 'unknown error'
+                if (errCode == 'authErr')
+                    reject(new Ui.AuthError(reason))
+                else
+                    reject(new Ui.NetworkError(reason, errCode))
+            }
+            xhr.onerror = () => {
+                reject(new Ui.NetworkError('upload network error'))
+            }
+            xhr.send(file)
+        })
+    }
+
+    async obtainSetup() {
+        while (1) {
+            try {
+                const resp = await this.requestGet('/api/setup')
+                this.templates = resp['templates']
+                return
+            } catch (err) {
+                switch(true) {
+                case err instanceof Ui.NetworkError:
+                    console.error(sprintf("Can't obtain configs: %s", err))
+                    await sleep(1000)
+                    continue;
+                default:
+                    throw err;
+                }
+            }
+        }
+    }
+
+    async obtainUserInfo() {
+        const resp = await this.requestGet('/api/user')
+        return resp['userInfo']
+    }
+
+    redirect(url) {
+        window.location.hash = "#" + url
+    }
+
+    contentSet(html) {
+        this.divMainContent.innerHTML = html
+    }
+
+    tplOpen(fName, marks={}) {
+        if (!(fName in this.templates))
+            throw new Ui.Error(sprintf('Template %s is not defined', fName))
+        return new StrontiumTpl(this.templates[fName], marks)
+    }
+}
+
+
+window.addEventListener('load', ()=>{
+    const ui = new Ui()
+    window.ui = ui
+    ui.init()
+})
