@@ -2,7 +2,10 @@ import { StrontiumTpl } from './StrontiumTpl.js'
 import { ModuleBase } from './ModuleBase.js'
 import { ModLogin } from './ModLogin.js'
 import { ModAlbumList } from './ModAlbumList.js'
-import { ModAlbum } from './ModAlbum.js'
+import { ModFolder } from './ModFolder.js'
+import { ModSearch } from './ModSearch.js'
+import { ModTree } from './ModTree.js'
+import { ModStatus } from './ModStatus.js'
 
 export class Ui {
     static Error = class extends Error {}
@@ -20,7 +23,8 @@ export class Ui {
         this.divMainContent = $$('mainContent')
         this.userInfo = null
         this.modules = [new ModLogin(this), new ModAlbumList(this),
-                        new ModAlbum(this)]
+                        new ModFolder(this), new ModSearch(this),
+                        new ModTree(this), new ModStatus(this)]
     }
 
     async init() {
@@ -84,8 +88,10 @@ export class Ui {
                 this.userInfo = await this.obtainUserInfo()
 
             const html = await module.html(args)
-            tpl.assign('page', {'topbar_title': escapeHtml(module.menuName() || '')})
-            tpl.assign('logout_btn', {'user_name': escapeHtml(this.userInfo.name)})
+            tpl.assign('page',
+                       {'topbar_title': escapeHtml(module.menuName() || '')})
+            tpl.assign('logout_btn',
+                       {'user_name': escapeHtml(this.userInfo.name)})
             tpl.assign('module_html', {'html': html})
             this.contentSet(tpl.result())
         } catch (err) {
@@ -110,7 +116,8 @@ export class Ui {
             if (mod.name() == name)
                 return mod
         }
-        throw new Ui.ModuleNotRegistred(sprintf("Module %s is not registred", name))
+        throw new Ui.ModuleNotRegistred(
+            sprintf("Module %s is not registred", name))
     }
 
     async pushUiEvent(evType, evData={}, moduleName=null) {
@@ -134,7 +141,8 @@ export class Ui {
         try {
             data = await resp.json()
         } catch (err) {
-            throw new Ui.NetworkError(sprintf('%s request error: %s', url, resp.statusText))
+            throw new Ui.NetworkError(
+                sprintf('%s request error: %s', url, resp.statusText))
         }
 
         if (!('status' in data))
@@ -149,7 +157,8 @@ export class Ui {
                 errCode = data['errCode']
             if (errCode == "authErr")
                 throw new Ui.AuthError("Autentification error")
-            throw new Ui.NetworkError(sprintf("error responce: %s", reason), errCode)
+            throw new Ui.NetworkError(sprintf("error responce: %s", reason),
+                                      errCode)
         }
         return data
     }
@@ -181,7 +190,8 @@ export class Ui {
             const xhr = new XMLHttpRequest()
             xhr.open('POST', url, true)
             xhr.withCredentials = true
-            xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+            xhr.setRequestHeader('Content-Type',
+                                 file.type || 'application/octet-stream')
             if (xhr.upload && onProgress) {
                 xhr.upload.onprogress = (e) => {
                     if (e.lengthComputable)
@@ -193,7 +203,8 @@ export class Ui {
                 try {
                     data = JSON.parse(xhr.responseText)
                 } catch (err) {
-                    reject(new Ui.NetworkError(sprintf('upload error: %s', xhr.statusText)))
+                    reject(new Ui.NetworkError(
+                        sprintf('upload error: %s', xhr.statusText)))
                     return
                 }
                 if (data['status'] == 'ok') {
@@ -244,6 +255,32 @@ export class Ui {
 
     contentSet(html) {
         this.divMainContent.innerHTML = html
+        this.topbarBind()
+    }
+
+    topbarBind() {
+        const input = $$('top_search_input')
+        if (!input)
+            return
+        const [module, args] = this.urlParse()
+        if (module && module.name() == 'search')
+            input.value = args['q'] || ''
+        input.addEventListener('keydown', (e) => {
+            if (e.key == 'Enter') {
+                e.preventDefault()
+                this.searchSubmit()
+            }
+        })
+    }
+
+    searchSubmit() {
+        const input = $$('top_search_input')
+        const q = input ? input.value.trim() : ''
+        const link = q ? mklink('search', {'q': q}) : mklink('search')
+        if (window.location.hash == link)
+            this.render()
+        else
+            window.location.hash = link
     }
 
     tplOpen(fName, marks={}) {

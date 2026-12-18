@@ -1,0 +1,31 @@
+<div class="page">
+    <div class="toolbar">
+        <a class="btn" id="status_actualize"
+           onclick="ui.pushUiEvent('runActualize')">Актуализировать</a>
+        <a class="btn" id="status_sync"
+           onclick="ui.pushUiEvent('runSync')">Синхронизировать</a>
+        <a class="btn btn_small btn_gray" id="status_restore"
+           onclick="ui.pushUiEvent('runRestore')">Восстановить ссылки</a>
+    </div>
+    <div class="error_msg" id="status_error"></div>
+
+    <div class="status_block">
+        <div class="section_title">Текущая операция</div>
+        <div id="status_task"></div>
+    </div>
+
+    <div class="status_block">
+        <div class="section_title">Последняя синхронизация</div>
+        <div id="status_sync_block"></div>
+    </div>
+
+    <div class="status_block">
+        <div class="section_title">Хранилище</div>
+        <div id="status_summary"></div>
+    </div>
+
+    <div class="status_block">
+        <div class="section_title">Предупреждения</div>
+        <div id="status_warnings"></div>
+    </div>
+</div>

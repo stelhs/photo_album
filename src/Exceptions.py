@@ -10,6 +10,10 @@ class AlbumAlreadyExisted(AlbumError):
     pass
 
 
+class FolderNotFound(AppError):
+    pass
+
+
 class PhotoError(AppError):
     pass
 class PhotoNotFound(PhotoError):
@@ -24,8 +28,27 @@ class StorageError(AppError):
     pass
 
 
+class BlobError(AppError):
+    pass
+
+
+class SyncError(AppError):
+    pass
+
+
+class StatusBusy(AppError):
+    pass
+
+
 class UserNotRegistredError(AppError):
     pass
 
 class UserNotAuthorized(AppError):
+    pass
+
+
+class TreeError(AppError):
+    pass
+
+class TreeNodeNotFound(TreeError):
     pass

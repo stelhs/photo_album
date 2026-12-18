@@ -2,8 +2,9 @@ import PhotoSwipeLightbox from '../vendor/photoswipe/photoswipe-lightbox.esm.js'
 import PhotoSwipe from '../vendor/photoswipe/photoswipe.esm.js'
 
 
-// PhotoSwipe берёт размеры из layout viewport (document.documentElement.clientWidth
-// и window.innerHeight). Но телефон может показывать страницу в масштабе: режим
+// PhotoSwipe берёт размеры из layout viewport
+// (document.documentElement.clientWidth и window.innerHeight). Но телефон
+// может показывать страницу в масштабе: режим
 // «Версия для ПК» или приближение двумя пальцами. Тогда видимая область — это
 // visual viewport, а не layout viewport: слайды разъезжаются, листание не
 // работает. Поэтому просмотрщик подгоняется под visual viewport.
@@ -72,6 +73,7 @@ export function lightboxOpen(gallery, onRegister=null) {
     lightbox.addFilter('domItemData', (itemData, element, linkEl) => {
         if (linkEl && linkEl.dataset) {
             itemData.caption = linkEl.dataset.pswpCaption || ''
+            itemData.pswpTags = linkEl.dataset.pswpTags || ''
             itemData.photoName = linkEl.dataset.photoName || ''
         }
         return itemData
@@ -127,8 +129,18 @@ export function registerCaption(lightbox, pswp) {
             const update = () => {
                 const data = pswp.currSlide ? pswp.currSlide.data : null
                 const caption = data && data.caption ? data.caption : ''
-                el.innerHTML = escapeHtml(caption).split('\n').join('<br>')
-                el.style.display = caption ? 'block' : 'none'
+                const tags = data && data.pswpTags ? data.pswpTags : ''
+                let html = ''
+                if (caption)
+                    html += escapeHtml(caption).split('\n').join('<br>')
+                if (tags) {
+                    if (html)
+                        html += '<br>'
+                    html += '<span class="pswp__tags">' +
+                            escapeHtml(tags) + '</span>'
+                }
+                el.innerHTML = html
+                el.style.display = (caption || tags) ? 'block' : 'none'
             }
             pswp.on('change', update)
             update()
@@ -139,15 +151,19 @@ export function registerCaption(lightbox, pswp) {
 
 const ICON_STYLE = 'width: 24px; height: 24px; display: block;'
 
-const DOWNLOAD_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"' +
+const DOWNLOAD_ICON =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"' +
     ' fill="none" stroke="currentColor" stroke-width="2"' +
-    ' stroke-linecap="round" stroke-linejoin="round" style="' + ICON_STYLE + '">' +
+    ' stroke-linecap="round" stroke-linejoin="round" style="' +
+    ICON_STYLE + '">' +
     '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/>' +
     '<path d="M4 20h16"/></svg>'
 
-const SHARE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"' +
+const SHARE_ICON =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"' +
     ' fill="none" stroke="currentColor" stroke-width="2"' +
-    ' stroke-linecap="round" stroke-linejoin="round" style="' + ICON_STYLE + '">' +
+    ' stroke-linecap="round" stroke-linejoin="round" style="' +
+    ICON_STYLE + '">' +
     '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/>' +
     '<circle cx="18" cy="19" r="3"/>' +
     '<path d="M8.6 13.5l6.8 4"/><path d="M15.4 6.5l-6.8 4"/></svg>'
@@ -315,7 +331,8 @@ async function shareCurrentPhoto(pswp) {
     }
 
     // 2. Буфер обмена: копируем саму картинку (нужен HTTPS/localhost)
-    if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
+    if (navigator.clipboard && navigator.clipboard.write &&
+            window.ClipboardItem) {
         try {
             const png = await blobToPng(blob)
             await navigator.clipboard.write([

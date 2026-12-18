@@ -1,6 +1,7 @@
 import os
 from HttpServer import *
 from Exceptions import *
+from Albums_Blobs import AlbumsBlobs
 
 
 class UiHttpHandlers():
@@ -17,23 +18,38 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("GET", "/api/logout", s.logout)
         s.httpServer.setReqHandler("GET", "/api/user", s.user)
 
-        s.httpServer.setReqHandler("GET", "/api/albums", s.albumsList)
-        s.httpServer.setReqHandler("GET", "/api/search", s.search)
-        s.httpServer.setReqHandler("POST", "/api/album", s.albumCreate)
-        s.httpServer.setReqHandler("GET", "/api/album/{albumId}", s.albumGet)
-        s.httpServer.setReqHandler("POST", "/api/album/{albumId}", s.albumUpdate)
-        s.httpServer.setReqHandler("DELETE", "/api/album/{albumId}", s.albumDelete)
+        s.httpServer.setReqHandler("GET", "/api/folders", s.foldersList)
+        s.httpServer.setReqHandler("GET", "/api/folder", s.folder)
+        s.httpServer.setReqHandler("POST", "/api/folder", s.folderCreate)
+        s.httpServer.setReqHandler("POST", "/api/folder/update", s.folderUpdate)
+        s.httpServer.setReqHandler("POST", "/api/folder/delete", s.folderDelete)
+        s.httpServer.setReqHandler("POST", "/api/folder/date", s.folderDate)
+        s.httpServer.setReqHandler("POST", "/api/folder/share", s.folderShare)
 
-        s.httpServer.setReqHandler("POST", "/api/album/{albumId}/photo", s.photoUpload,
+        s.httpServer.setReqHandler("POST", "/api/folder/photo", s.photoUpload,
                                    errLog=True)
-        s.httpServer.setReqHandler("GET", "/api/album/{albumId}/photo/{photoId}",
-                                   s.photoGet, retJson=False)
-        s.httpServer.setReqHandler("POST", "/api/album/{albumId}/photo/{photoId}",
-                                   s.photoUpdate)
-        s.httpServer.setReqHandler("DELETE", "/api/album/{albumId}/photo/{photoId}",
+        s.httpServer.setReqHandler("POST", "/api/folder/photo/delete",
                                    s.photoDelete)
+        s.httpServer.setReqHandler("POST", "/api/folder/photos/copy",
+                                   s.photosCopy)
+        s.httpServer.setReqHandler("POST", "/api/folder/photos/move",
+                                   s.photosMove)
 
-        s.httpServer.setReqHandler("POST", "/api/album/{albumId}/share", s.albumShare)
+        s.httpServer.setReqHandler("GET", "/api/photo/{hash}", s.photo,
+                                   retJson=False)
+        s.httpServer.setReqHandler("GET", "/api/photo/{hash}/folders",
+                                   s.photoFolders)
+        s.httpServer.setReqHandler("POST", "/api/photo/update", s.photoUpdate)
+        s.httpServer.setReqHandler("POST", "/api/photos/tags", s.photosTags)
+
+        s.httpServer.setReqHandler("GET", "/api/search", s.search)
+
+        s.httpServer.setReqHandler("GET", "/api/status", s.status)
+        s.httpServer.setReqHandler("POST", "/api/status/actualize",
+                                   s.statusActualize)
+        s.httpServer.setReqHandler("POST", "/api/status/sync", s.statusSync)
+        s.httpServer.setReqHandler("POST", "/api/status/restore",
+                                   s.statusRestore)
 
 
     def userByConn(s, conn):
@@ -43,7 +59,8 @@ class UiHttpHandlers():
             user.touch()
             return user
         except HttpConnectionCookieError:
-            raise HttpHandlerError("User authCode not found in cookies", "authErr")
+            raise HttpHandlerError("User authCode not found in cookies",
+                                   "authErr")
         except UserNotAuthorized:
             raise HttpHandlerError("User authCode incorrect", "authErr")
 
@@ -98,20 +115,252 @@ class UiHttpHandlers():
         return {"userInfo": user.publicInfo()}
 
 
-    def albumsList(s, args, conn):
-        user = s.userByConn(conn)
-        query = args.get('q', '')
-        try:
-            limit = int(args.get('limit', 200))
-            offset = int(args.get('offset', 0))
-        except ValueError:
-            raise HttpHandlerError("limit/offset must be integer")
-        limit = max(1, min(limit, 1000))
-        albums, total = s.albums.search(query, limit, offset)
-        return {'albums': [a.publicDict(photos=False) for a in albums],
-                'total': total,
-                'query': query}
+    # ----- folders -----
 
+    def foldersList(s, args, conn):
+        user = s.userByConn(conn)
+        return {'folders': s.albums.foldersList()}
+
+
+    def folder(s, args, conn):
+        user = s.userByConn(conn)
+        path = s.albums.normalizePath(args.get('path', ''))
+        if not path:
+            folders = [s.albums.folderBrief(folder)
+                       for folder in s.albums.rootFolders()]
+            return {'folder': {'path': '', 'parentPath': None,
+                               'name': 'Все папки',
+                               'displayPath': '/', 'description': '',
+                               'tags': [],
+                               'shareToken': None, 'photoCount': 0,
+                               'childCount': len(folders), 'folders': folders,
+                               'photos': []}}
+        try:
+            folder = s.albums.folderByPath(path)
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        return {'folder': s.albums.folderDict(folder)}
+
+
+    def folderCreate(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        try:
+            folder = s.albums.createFolder(data.get('parentPath', ''),
+                                           data.get('name', ''),
+                                           data.get('description', ''),
+                                           data.get('tags', []))
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except AlbumError as e:
+            raise HttpHandlerError(e)
+        return {'folder': s.albums.folderBrief(folder),
+                'path': folder.path()}
+
+
+    def folderUpdate(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        path = data.get('path', args.get('path', ''))
+        name = data['name'] if 'name' in data else None
+        description = data['description'] if 'description' in data else None
+        tags = data['tags'] if 'tags' in data else None
+        parentPath = data.get('parentPath') if 'parentPath' in data else None
+        try:
+            folder = s.albums.folderByPath(path)
+            oldPath = folder.path()
+            folder = s.albums.updateFolder(path, name=name,
+                                           description=description,
+                                           tags=tags,
+                                           parentPath=parentPath)
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except AlbumError as e:
+            raise HttpHandlerError(e)
+        return {'folder': s.albums.folderDict(folder),
+                'path': folder.path(),
+                'moved': folder.path() != oldPath}
+
+
+    def folderDelete(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        try:
+            s.albums.deleteFolder(data.get('path', ''))
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except AlbumError as e:
+            raise HttpHandlerError(e)
+        return {}
+
+
+    def folderDate(s, args, conn):
+        user = s.userByConn(conn)
+        try:
+            folder = s.albums.createDateFolder()
+        except AlbumError as e:
+            raise HttpHandlerError(e)
+        return {'folder': s.albums.folderBrief(folder),
+                'path': folder.path()}
+
+
+    def folderShare(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        enable = bool(data.get('enable', True))
+        path = data.get('path', '')
+        try:
+            if enable:
+                token = s.albums.shareEnable(path)
+            else:
+                s.albums.shareDisable(path)
+                token = None
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        return {'shareToken': token,
+                'link': ('/s/%s' % token) if token else None}
+
+
+    # ----- photos -----
+
+    def photoUpload(s, args, conn):
+        user = s.userByConn(conn)
+        path = args.get('path', '')
+        name = args.get('name', 'photo.jpg')
+        try:
+            mime = conn.header('Content-Type').split(';')[0].strip()
+        except HttpConnectionHeaderError:
+            mime = ''
+        if not mime or mime == 'application/json':
+            mime = 'application/octet-stream'
+        try:
+            photo = s.albums.uploadPhoto(path, name, conn.bodyBytes(), mime)
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except UploadError as e:
+            raise HttpHandlerError(e)
+        except PhotoError as e:
+            raise HttpHandlerError(e)
+        except Exception as e:
+            s.pa.log.err("photo upload error: %s" % e)
+            raise HttpHandlerError("can't save photo: %s" % e)
+        return {'photo': photo}
+
+
+    def photo(s, args, conn):
+        try:
+            user = s.userByConn(conn)
+        except HttpHandlerError:
+            # photos are displayed by <img>, browser can't show json error.
+            # Send 404 instead of json body with 200 status.
+            raise HttpHandlerError("Authorization required", "authErr")
+        hash = str(args.get('hash', ''))
+        if not AlbumsBlobs.HASH_RE.match(hash):
+            raise HttpHandlerError("photo is not found", "notFound")
+        path = None
+        mime = None
+        if args.get('size') == 'thumb' and s.albums.blobs.ensureThumb(hash):
+            path = s.albums.blobs.thumbPath(hash)
+            mime = 'image/jpeg'
+        else:
+            path = s.albums.blobs.blobPathByHash(hash)
+            if path:
+                ext = os.path.splitext(path)[1].lstrip('.')
+                mime = (s.albums.blobs.meta(hash).get('mime') or
+                        s.albums.blobs.mimeByExt(ext))
+        if not path:
+            raise HttpHandlerError("photo is not found", "notFound")
+        try:
+            data = fileGetBinary(path)
+        except FileError as e:
+            raise HttpHandlerError(e, "notFound")
+        return Response(data, mime)
+
+
+    def photoFolders(s, args, conn):
+        user = s.userByConn(conn)
+        hash = str(args.get('hash', ''))
+        if not AlbumsBlobs.HASH_RE.match(hash):
+            raise HttpHandlerError("photo is not found", "notFound")
+        return {'folders': s.albums.photoFolders(hash)}
+
+
+    def photoUpdate(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        hash = data.get('hash', '')
+        try:
+            meta = s.albums.updatePhotoMeta(
+                hash,
+                description=(data['description']
+                             if 'description' in data else None),
+                tags=data['tags'] if 'tags' in data else None,
+                origName=data['origName'] if 'origName' in data else None)
+        except PhotoNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except PhotoError as e:
+            raise HttpHandlerError(e)
+        return {'hash': hash, 'photo': meta}
+
+
+    def photosTags(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        try:
+            rows = s.albums.setPhotosTags(data.get('hashes', []),
+                                          data.get('tags', []))
+        except PhotoError as e:
+            raise HttpHandlerError(e)
+        return {'updated': len(rows)}
+
+
+    def photoDelete(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        try:
+            s.albums.deleteLink(data.get('path', ''), data.get('linkName', ''))
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except PhotoNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except PhotoError as e:
+            raise HttpHandlerError(e)
+        return {}
+
+
+    def photosCopy(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        try:
+            result = s.albums.copyPhotos(data.get('path', ''),
+                                         data.get('targetPath', ''),
+                                         data.get('linkNames', []))
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except PhotoNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except PhotoError as e:
+            raise HttpHandlerError(e)
+        return result
+
+
+    def photosMove(s, args, conn):
+        user = s.userByConn(conn)
+        data = conn.bodyJson()
+        try:
+            result = s.albums.movePhotos(data.get('path', ''),
+                                         data.get('targetPath', ''),
+                                         data.get('linkNames', []))
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except PhotoNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except PhotoError as e:
+            raise HttpHandlerError(e)
+        return result
+
+
+    # ----- search -----
 
     def search(s, args, conn):
         user = s.userByConn(conn)
@@ -122,162 +371,38 @@ class UiHttpHandlers():
         except ValueError:
             raise HttpHandlerError("limit/offset must be integer")
         limit = max(1, min(limit, 1000))
-        albums, albumsTotal = s.albums.search(query, limit, offset)
-        photos, photosTotal = s.albums.searchPhotos(query, limit, offset)
-        photoRows = []
-        for album, photo in photos:
-            row = album.photoDict(photo)
-            row['albumId'] = album.id()
-            row['albumTitle'] = album.title()
-            photoRows.append(row)
-        return {'albums': [a.publicDict(photos=False) for a in albums],
-                'photos': photoRows,
-                'total': albumsTotal + photosTotal,
-                'albumsTotal': albumsTotal,
-                'photosTotal': photosTotal,
-                'query': query}
+        return s.albums.search(query, limit, offset)
 
 
-    def albumCreate(s, args, conn):
+    # ----- status -----
+
+    def status(s, args, conn):
         user = s.userByConn(conn)
-        data = conn.bodyJson()
-        title = data.get('title', '')
-        try:
-            album = s.albums.create(title,
-                                    data.get('description', ''),
-                                    data.get('tags', ''))
-        except AlbumAlreadyExisted as e:
-            raise HttpHandlerError(e, "albumAlreadyExisted")
-        except AlbumError as e:
-            raise HttpHandlerError(e)
-        return {'album': album.publicDict(photos=True)}
+        return s.pa.status.state()
 
 
-    def albumGet(s, args, conn):
+    def statusActualize(s, args, conn):
         user = s.userByConn(conn)
         try:
-            album = s.albums.albumById(args['albumId'])
-        except AlbumNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-        return {'album': album.publicDict(photos=True)}
+            task = s.pa.status.startActualize()
+        except StatusBusy as e:
+            raise HttpHandlerError(e, "busy")
+        return {'task': task, 'status': s.pa.status.state()}
 
 
-    def albumUpdate(s, args, conn):
+    def statusSync(s, args, conn):
         user = s.userByConn(conn)
         try:
-            album = s.albums.albumById(args['albumId'])
-        except AlbumNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-        data = conn.bodyJson()
-        try:
-            album.setMeta(data.get('title'), data.get('description'),
-                          data.get('tags'))
-        except AlbumError as e:
-            raise HttpHandlerError(e)
-        s.albums.touchIndex(album)
-        return {'album': album.publicDict(photos=True)}
+            task = s.pa.status.startSync()
+        except StatusBusy as e:
+            raise HttpHandlerError(e, "busy")
+        return {'task': task, 'status': s.pa.status.state()}
 
 
-    def albumDelete(s, args, conn):
+    def statusRestore(s, args, conn):
         user = s.userByConn(conn)
         try:
-            s.albums.delete(args['albumId'])
-        except AlbumNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-        return {}
-
-
-    def photoUpload(s, args, conn):
-        user = s.userByConn(conn)
-        try:
-            album = s.albums.albumById(args['albumId'])
-        except AlbumNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-
-        name = args.get('name', 'photo.jpg')
-        try:
-            mime = conn.header('Content-Type').split(';')[0].strip()
-        except HttpConnectionHeaderError:
-            mime = ''
-        if not mime or mime == 'application/json':
-            mime = 'application/octet-stream'
-        try:
-            photo = album.photoAdd(name, conn.bodyBytes(), mime)
-        except UploadError as e:
-            raise HttpHandlerError(e)
-        except Exception as e:
-            s.pa.log.err("photo upload error: %s" % e)
-            raise HttpHandlerError("can't save photo: %s" % e)
-        return {'photo': album.photoDict(photo)}
-
-
-    def photoGet(s, args, conn):
-        try:
-            user = s.userByConn(conn)
-        except HttpHandlerError:
-            # photos are displayed by <img>, browser can't show json error.
-            # Send 404 instead of json body with 200 status.
-            raise HttpHandlerError("Authorization required", "authErr")
-        try:
-            album = s.albums.albumById(args['albumId'])
-            photo = album.photoById(args['photoId'])
-        except (AlbumNotFound, PhotoNotFound) as e:
-            raise HttpHandlerError(e, "notFound")
-
-        if args.get('size') == 'thumb' and album.thumbEnsure(photo):
-            path = photo.thumbPath()
-            mime = 'image/jpeg'
-        else:
-            path = photo.filePath()
-            mime = photo.mime()
-
-        try:
-            data = fileGetBinary(path)
-        except FileError as e:
-            raise HttpHandlerError(e, "notFound")
-        return Response(data, mime, headers=None)
-
-
-    def photoUpdate(s, args, conn):
-        user = s.userByConn(conn)
-        try:
-            album = s.albums.albumById(args['albumId'])
-        except AlbumNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-        data = conn.bodyJson()
-        try:
-            photo = album.photoSetMeta(args['photoId'],
-                                       data.get('description', ''))
-        except PhotoNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-        s.albums.touchIndex(album)
-        return {'photo': album.photoDict(photo)}
-
-
-    def photoDelete(s, args, conn):
-        user = s.userByConn(conn)
-        try:
-            album = s.albums.albumById(args['albumId'])
-            album.photoDelete(args['photoId'])
-        except AlbumNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-        except PhotoNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-        return {}
-
-
-    def albumShare(s, args, conn):
-        user = s.userByConn(conn)
-        try:
-            album = s.albums.albumById(args['albumId'])
-        except AlbumNotFound as e:
-            raise HttpHandlerError(e, "notFound")
-        data = conn.bodyJson()
-        enable = bool(data.get('enable', True))
-        if enable:
-            token = album.shareEnable()
-        else:
-            album.shareDisable()
-            token = None
-        return {'shareToken': token,
-                'link': ('/s/%s' % token) if token else None}
+            task = s.pa.status.startRestore()
+        except StatusBusy as e:
+            raise HttpHandlerError(e, "busy")
+        return {'task': task, 'status': s.pa.status.state()}

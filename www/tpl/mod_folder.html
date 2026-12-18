@@ -1,0 +1,152 @@
+<div class="page">
+    {toolbar_html}
+
+    <div class="folder_header">
+        <h1>{name}</h1>
+        <div class="folder_path">{display_path}</div>
+        {description_html}
+        {tags_html}
+        <div class="folder_meta">{meta}</div>
+    </div>
+
+    <!-- START BLOCK: share_box -->
+        <div class="share_box">
+            <div>Ссылка для просмотра (работает без авторизации):</div>
+            <div class="share_link" id="share_link">{share_link}</div>
+            <div class="toolbar" style="margin-top: 8px">
+                <a class="btn btn_small btn_gray"
+                   onclick="ui.pushUiEvent('shareDisable')">Закрыть доступ</a>
+            </div>
+        </div>
+    <!-- END BLOCK: share_box -->
+
+    <!-- START BLOCK: edit_box -->
+        <div id="folder_edit_box">
+            <div class="field">
+                <label>Название папки</label>
+                <input type="text" class="input_text" id="edit_folder_name"
+                       value="{name}">
+            </div>
+            <div class="field">
+                <label>Описание</label>
+                <textarea id="edit_folder_description">{description}</textarea>
+            </div>
+            <div class="field">
+                <label>Теги (через запятую или пробел)</label>
+                <input type="text" class="input_text" id="edit_folder_tags"
+                       value="{tags_text}">
+            </div>
+            <div class="field">
+                <label>Путь (родительская папка)</label>
+                <div class="folder_path_field"
+                     onclick="ui.pushUiEvent('pathPick')">
+                    <span id="edit_folder_parent_path">{parent_display}</span>
+                    <span class="btn btn_small btn_gray">Выбрать папку</span>
+                </div>
+            </div>
+            <div class="error_msg" id="edit_folder_error"></div>
+            <div class="toolbar">
+                <a class="btn btn_small"
+                   onclick="ui.pushUiEvent('save')">Сохранить</a>
+                <a class="btn btn_small btn_gray"
+                   href="{cancel_link}">Отмена</a>
+                <a class="btn btn_small btn_red"
+                   onclick="ui.pushUiEvent('folderDelete')">Удалить папку</a>
+            </div>
+            <hr style="border-color: #3c5872; margin: 16px 0px;">
+        </div>
+    <!-- END BLOCK: edit_box -->
+
+    {folders_html}
+    {selection_html}
+
+    <!-- START BLOCK: photo_meta_box -->
+        <div id="photo_meta_box" style="display: none">
+            <h3>Фотография: <span id="photo_meta_name"></span></h3>
+            <div class="field">
+                <label>Описание</label>
+                <textarea id="photo_meta_description" placeholder=
+                          "Например: наш лагерь, вечер у костра"></textarea>
+            </div>
+            <div class="field">
+                <label>Теги (через запятую или пробел)</label>
+                <input type="text" class="input_text" id="photo_meta_tags">
+            </div>
+            <div class="field">
+                <label>Папки, в которых есть фото</label>
+                <div id="photo_meta_folders" class="photo_meta_folders"></div>
+            </div>
+            <div class="error_msg" id="photo_meta_error"></div>
+            <div class="toolbar">
+                <a class="btn btn_small"
+                   onclick="ui.pushUiEvent('photoMetaSave')">Сохранить</a>
+                <a class="btn btn_small btn_gray"
+                   onclick="ui.pushUiEvent('photoMetaHide')">Отмена</a>
+            </div>
+            <hr style="border-color: #3c5872; margin: 16px 0px;">
+        </div>
+    <!-- END BLOCK: photo_meta_box -->
+
+    <!-- START BLOCK: upload_box -->
+        <div id="upload_box" style="display: none">
+            <div class="progress_outer" id="upload_progress_outer">
+                <div class="progress_inner" id="upload_progress_inner"></div>
+            </div>
+            <div class="upload_status" id="upload_status"></div>
+            <div class="error_msg" id="upload_error"></div>
+            <div class="toolbar">
+                <a class="btn btn_small btn_gray"
+                   onclick="ui.pushUiEvent('uploadHide')">Скрыть</a>
+            </div>
+            <hr style="border-color: #3c5872; margin: 16px 0px;">
+        </div>
+    <!-- END BLOCK: upload_box -->
+
+    <!-- START BLOCK: photo_grid -->
+        <div class="photo_grid" id="photo_grid">
+            <!-- START BLOCK: photo_row -->
+                <div class="photo_tile">
+                    <a class="photo_link" href="{url}"
+                       data-pswp-width="{width}" data-pswp-height="{height}"
+                       data-photo-name="{name}"
+                       data-pswp-caption="{description}"
+                       data-pswp-tags="{tags_text}">
+                        <img src="{thumb}" loading="lazy" alt="{name}">
+                    </a>
+                    {description_html}
+                    {tags_html}
+                </div>
+            <!-- END BLOCK: photo_row -->
+        </div>
+    <!-- END BLOCK: photo_grid -->
+
+    <!-- START BLOCK: photo_edit_grid -->
+        <div class="photo_grid" id="photo_edit_grid">
+            <!-- START BLOCK: photo_edit_row -->
+                <div class="photo_tile selectable" data-name="{name}"
+                     onclick="ui.pushUiEvent('photoSelect', this.dataset)">
+                    <img src="{thumb}" loading="lazy" alt="{name}">
+                    <span class="photo_check"></span>
+                    <span class="photo_del" data-name="{name}"
+                          onclick="event.stopPropagation();
+                              ui.pushUiEvent('photoDelete',
+                                  this.dataset)">&times;</span>
+                    <span class="photo_edit" data-hash="{hash}"
+                          data-name="{name}"
+                          onclick="event.stopPropagation();
+                              ui.pushUiEvent('photoMetaShow',
+                                  this.dataset)">&#9998;</span>
+                    {description_html}
+                    {tags_html}
+                </div>
+            <!-- END BLOCK: photo_edit_row -->
+        </div>
+    <!-- END BLOCK: photo_edit_grid -->
+
+    <!-- START BLOCK: no_photos -->
+        <div class="empty_note">В этой папке пока нет фотографий</div>
+    <!-- END BLOCK: no_photos -->
+
+    <input type="file" id="folder_upload_input" accept="image/*" multiple
+           style="display: none" onchange="ui.pushUiEvent('filesSelected')">
+</div>

@@ -1,0 +1,246 @@
+import os
+import json
+import time
+import threading
+from Exceptions import *
+from common import *
+
+
+class Status():
+    # Manager of long-running background tasks (actualization, sync,
+    # restore links) and storage state for the status page. Only one
+    # task is executed at a time; state is duplicated to
+    # storage/.cache/status.json so external scripts (tools/sync.sh)
+    # are visible in web interface too.
+    EXTERNAL_TIMEOUT = 300
+
+    def __init__(s, pa):
+        s.pa = pa
+        s.conf = pa.conf
+        s.log = pa.log
+        s.lock = threading.RLock()
+        s.task = None
+        s.lastSync = None
+        s.thread = None
+        s.lastWrite = 0
+        s.load()
+
+    def filePath(s):
+        return "%s/.cache/status.json" % s.pa.albums.storageDir()
+
+    def load(s):
+        data = s._readStateFile()
+        if not isinstance(data, dict):
+            return
+        if isinstance(data.get('lastSync'), dict):
+            s.lastSync = data['lastSync']
+        if (isinstance(data.get('task'), dict) and
+                data['task'].get('state') == 'running'):
+            # task started by external script
+            s.task = data['task']
+
+    def _readStateFile(s):
+        path = s.filePath()
+        if not os.path.isfile(path):
+            return None
+        try:
+            return json.loads(fileGetContent(path))
+        except (FileError, json.JSONDecodeError, ValueError):
+            return None
+
+    def _writeState(s):
+        path = s.filePath()
+        with s.lock:
+            data = {'task': s.task, 'lastSync': s.lastSync, 'updated': now()}
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmpName = "%s.tmp.%d" % (path, os.getpid())
+            content = json.dumps(data, indent=4, ensure_ascii=False)
+            filePutContent(tmpName, content)
+            os.replace(tmpName, path)
+            s.lastWrite = time.time()
+        except Exception as e:
+            s.log.err("can't write status file %s: %s" % (path, e))
+
+    def _writeStateThrottle(s):
+        if time.time() - s.lastWrite >= 0.5:
+            s._writeState()
+
+    def isRunning(s):
+        with s.lock:
+            if s.task and s.task.get('state') == 'running':
+                if s.thread is not None and s.thread.is_alive():
+                    return True
+        fileData = s._readStateFile()
+        if isinstance(fileData, dict):
+            fileTask = fileData.get('task')
+            if (isinstance(fileTask, dict) and
+                    fileTask.get('state') == 'running'):
+                # task started by external script; consider it alive
+                # while status file is updated recently
+                if (now() - int(fileData.get('updated') or 0) <
+                        Status.EXTERNAL_TIMEOUT):
+                    return True
+        return False
+
+    def taskTitle(s):
+        with s.lock:
+            task = s.task
+        if isinstance(task, dict) and task.get('title'):
+            return task.get('title')
+        fileData = s._readStateFile()
+        if (isinstance(fileData, dict) and
+                isinstance(fileData.get('task'), dict)):
+            return fileData['task'].get('title') or ''
+        return ''
+
+    def state(s):
+        with s.lock:
+            task = dict(s.task) if isinstance(s.task, dict) else None
+            lastSync = s.lastSync
+        fileData = s._readStateFile()
+        if isinstance(fileData, dict):
+            fileTask = fileData.get('task')
+            if ((not task or task.get('state') != 'running') and
+                    isinstance(fileTask, dict)):
+                if fileTask.get('state') == 'running' or task is None:
+                    task = fileTask
+            fileSync = fileData.get('lastSync')
+            if isinstance(fileSync, dict):
+                if (lastSync is None or
+                        (fileSync.get('finished') or 0) >
+                        (lastSync.get('finished') or 0)):
+                    lastSync = fileSync
+        busy = s.isRunning()
+        try:
+            summary = s.pa.albums.summary()
+        except Exception as e:
+            s.log.err("status summary error: %s" % e)
+            summary = {}
+        return {'task': task,
+                'lastSync': lastSync,
+                'summary': summary,
+                'busy': busy}
+
+    def _taskUpdate(s, task, message=None, total=None, add=0, warning=None):
+        with s.lock:
+            if message is not None:
+                task['message'] = message
+            if total is not None:
+                task['total'] = int(total)
+            if add:
+                task['current'] = int(task.get('current', 0)) + add
+            if warning:
+                task['warnings'].append(warning)
+            s._writeStateThrottle()
+
+    def startTask(s, name, title, fn):
+        with s.lock:
+            if s.isRunning():
+                raise StatusBusy("уже выполняется задача «%s»" % s.taskTitle())
+            task = {'name': name,
+                    'title': title,
+                    'state': 'running',
+                    'started': now(),
+                    'finished': None,
+                    'message': 'Запуск...',
+                    'current': 0,
+                    'total': None,
+                    'warnings': [],
+                    'error': None,
+                    'result': None}
+            s.task = task
+            s.lastWrite = 0
+            s._writeState()
+            thread = threading.Thread(target=s._run, args=(task, fn),
+                                      name="status_%s" % name, daemon=True)
+            s.thread = thread
+            thread.start()
+            return dict(task)
+
+    def _run(s, task, fn):
+        progress = Status.Progress(s, task)
+        try:
+            result = fn(progress)
+            with s.lock:
+                task['state'] = 'done'
+                task['finished'] = now()
+                task['result'] = result
+                if not task.get('message'):
+                    task['message'] = 'Задача завершена'
+                s._writeState()
+        except Exception as e:
+            s.log.err("task %s error: %s" % (task.get('name'), e))
+            with s.lock:
+                task['state'] = 'error'
+                task['error'] = str(e)
+                if not task.get('message'):
+                    task['message'] = 'Ошибка выполнения'
+                task['finished'] = now()
+                s._writeState()
+
+    def startActualize(s):
+        return s.startTask('actualize', 'Актуализация', s._taskActualize)
+
+    def _taskActualize(s, progress):
+        warnings = s.pa.albums.actualize(progress)
+        for warning in warnings:
+            progress.addWarning(warning)
+        progress.setMessage("Актуализация завершена: папок %d, "
+                            "предупреждений %d" % (
+                                len(s.pa.albums.folders), len(warnings)))
+        return {'folders': len(s.pa.albums.folders),
+                'blobs': len(s.pa.albums.blobs.physical),
+                'warnings': len(warnings)}
+
+    def startRestore(s):
+        return s.startTask('restore', 'Восстановление ссылок', s._taskRestore)
+
+    def _taskRestore(s, progress):
+        result = s.pa.albums.restoreLinks(progress)
+        for warning in result.get('warnings', []):
+            progress.addWarning(warning)
+        restored = result.get('restored', 0)
+        progress.setMessage(
+            "Восстановление завершено: создано ссылок %d" % restored)
+        return result
+
+    def startSync(s):
+        return s.startTask('sync', 'Синхронизация', s._taskSync)
+
+    def _taskSync(s, progress):
+        from Sync import Sync
+        started = now()
+        sync = Sync(s.pa)
+        try:
+            result = sync.run(progress)
+        except Exception as e:
+            with s.lock:
+                s.lastSync = {'started': started, 'finished': now(),
+                              'state': 'error', 'error': str(e),
+                              'copied': 0, 'deleted': 0, 'conflicts': [],
+                              'message': None}
+                s._writeState()
+            raise
+        with s.lock:
+            s.lastSync = {'started': started,
+                          'finished': now(),
+                          'state': 'done',
+                          'error': None,
+                          'copied': result.get('copied', 0),
+                          'deleted': result.get('deleted', 0),
+                          'conflicts': result.get('conflicts', []),
+                          'message': 'Синхронизация завершена'}
+            s._writeState()
+        return result
+
+    def wait(s, timeout=None):
+        # Wait for current task completion (used by console/script tools).
+        thread = s.thread
+        if thread:
+            thread.join(timeout)
+        return s.state()
+
+
+from Status_Progress import StatusProgress
+Status.Progress = StatusProgress

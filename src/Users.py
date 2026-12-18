@@ -6,7 +6,6 @@ import uuid
 import json
 from Exceptions import *
 from common import *
-from Users_User import UsersUser
 
 
 class Users():
@@ -30,9 +29,11 @@ class Users():
             return
 
         for row in data.get('users', []):
-            user = UsersUser(s, row['id'], row['name'], row['login'],
-                             row['password'], True if row.get('is_enabled', 1) else False)
-            user.setSavedAuthCode(row.get('authCode'), row.get('authCodeExpired'))
+            enabled = True if row.get('is_enabled', 1) else False
+            user = Users.User(s, row['id'], row['name'], row['login'],
+                              row['password'], enabled)
+            user.setSavedAuthCode(row.get('authCode'),
+                                  row.get('authCodeExpired'))
             s.list.append(user)
 
 
@@ -45,7 +46,8 @@ class Users():
                                   'password': user.encPassword(),
                                   'is_enabled': 1 if user.isEnabled() else 0,
                                   'authCode': user.authCode(),
-                                  'authCodeExpired': user.authCodeExpiredTime()})
+                                  'authCodeExpired':
+                                      user.authCodeExpiredTime()})
         content = json.dumps(data, indent=4, ensure_ascii=False)
         tmpName = "%s.tmp" % s.fileName
         filePutContent(tmpName, content)
@@ -87,7 +89,8 @@ class Users():
     def register(s, name, login, password=None, quiet=False):
         with s.lock:
             if s.userByLoginRc(login):
-                raise UserNotRegistredError("user %s is already registred" % login)
+                raise UserNotRegistredError(
+                    "user %s is already registred" % login)
 
             if not password:
                 password = s.randomPassword()
@@ -97,7 +100,7 @@ class Users():
             for user in s.list:
                 nextId = max(nextId, user.id() + 1)
 
-            user = UsersUser(s, nextId, name, login, encPassword, True)
+            user = Users.User(s, nextId, name, login, encPassword, True)
             s.list.append(user)
             s.save()
 
@@ -159,5 +162,10 @@ class Users():
     def __repr__(s):
         text = "List of users:\n"
         for user in s.list:
-            text += "\t%s %s\n" % (user.login(), "" if user.isEnabled() else "blocked")
+            text += "\t%s %s\n" % (user.login(),
+                                   "" if user.isEnabled() else "blocked")
         return text
+
+
+from Users_User import UsersUser
+Users.User = UsersUser

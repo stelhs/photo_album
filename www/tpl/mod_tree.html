@@ -1,0 +1,13 @@
+<div class="page">
+    <div class="toolbar">
+        <a class="btn" onclick="ui.pushUiEvent('treeAddRoot')">Новая папка</a>
+        <a class="btn btn_small btn_gray" href="#album_list">К альбомам</a>
+    </div>
+    <div class="error_msg" id="tree_error"></div>
+    <div class="tree_hint">
+        Папки хранятся в storage/albums. Название папки берётся из
+        metadata.json (поле name), каталог на диске имеет латинский slug.
+        Нажмите на название, чтобы открыть папку.
+    </div>
+    {tree_html}
+</div>

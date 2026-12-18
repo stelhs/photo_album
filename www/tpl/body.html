@@ -14,8 +14,16 @@
     <div class="topbar">
         <div class="topbar_title">{topbar_title}</div>
         <!-- START BLOCK: logout_btn -->
+            <a class="topbar_link" href="#album_list">Альбомы</a>
+            <a class="topbar_link" href="#tree">Дерево</a>
+            <a class="topbar_link" href="#status">Статус</a>
+            <input type="search" class="topbar_search" id="top_search_input"
+                   placeholder="Поиск..." autocomplete="off">
+            <a class="btn btn_small btn_gray topbar_search_btn"
+               onclick="ui.searchSubmit()">Найти</a>
             <div class="topbar_user">{user_name}</div>
-            <a class="btn btn_small btn_gray" onclick="ui.pushUiEvent('logout', {}, 'login')">Выход</a>
+            <a class="btn btn_small btn_gray"
+               onclick="ui.pushUiEvent('logout', {}, 'login')">Выход</a>
         <!-- END BLOCK: logout_btn -->
     </div>
 

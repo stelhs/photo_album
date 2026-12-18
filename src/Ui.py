@@ -25,3 +25,10 @@ class Ui():
         text = "Ui\n"
         text += "\t%s\n" % s.httpServer
         return text
+
+
+from Ui_HttpHandlers import UiHttpHandlers
+Ui.HttpHandlers = UiHttpHandlers
+
+from Ui_ShareHandlers import UiShareHandlers
+Ui.ShareHandlers = UiShareHandlers

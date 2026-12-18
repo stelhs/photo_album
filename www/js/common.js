@@ -33,13 +33,25 @@ function escapeHtml(text) {
         .split('}').join('&#125;');
 }
 
+function pluralRu(n, one, few, many) {
+    const abs = Math.abs(Number(n));
+    const n10 = abs % 10;
+    const n100 = abs % 100;
+    if (n10 == 1 && n100 != 11)
+        return one;
+    if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14))
+        return few;
+    return many;
+}
+
 function fmtDate(timestamp) {
     if (!timestamp)
         return '';
     const d = new Date(timestamp * 1000);
     const pad = n => (n < 10 ? '0' + n : '' + n);
-    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() +
-           ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' +
+           d.getFullYear() + ' ' + pad(d.getHours()) + ':' +
+           pad(d.getMinutes());
 }
 
 function fmtSize(bytes) {
