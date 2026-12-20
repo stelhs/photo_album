@@ -1,0 +1,27 @@
+<!-- ============================================================
+     Плитка фотографии в режиме редактирования папки (ModFolder).
+     Клик по плитке - выбор фото, крестик - удаление,
+     карандаш - редактирование метаданных.
+     Метки: name, thumb, hash, description, tags_text.
+     Блоки: description, tags.
+     Подставляется в: mod_folder.html (блок photo_edit_row).
+     ============================================================ -->
+<div class="photo_tile selectable" data-name="{name}"
+     onclick="ui.pushUiEvent('photoSelect', this.dataset)">
+    <img src="{thumb}" loading="lazy" alt="{name}">
+    <span class="photo_check"></span>
+    <span class="photo_del" data-name="{name}"
+          onclick="event.stopPropagation();
+              ui.pushUiEvent('photoDelete', this.dataset)">&times;</span>
+    <span class="photo_edit" data-hash="{hash}" data-name="{name}"
+          onclick="event.stopPropagation();
+              ui.pushUiEvent('photoMetaShow', this.dataset)">&#9998;</span>
+    <!-- Описание фотографии (если задано) -->
+    <!-- START BLOCK: description -->
+        <div class="photo_desc">{description}</div>
+    <!-- END BLOCK: description -->
+    <!-- Теги фотографии (если заданы) -->
+    <!-- START BLOCK: tags -->
+        <div class="photo_tags">{tags_text}</div>
+    <!-- END BLOCK: tags -->
+</div>

@@ -94,7 +94,7 @@ class Status():
             return fileData['task'].get('title') or ''
         return ''
 
-    def state(s):
+    def state(s, access=None):
         with s.lock:
             task = dict(s.task) if isinstance(s.task, dict) else None
             lastSync = s.lastSync
@@ -113,7 +113,7 @@ class Status():
                     lastSync = fileSync
         busy = s.isRunning()
         try:
-            summary = s.pa.albums.summary()
+            summary = s.pa.albums.summary(access=access)
         except Exception as e:
             s.log.err("status summary error: %s" % e)
             summary = {}
@@ -134,7 +134,14 @@ class Status():
                 task['warnings'].append(warning)
             s._writeStateThrottle()
 
-    def startTask(s, name, title, fn):
+    def auditLog(s, user, action, details=None):
+        audit = getattr(s.pa, 'audit', None)
+        if audit is None:
+            return
+        audit.log(user, action, details.get('name', '') if details else '',
+                  details=details)
+
+    def startTask(s, name, title, fn, user=None):
         with s.lock:
             if s.isRunning():
                 raise StatusBusy("уже выполняется задача «%s»" % s.taskTitle())
@@ -152,14 +159,16 @@ class Status():
             s.task = task
             s.lastWrite = 0
             s._writeState()
-            thread = threading.Thread(target=s._run, args=(task, fn),
+            s.auditLog(user, 'taskStart', {'name': name, 'title': title})
+            thread = threading.Thread(target=s._run, args=(task, fn, user),
                                       name="status_%s" % name, daemon=True)
             s.thread = thread
             thread.start()
             return dict(task)
 
-    def _run(s, task, fn):
+    def _run(s, task, fn, user=None):
         progress = Status.Progress(s, task)
+        taskName = task.get('name')
         try:
             result = fn(progress)
             with s.lock:
@@ -169,8 +178,10 @@ class Status():
                 if not task.get('message'):
                     task['message'] = 'Задача завершена'
                 s._writeState()
+            s.auditLog(user, 'taskDone', {'name': taskName,
+                                          'state': 'done'})
         except Exception as e:
-            s.log.err("task %s error: %s" % (task.get('name'), e))
+            s.log.err("task %s error: %s" % (taskName, e))
             with s.lock:
                 task['state'] = 'error'
                 task['error'] = str(e)
@@ -178,9 +189,13 @@ class Status():
                     task['message'] = 'Ошибка выполнения'
                 task['finished'] = now()
                 s._writeState()
+            s.auditLog(user, 'taskDone', {'name': taskName,
+                                          'state': 'error',
+                                          'error': str(e)})
 
-    def startActualize(s):
-        return s.startTask('actualize', 'Актуализация', s._taskActualize)
+    def startActualize(s, user=None):
+        return s.startTask('actualize', 'Актуализация',
+                           s._taskActualize, user=user)
 
     def _taskActualize(s, progress):
         warnings = s.pa.albums.actualize(progress)
@@ -193,8 +208,9 @@ class Status():
                 'blobs': len(s.pa.albums.blobs.physical),
                 'warnings': len(warnings)}
 
-    def startRestore(s):
-        return s.startTask('restore', 'Восстановление ссылок', s._taskRestore)
+    def startRestore(s, user=None):
+        return s.startTask('restore', 'Восстановление ссылок',
+                           s._taskRestore, user=user)
 
     def _taskRestore(s, progress):
         result = s.pa.albums.restoreLinks(progress)
@@ -205,8 +221,8 @@ class Status():
             "Восстановление завершено: создано ссылок %d" % restored)
         return result
 
-    def startSync(s):
-        return s.startTask('sync', 'Синхронизация', s._taskSync)
+    def startSync(s, user=None):
+        return s.startTask('sync', 'Синхронизация', s._taskSync, user=user)
 
     def _taskSync(s, progress):
         from Sync import Sync

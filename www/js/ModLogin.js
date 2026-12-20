@@ -35,7 +35,7 @@ export class ModLogin extends ModuleBase {
             default: throw err;
             }
         }
-        this.ui.redirect("album_list")
+        this.ui.redirect("album_tree")
     }
 
     async onLogoutBtn() {

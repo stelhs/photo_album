@@ -5,6 +5,7 @@ import uuid
 import json
 import datetime
 import threading
+import urllib.parse
 from Exceptions import *
 from common import *
 
@@ -221,6 +222,56 @@ class Albums():
                 names.append(folder.name() if folder else parts[i])
         return ' / '.join(names)
 
+    def accessFor(s, access):
+        # access=None means full access (internal code, console, tests)
+        if access is None:
+            return Albums.Access(s, None)
+        return access
+
+    def breadcrumbs(s, folder):
+        # Path segments from the root to the folder: name and slug path.
+        rows = []
+        parts = folder.path().split('/') if folder.path() else []
+        for i in range(len(parts)):
+            subPath = '/'.join(parts[:i + 1])
+            row = s.folders.get(subPath)
+            rows.append({'name': row.name() if row else parts[i],
+                         'path': subPath})
+        return rows
+
+    def folderCover(s, folder, access):
+        # 8.5: first visible photo; if there is no visible photo in the
+        # folder, the cover of the first visible subfolder (by name),
+        # recursively to the first visible photo.
+        for linkName in sorted(folder.links.keys()):
+            if access.photoVisible(folder, linkName):
+                return s.photoDict(folder, linkName)['thumb']
+        for child in s.childFolders(folder.path()):
+            if access.visible(child):
+                cover = s.folderCover(child, access)
+                if cover:
+                    return cover
+        return None
+
+    def shareLifetime(s):
+        try:
+            value = int(s.conf.photoalbum.get('shareLifetime', 86400))
+        except (TypeError, ValueError):
+            value = 86400
+        return value
+
+    def shareActive(s, folder):
+        # 18.1: legacy shareToken without shareExpired is expired;
+        # shareExpired == 0 means "without time limit" (12.1)
+        if not folder.shareToken():
+            return False
+        expired = folder.shareExpired()
+        if expired is None:
+            return False
+        if expired == 0:
+            return True
+        return now() < expired
+
     def repathSubtree(s, oldPath, newPath):
         # Move folder objects of a subtree to new paths after directory move.
         with s.lock:
@@ -412,7 +463,10 @@ class Albums():
                             {'name': meta.get('name', dirName),
                              'description': meta.get('description', ''),
                              'tags': Albums.normalizeTags(meta.get('tags', [])),
-                             'shareToken': meta.get('shareToken')})
+                             'shareToken': meta.get('shareToken'),
+                             'shareExpired': meta.get('shareExpired'),
+                             'createdBy': meta.get('createdBy'),
+                             'privacy': meta.get('privacy', 'public')})
             except Exception as e:
                 warnings.append("не удалось записать metadata.json в "
                                 "/%s: %s" % (newRel, e))
@@ -427,7 +481,8 @@ class Albums():
 
     # ----- folder operations -----
 
-    def createFolder(s, parentPath, name, description='', tags=None):
+    def createFolder(s, parentPath, name, description='', tags=None,
+                     createdBy=None):
         parentPath = s.normalizePath(parentPath)
         name = str(name or '').strip()
         if not name:
@@ -447,7 +502,10 @@ class Albums():
             meta = {'name': name,
                     'description': str(description or '').strip(),
                     'tags': Albums.normalizeTags(tags),
-                    'shareToken': None}
+                    'shareToken': None,
+                    'shareExpired': None,
+                    'createdBy': createdBy,
+                    'privacy': 'public'}
             folder = Albums.Folder(s, path, meta)
             folder.links = {}
             folder.saveMeta()
@@ -455,13 +513,14 @@ class Albums():
             s.tree.rebuild()
             return folder
 
-    def createDateFolder(s):
+    def createDateFolder(s, parentPath='', createdBy=None):
+        parentPath = s.normalizePath(parentPath)
         with s.lock:
-            title = s.uniqueTitle(Albums.defaultTitle(), '')
-            return s.createFolder('', title)
+            title = s.uniqueTitle(Albums.defaultTitle(), parentPath)
+            return s.createFolder(parentPath, title, createdBy=createdBy)
 
     def updateFolder(s, path, name=None, description=None, tags=None,
-                     parentPath=None):
+                     parentPath=None, privacy=None):
         # Update folder metadata and/or move the folder (whole directory
         # with all subfolders and links) into another parent folder.
         with s.lock:
@@ -476,6 +535,8 @@ class Albums():
                 folder.setDescription(str(description).strip())
             if tags is not None:
                 folder.setTags(tags)
+            if privacy is not None:
+                folder.setPrivacy(privacy)
             if parentPath is None:
                 targetParent = oldParent
             else:
@@ -533,11 +594,12 @@ class Albums():
 
     # ----- photo operations -----
 
-    def uploadPhoto(s, path, origName, body, mime=''):
+    def uploadPhoto(s, path, origName, body, mime='', createdBy=None):
         linkNameOrig = Albums.cleanLinkName(origName or 'photo')
         with s.lock:
             folder = s.folderByPath(path)
-            hash, blobName, meta = s.blobs.importBytes(linkNameOrig, body, mime)
+            hash, blobName, meta = s.blobs.importBytes(
+                linkNameOrig, body, mime, createdBy=createdBy)
             for linkName, linkedBlob in folder.links.items():
                 if linkedBlob == blobName:
                     # photo is already in folder; upload is idempotent
@@ -548,6 +610,29 @@ class Albums():
             folder.links[linkName] = blobName
             s.tree.rebuild()
             return s.photoDict(folder, linkName)
+
+    def uploadDatePhoto(s, parentPath, origName, body, mime='',
+                        createdBy=None):
+        # D1: the date folder is created only after a successful import
+        # of the first file, so a failed upload leaves no empty folder.
+        parentPath = s.normalizePath(parentPath)
+        linkNameOrig = Albums.cleanLinkName(origName or 'photo')
+        with s.lock:
+            if parentPath:
+                s.folderByPath(parentPath)
+            hash, blobName, meta = s.blobs.importBytes(
+                linkNameOrig, body, mime, createdBy=createdBy)
+            title = s.uniqueTitle(Albums.defaultTitle(), parentPath)
+            folder = s.createFolder(parentPath, title,
+                                    createdBy=createdBy)
+            linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
+            if not s._createSymlink(folder.absPath(), linkName, blobName):
+                raise PhotoError("не удалось создать ссылку %s" % linkName)
+            folder.links[linkName] = blobName
+            s.tree.rebuild()
+            return {'photo': s.photoDict(folder, linkName),
+                    'folder': s.folderBrief(folder),
+                    'path': folder.path()}
 
     def _removeLinkFile(s, folder, linkName):
         linkPath = "%s/%s" % (folder.absPath(), linkName)
@@ -620,7 +705,8 @@ class Albums():
                     'targetPath': target.path(),
                     'sourceEmpty': sourceEmpty}
 
-    def updatePhotoMeta(s, hash, description=None, tags=None, origName=None):
+    def updatePhotoMeta(s, hash, description=None, tags=None, origName=None,
+                        privacy=None):
         hash = str(hash)
         if not Albums.Blobs.HASH_RE.match(hash):
             raise PhotoNotFound("photo %s is not found" % hash)
@@ -628,7 +714,8 @@ class Albums():
             if not s.blobs.exists(hash):
                 raise PhotoNotFound("photo %s is not found" % hash)
             return s.blobs.updateMeta(hash, description=description,
-                                      tags=tags, origName=origName)
+                                      tags=tags, origName=origName,
+                                      privacy=privacy)
 
     def setPhotosTags(s, hashes, tags):
         with s.lock:
@@ -641,18 +728,21 @@ class Albums():
                 result.append(s.blobs.updateMeta(hash, tags=tags))
             return result
 
-    def photoFolders(s, hash):
+    def photoFolders(s, hash, access=None):
+        access = s.accessFor(access)
         hash = str(hash)
         rows = []
         with s.lock:
             for folder in s.folders.values():
                 for linkName, blobName in folder.links.items():
                     if blobName.split('.')[0] == hash:
-                        rows.append({'path': folder.path(),
-                                     'name': folder.name(),
-                                     'displayPath':
-                                         s.displayPath(folder.path()),
-                                     'linkName': linkName})
+                        if (access.visible(folder) and
+                                access.photoVisible(folder, linkName)):
+                            rows.append({'path': folder.path(),
+                                         'name': folder.name(),
+                                         'displayPath':
+                                             s.displayPath(folder.path()),
+                                         'linkName': linkName})
                         break
             for row in rows:
                 row['displayPath'] = s.displayPath(row['path'])
@@ -682,13 +772,19 @@ class Albums():
                 'updated': meta.get('updated'),
                 'description': meta.get('description', ''),
                 'tags': meta.get('tags', []),
+                'privacy': meta.get('privacy', 'public'),
+                'createdBy': meta.get('createdBy'),
                 'url': '/api/photo/%s' % hash,
                 'thumb': '/api/photo/%s?size=thumb' % hash}
 
-    def folderBrief(s, folder):
-        children = s.childFolders(folder.path())
-        firstLink = sorted(folder.links.keys())[0] if folder.links else None
-        cover = s.photoDict(folder, firstLink)['thumb'] if firstLink else None
+    def folderBrief(s, folder, access=None):
+        access = s.accessFor(access)
+        children = [child for child in s.childFolders(folder.path())
+                    if access.visible(child)]
+        photoCount = 0
+        for linkName in folder.links:
+            if access.photoVisible(folder, linkName):
+                photoCount += 1
         return {'path': folder.path(),
                 'parentPath': folder.parentPath(),
                 'dirName': folder.dirName(),
@@ -696,68 +792,114 @@ class Albums():
                 'displayPath': s.displayPath(folder.path()),
                 'description': folder.description(),
                 'tags': folder.tags(),
-                'photoCount': len(folder.links),
+                'privacy': folder.privacy(),
+                'createdBy': folder.createdBy(),
+                'photoCount': photoCount,
                 'childCount': len(children),
-                'cover': cover}
+                'cover': s.folderCover(folder, access)}
 
-    def folderDict(s, folder, photos=True):
-        data = s.folderBrief(folder)
+    def folderDict(s, folder, photos=True, access=None):
+        access = s.accessFor(access)
+        data = s.folderBrief(folder, access)
         data['shareToken'] = folder.shareToken()
-        data['folders'] = [s.folderBrief(child)
-                           for child in s.childFolders(folder.path())]
+        data['shareExpired'] = folder.shareExpired()
+        data['shareActive'] = s.shareActive(folder)
+        data['breadcrumbs'] = s.breadcrumbs(folder)
+        data['folders'] = [s.folderBrief(child, access)
+                           for child in s.childFolders(folder.path())
+                           if access.visible(child)]
         if photos:
             data['photos'] = [s.photoDict(folder, linkName)
-                              for linkName in sorted(folder.links.keys())]
+                              for linkName in sorted(folder.links.keys())
+                              if access.photoVisible(folder, linkName)]
+        hidden = access.hiddenCounts(folder)
+        data['hiddenContent'] = bool(hidden['photos'] or hidden['folders'])
+        data['hiddenPhotos'] = hidden['photos'] if access.isAdmin() else None
+        data['hiddenFolders'] = (hidden['folders'] if access.isAdmin()
+                                 else None)
+        data['canModify'] = access.canModifyFolder(folder)
+        data['canCreate'] = access.canCreate(folder.path())
+        data['canUpload'] = data['canCreate']
+        data['isAdmin'] = access.isAdmin()
+        data['readOnly'] = access.readOnly()
         return data
 
-    def foldersList(s):
+    def rootDict(s, access=None):
+        access = s.accessFor(access)
+        children = [folder for folder in s.rootFolders()
+                    if access.visible(folder)]
+        canCreate = access.canCreate('')
+        return {'path': '', 'parentPath': None, 'dirName': '',
+                'name': 'Все папки', 'displayPath': '/',
+                'description': '', 'tags': [],
+                'privacy': 'public', 'createdBy': None,
+                'shareToken': None, 'shareExpired': None,
+                'shareActive': False,
+                'breadcrumbs': [{'name': '/', 'path': ''}],
+                'photoCount': 0, 'childCount': len(children),
+                'cover': None,
+                'folders': [s.folderBrief(child, access)
+                            for child in children],
+                'photos': [],
+                'hiddenContent': False, 'hiddenPhotos': 0,
+                'hiddenFolders': 0,
+                'canModify': False, 'canCreate': canCreate,
+                'canUpload': canCreate,
+                'isAdmin': access.isAdmin(),
+                'readOnly': access.readOnly()}
+
+    def foldersList(s, access=None):
+        access = s.accessFor(access)
         with s.lock:
             folders = list(s.folders.values())
-        rows = [s.folderBrief(folder) for folder in folders]
+        rows = [s.folderBrief(folder, access) for folder in folders
+                if access.visible(folder)]
         rows.sort(key=lambda r: r['displayPath'].lower())
         return rows
 
-    def search(s, query='', limit=200, offset=0):
-        tokens = [token.lower() for token in Albums.tokenize(query)]
+    def search(s, query='', limit=200, offset=0, access=None):
+        # 11.1: simple case-insensitive substring search over the whole
+        # query, without splitting into words; hidden objects are excluded.
+        access = s.accessFor(access)
+        query = str(query or '').strip()
+        needle = query.lower()
 
-        def match(words, tokens):
-            for token in tokens:
-                if not any(token in word for word in words):
-                    return False
-            return True
+        def matches(words):
+            if not needle:
+                return True
+            for word in words:
+                if needle in str(word).lower():
+                    return True
+            return False
 
         with s.lock:
             folders = list(s.folders.values())
 
         folderRows = []
         for folder in folders:
-            words = set(Albums.tokenize(folder.name()))
-            words.update(Albums.tokenize(folder.description()))
-            for tag in folder.tags():
-                words.update(Albums.tokenize(tag))
-            for part in s.displayPath(folder.path()).split('/'):
-                words.update(Albums.tokenize(part))
-            if not tokens or match(words, tokens):
-                folderRows.append(s.folderBrief(folder))
+            if not access.visible(folder):
+                continue
+            words = [folder.name(), folder.description()]
+            words.extend(folder.tags())
+            words.extend(s.displayPath(folder.path()).split('/'))
+            if matches(words):
+                folderRows.append(s.folderBrief(folder, access))
         folderRows.sort(key=lambda r: r['displayPath'].lower())
         foldersTotal = len(folderRows)
 
         photoRows = []
         with s.lock:
             for folder in folders:
-                folderWords = set(Albums.tokenize(folder.name()))
-                folderWords.update(Albums.tokenize(folder.description()))
-                for tag in folder.tags():
-                    folderWords.update(Albums.tokenize(tag))
+                if not access.folderVisible(folder):
+                    continue
                 for linkName in sorted(folder.links.keys()):
+                    if not access.photoVisible(folder, linkName):
+                        continue
                     photo = s.photoDict(folder, linkName)
-                    words = set(folderWords)
-                    words.update(Albums.tokenize(linkName))
-                    words.update(Albums.tokenize(photo.get('origName', '')))
-                    words.update(Albums.tokenize(photo.get('description', '')))
-                    for tag in photo.get('tags', []):
-                        words.update(Albums.tokenize(tag))
-                    if tokens and not match(words, tokens):
+                    words = [linkName, photo.get('origName', ''),
+                             photo.get('description', '')]
+                    words.extend(photo.get('tags', []))
+                    if not matches(words):
                         continue
                     photo['folderPath'] = folder.path()
                     photo['folderName'] = folder.name()
@@ -775,17 +917,20 @@ class Albums():
                 'query': query}
 
     def shareEnable(s, path):
+        # 12.1: every enable gives a new token and a new lifetime
         with s.lock:
             folder = s.folderByPath(path)
-            if not folder.shareToken():
-                folder.setShareToken(uuid.uuid4().hex)
-                folder.saveMeta()
+            folder.setShareToken(uuid.uuid4().hex)
+            lifetime = s.shareLifetime()
+            folder.setShareExpired(0 if lifetime <= 0 else now() + lifetime)
+            folder.saveMeta()
             return folder.shareToken()
 
     def shareDisable(s, path):
         with s.lock:
             folder = s.folderByPath(path)
             folder.setShareToken(None)
+            folder.setShareExpired(None)
             folder.saveMeta()
 
     def folderByShareToken(s, token):
@@ -793,25 +938,147 @@ class Albums():
         with s.lock:
             for folder in s.folders.values():
                 if folder.shareToken() and folder.shareToken() == token:
+                    if not s.shareActive(folder):
+                        raise FolderNotFound("share link is expired")
+                    if folder.privacy() == 'superPrivate':
+                        raise FolderNotFound(
+                            "folder can't be shared")
                     return folder
         raise FolderNotFound("folder with share token is not found")
 
-    def publicFolderDict(s, folder):
-        token = folder.shareToken()
-        photos = []
+    # ----- public share view (12.2, 12.3) -----
+
+    def shareCanSeePrivacy(s, root, privacy):
+        # superPrivate is never shown in a share link; private objects are
+        # shown only when the shared root folder is private itself (12.3)
+        privacy = privacy or 'public'
+        if privacy == 'superPrivate':
+            return False
+        if privacy == 'private':
+            return root.privacy() == 'private'
+        return True
+
+    def shareFolderVisible(s, root, folder):
+        rootPath = root.path()
+        path = folder.path()
+        if path != rootPath and not path.startswith(rootPath + '/'):
+            return False
+        rel = path[len(rootPath):].lstrip('/')
+        parts = rel.split('/') if rel else []
+        current = rootPath
+        for part in parts:
+            current = "%s/%s" % (current, part) if current else part
+            row = s.folders.get(current)
+            if row is None:
+                return False
+            if not s.shareCanSeePrivacy(root, row.privacy()):
+                return False
+        return True
+
+    def sharePhotoVisible(s, root, folder, linkName):
+        blobName = folder.links.get(linkName)
+        if not blobName:
+            return False
+        if not s.shareFolderVisible(root, folder):
+            return False
+        meta = s.blobs.meta(blobName.split('.')[0])
+        return s.shareCanSeePrivacy(root, meta.get('privacy'))
+
+    def shareVisible(s, root, folder):
+        # the same rule as 6.8, applied to what is shown in the share
+        if not s.shareFolderVisible(root, folder):
+            return False
+        if not folder.links and not s.childFolders(folder.path()):
+            return True
+        for linkName in folder.links:
+            if s.sharePhotoVisible(root, folder, linkName):
+                return True
+        for child in s.childFolders(folder.path()):
+            if s.shareVisible(root, child):
+                return True
+        return False
+
+    def shareCover(s, root, folder):
         for linkName in sorted(folder.links.keys()):
-            row = s.photoDict(folder, linkName)
-            hash = row['hash']
-            row['url'] = '/api/share/%s/photo/%s' % (token, hash)
-            row['thumb'] = '/api/share/%s/photo/%s?size=thumb' % (token, hash)
-            photos.append(row)
-        return {'name': folder.name(),
+            if s.sharePhotoVisible(root, folder, linkName):
+                return s.photoDict(folder, linkName)['thumb']
+        for child in s.childFolders(folder.path()):
+            if s.shareVisible(root, child):
+                cover = s.shareCover(root, child)
+                if cover:
+                    return cover
+        return None
+
+    def shareFolderBrief(s, root, folder):
+        children = [child for child in s.childFolders(folder.path())
+                    if s.shareVisible(root, child)]
+        photoCount = 0
+        for linkName in folder.links:
+            if s.sharePhotoVisible(root, folder, linkName):
+                photoCount += 1
+        return {'path': folder.path(),
+                'parentPath': folder.parentPath(),
+                'dirName': folder.dirName(),
+                'name': folder.name(),
+                'displayPath': s.displayPath(folder.path()),
                 'description': folder.description(),
                 'tags': folder.tags(),
-                'displayPath': s.displayPath(folder.path()),
+                'photoCount': photoCount,
+                'childCount': len(children),
+                'cover': s.shareCover(root, folder)}
+
+    def publicFolderDict(s, folder, relPath=''):
+        root = folder
+        token = root.shareToken()
+        relPath = s.normalizePath(relPath)
+        rootPath = root.path()
+        fullPath = "%s/%s" % (rootPath, relPath) if relPath else rootPath
+        current = s.folderByPath(fullPath)
+        if not s.shareFolderVisible(root, current):
+            raise FolderNotFound("folder is not found in share")
+        if not s.shareVisible(root, current):
+            raise FolderNotFound("folder is not found in share")
+
+        photoPath = urllib.parse.quote(relPath, safe='')
+        photos = []
+        for linkName in sorted(current.links.keys()):
+            if not s.sharePhotoVisible(root, current, linkName):
+                continue
+            row = s.photoDict(current, linkName)
+            hash = row['hash']
+            suffix = ('?path=%s' % photoPath) if photoPath else ''
+            sep = '&' if suffix else '?'
+            row['url'] = '/api/share/%s/photo/%s%s' % (token, hash, suffix)
+            row['thumb'] = '/api/share/%s/photo/%s%s%ssize=thumb' % (
+                token, hash, suffix, sep)
+            photos.append(row)
+
+        breadcrumbs = [{'name': root.name(), 'path': ''}]
+        if relPath:
+            parts = relPath.split('/')
+            for i in range(len(parts)):
+                sub = '/'.join(parts[:i + 1])
+                row = s.folders.get("%s/%s" % (rootPath, sub)
+                                    if rootPath else sub)
+                breadcrumbs.append({'name': row.name() if row else parts[i],
+                                    'path': sub})
+
+        parentRel = None
+        if relPath:
+            parentRel = relPath.rsplit('/', 1)[0] if '/' in relPath else ''
+        return {'name': current.name(),
+                'description': current.description(),
+                'tags': current.tags(),
+                'displayPath': s.displayPath(current.path()),
+                'rootName': root.name(),
+                'path': relPath,
+                'parentPath': parentRel,
+                'breadcrumbs': breadcrumbs,
                 'photos': photos,
-                'folders': [s.folderBrief(child)
-                            for child in s.childFolders(folder.path())]}
+                'photoCount': len(photos),
+                'folders': [s.shareFolderBrief(root, child)
+                            for child in s.childFolders(current.path())
+                            if s.shareVisible(root, child)]}
 
     # ----- restore links from tree.json -----
 
@@ -894,12 +1161,21 @@ class Albums():
                 pass
         return total
 
-    def summary(s):
+    def summary(s, access=None):
+        # D8: folder and album counters count only objects visible to the
+        # user; physical blob counters describe the whole storage
+        access = s.accessFor(access)
         with s.lock:
             blobCount = len(s.blobs.physical)
             blobSize = s.blobSize()
-            folderCount = len(s.folders)
-            albumCount = sum(1 for f in s.folders.values() if f.links)
+            visibleFolders = [f for f in s.folders.values()
+                              if access.visible(f)]
+            folderCount = len(visibleFolders)
+            albumCount = 0
+            for folder in visibleFolders:
+                if any(access.photoVisible(folder, linkName)
+                       for linkName in folder.links):
+                    albumCount += 1
             warnings = list(s.warnings)
         return {'blobCount': blobCount,
                 'blobSize': blobSize,
@@ -924,3 +1200,6 @@ Albums.Folder = AlbumsFolder
 
 from Albums_Tree import AlbumsTree
 Albums.Tree = AlbumsTree
+
+from Albums_Access import AlbumsAccess
+Albums.Access = AlbumsAccess

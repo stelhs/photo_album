@@ -1,0 +1,44 @@
+<!-- ============================================================
+     Элементы просмотрщика фотографий (PhotoViewer.js):
+     иконки кнопок панели и подпись под фотографией.
+     Блоки:
+       download_icon - иконка кнопки «Скачать»
+       share_icon    - иконка кнопки «Поделиться»
+       caption       - подпись под фото; подблоки:
+         caption_text - «Имя — описание» (переносы строк сохраняются)
+         caption_tags - теги фотографии
+     Подставляется в: PhotoViewer.js (панель и подпись PhotoSwipe).
+     ============================================================ -->
+
+<!-- Иконка кнопки «Скачать» -->
+<!-- START BLOCK: download_icon -->
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round"
+         style="width: 24px; height: 24px; display: block;">
+        <path d="M12 3v12"/><path d="M7 11l5 5 5-5"/>
+        <path d="M4 20h16"/>
+    </svg>
+<!-- END BLOCK: download_icon -->
+
+<!-- Иконка кнопки «Поделиться» -->
+<!-- START BLOCK: share_icon -->
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round"
+         style="width: 24px; height: 24px; display: block;">
+        <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/>
+        <circle cx="18" cy="19" r="3"/>
+        <path d="M8.6 13.5l6.8 4"/><path d="M15.4 6.5l-6.8 4"/>
+    </svg>
+<!-- END BLOCK: share_icon -->
+
+<!-- Подпись под фотографией: название — описание, ниже теги -->
+<!-- START BLOCK: caption -->
+    <!-- START BLOCK: caption_text -->
+        <span class="pswp__caption_text">{caption}</span>
+    <!-- END BLOCK: caption_text -->
+    <!-- START BLOCK: caption_tags -->
+        <span class="pswp__tags">{tags}</span>
+    <!-- END BLOCK: caption_tags -->
+<!-- END BLOCK: caption -->

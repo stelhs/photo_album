@@ -1,0 +1,34 @@
+<!-- ============================================================
+     Блок «Последняя синхронизация» страницы статуса (ModStatus).
+     Блоки:
+       sync_empty - синхронизация ещё не выполнялась
+       sync       - описание последней синхронизации; подблоки:
+         finished - время завершения
+         message  - сообщение
+         error    - ошибка
+     Подставляется в: mod_status.html (элемент #status_sync_block).
+     ============================================================ -->
+
+<!-- Синхронизация ещё не выполнялась -->
+<!-- START BLOCK: sync_empty -->
+    <div class="empty_note">Синхронизация ещё не выполнялась</div>
+<!-- END BLOCK: sync_empty -->
+
+<!-- Последняя синхронизация -->
+<!-- START BLOCK: sync -->
+    <div class="status_line">Состояние: {state}</div>
+    <div class="status_line">Начало: {started}<!-- START BLOCK: finished -->
+             &middot; Завершение: {finished}
+        <!-- END BLOCK: finished --></div>
+    <div class="status_line">Перенесено файлов: {copied} &middot;
+        Удалено файлов: {deleted}</div>
+    <div class="status_line">Конфликтов: {conflicts}</div>
+    <!-- Сообщение синхронизации -->
+    <!-- START BLOCK: message -->
+        <div class="status_message">{message}</div>
+    <!-- END BLOCK: message -->
+    <!-- Ошибка синхронизации -->
+    <!-- START BLOCK: error -->
+        <div class="error_msg visible">{error}</div>
+    <!-- END BLOCK: error -->
+<!-- END BLOCK: sync -->

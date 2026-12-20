@@ -40,6 +40,10 @@ class StatusBusy(AppError):
     pass
 
 
+class AccessDenied(AppError):
+    pass
+
+
 class UserNotRegistredError(AppError):
     pass
 

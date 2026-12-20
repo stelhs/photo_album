@@ -36,6 +36,7 @@ function applyViewport(pswp) {
 
 // gallery — элемент с ссылками a.photo_link, onRegister(lightbox, pswp) —
 // необязательный обработчик uiRegister (кнопки и т.п.)
+// provider — ui или страница Share: поставщик шаблонов (tplOpen)
 export function lightboxOpen(gallery, onRegister=null) {
     if (!gallery)
         return null
@@ -75,6 +76,7 @@ export function lightboxOpen(gallery, onRegister=null) {
             itemData.caption = linkEl.dataset.pswpCaption || ''
             itemData.pswpTags = linkEl.dataset.pswpTags || ''
             itemData.photoName = linkEl.dataset.photoName || ''
+            itemData.photoOrig = linkEl.dataset.photoOrig || ''
         }
         return itemData
     })
@@ -116,8 +118,63 @@ export function lightboxOpen(gallery, onRegister=null) {
 }
 
 
+function splitExt(name) {
+    const idx = name.lastIndexOf('.')
+    if (idx > 0 && idx < name.length - 1)
+        return [name.slice(0, idx), name.slice(idx)]
+    return [name, '']
+}
+
+
+function slideName(data) {
+    const linkName = String(data.photoName || '').trim()
+    if (linkName)
+        return linkName
+    const orig = String(data.photoOrig || '').trim()
+    if (orig)
+        return splitExt(orig)[0]
+    return 'photo'
+}
+
+
+// Подпись «Имя — описание» (14.3): имя — название фото, описание — из
+// метаданных; теги в подпись не входят.
+function slideCaption(data) {
+    const name = slideName(data)
+    const desc = String(data.caption || '').trim()
+    if (desc)
+        return name + ' — ' + desc
+    return name
+}
+
+
+function safeFileName(text) {
+    let out = String(text || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
+    out = out.replace(/\s+/g, ' ').trim()
+    return out
+}
+
+
+// Осмысленное имя файла: «Имя — описание» с исходным расширением,
+// обрезанное до 120 символов.
+function slideFileName(data) {
+    const name = slideName(data)
+    const desc = String(data.caption || '').trim()
+    const parts = splitExt(name)
+    let base = parts[0]
+    if (desc)
+        base += ' — ' + desc
+    base = safeFileName(base)
+    if (base.length > 120)
+        base = base.slice(0, 120).trim()
+    if (!base)
+        base = 'photo'
+    return base + parts[1]
+}
+
+
 // Подпись под фотографией (описание из album.json)
-export function registerCaption(lightbox, pswp) {
+export function registerCaption(lightbox, pswp, provider) {
     pswp.ui.registerElement({
         name: 'caption',
         order: 9,
@@ -128,18 +185,22 @@ export function registerCaption(lightbox, pswp) {
             el.className = el.className + ' pswp__caption album_photo_caption'
             const update = () => {
                 const data = pswp.currSlide ? pswp.currSlide.data : null
-                const caption = data && data.caption ? data.caption : ''
+                const caption = data ? slideCaption(data) : ''
                 const tags = data && data.pswpTags ? data.pswpTags : ''
-                let html = ''
-                if (caption)
-                    html += escapeHtml(caption).split('\n').join('<br>')
-                if (tags) {
-                    if (html)
-                        html += '<br>'
-                    html += '<span class="pswp__tags">' +
-                            escapeHtml(tags) + '</span>'
+                const tpl = provider.tplOpen('photo_viewer.html')
+                tpl.assign(null)
+                if (caption || tags) {
+                    tpl.assign('caption')
+                    if (caption) {
+                        tpl.assign('caption_text', {
+                            'caption': escapeHtml(caption)})
+                    }
+                    if (tags) {
+                        tpl.assign('caption_tags', {
+                            'tags': escapeHtml(tags)})
+                    }
                 }
-                el.innerHTML = html
+                el.innerHTML = tpl.result()
                 el.style.display = (caption || tags) ? 'block' : 'none'
             }
             pswp.on('change', update)
@@ -149,42 +210,23 @@ export function registerCaption(lightbox, pswp) {
 }
 
 
-const ICON_STYLE = 'width: 24px; height: 24px; display: block;'
-
-const DOWNLOAD_ICON =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"' +
-    ' fill="none" stroke="currentColor" stroke-width="2"' +
-    ' stroke-linecap="round" stroke-linejoin="round" style="' +
-    ICON_STYLE + '">' +
-    '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/>' +
-    '<path d="M4 20h16"/></svg>'
-
-const SHARE_ICON =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"' +
-    ' fill="none" stroke="currentColor" stroke-width="2"' +
-    ' stroke-linecap="round" stroke-linejoin="round" style="' +
-    ICON_STYLE + '">' +
-    '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/>' +
-    '<circle cx="18" cy="19" r="3"/>' +
-    '<path d="M8.6 13.5l6.8 4"/><path d="M15.4 6.5l-6.8 4"/></svg>'
-
-
 // Кнопка «Скачать» (иконка) в панели просмотрщика
-export function registerDownloadButton(lightbox, pswp) {
+export function registerDownloadButton(lightbox, pswp, provider) {
     pswp.ui.registerElement({
         name: 'download-button',
         order: 8,
         isButton: true,
         tagName: 'a',
-        html: DOWNLOAD_ICON,
+        html: provider.tplRender('photo_viewer.html', 'download_icon'),
         onInit: (el, pswp) => {
             el.style.color = '#fff'
             el.style.padding = '8px'
             el.title = 'Скачать'
             el.setAttribute('aria-label', 'Скачать')
             pswp.on('change', () => {
-                el.href = pswp.currSlide.data.src
-                el.target = '_blank'
+                const data = pswp.currSlide.data
+                el.href = data.src
+                el.download = slideFileName(data)
             })
         }
     })
@@ -196,13 +238,13 @@ export function registerDownloadButton(lightbox, pswp) {
 // «Поделиться» (Telegram, мессенджеры и т.п.) с вложенным изображением;
 // иначе изображение копируется в буфер обмена (если браузер умеет),
 // иначе просто скачивается файл.
-export function registerShareButton(lightbox, pswp) {
+export function registerShareButton(lightbox, pswp, provider) {
     pswp.ui.registerElement({
         name: 'share-button',
         order: 7,
         isButton: true,
         tagName: 'a',
-        html: SHARE_ICON,
+        html: provider.tplRender('photo_viewer.html', 'share_icon'),
         onInit: (el, pswp) => {
             el.style.color = '#fff'
             el.style.padding = '8px'
@@ -218,38 +260,24 @@ export function registerShareButton(lightbox, pswp) {
 
 
 // Вся интерактивная часть просмотрщика: подпись, «Поделиться», «Скачать»
-export function registerViewerUi(lightbox, pswp) {
-    registerCaption(lightbox, pswp)
-    registerShareButton(lightbox, pswp)
-    registerDownloadButton(lightbox, pswp)
+export function registerViewerUi(lightbox, pswp, provider) {
+    registerCaption(lightbox, pswp, provider)
+    registerShareButton(lightbox, pswp, provider)
+    registerDownloadButton(lightbox, pswp, provider)
 }
 
 
-function escapeHtml(text) {
-    if (text === null || text === undefined)
-        return ''
-    return String(text)
-        .split('&').join('&amp;')
-        .split('<').join('&lt;')
-        .split('>').join('&gt;')
-        .split('"').join('&quot;')
-        .split("'").join('&#39;')
-}
-
-
+// Всплывающее уведомление просмотрщика (стили в ui.css: .photo_notify)
 function notify(text) {
     let box = document.getElementById('photo_notify')
     if (!box) {
         box = document.createElement('div')
         box.id = 'photo_notify'
-        box.style.cssText = 'position: fixed; left: 50%; bottom: 24px;' +
-            ' transform: translateX(-50%); z-index: 100000;' +
-            ' background: rgba(0,0,0,0.85); color: #fff; padding: 10px 16px;' +
-            ' border-radius: 10px; font-size: 14px; max-width: 90%;' +
-            ' text-align: center; pointer-events: none;'
+        box.className = 'photo_notify'
         document.body.appendChild(box)
     }
-    box.innerHTML = escapeHtml(text)
+    box.textContent = text === null || text === undefined ?
+        '' : String(text)
     box.style.display = 'block'
     clearTimeout(box._timer)
     box._timer = setTimeout(() => { box.style.display = 'none' }, 3000)
@@ -304,7 +332,9 @@ async function shareCurrentPhoto(pswp) {
         return
     const data = pswp.currSlide.data
     const url = data.src
-    const name = data.photoName || 'photo.jpg'
+    const name = slideFileName(data)
+    const title = slideName(data)
+    const text = slideCaption(data)
 
     let blob
     try {
@@ -322,7 +352,8 @@ async function shareCurrentPhoto(pswp) {
     // 1. Системное меню «Поделиться» (Android: Telegram, мессенджеры...)
     if (navigator.canShare && navigator.canShare({files: [file]})) {
         try {
-            await navigator.share({files: [file], title: name})
+            await navigator.share({files: [file], title: title,
+                                   text: text})
             return
         } catch (err) {
             if (err && err.name === 'AbortError')

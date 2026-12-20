@@ -24,12 +24,13 @@ export class ModFolder extends ModuleBase {
     async html(args) {
         this.path = args['path'] || ''
         if (!this.path) {
-            return '<div class="page"><div class="empty_note">' +
-                   'Папка не выбрана. ' +
-                   '<a href="#album_list">К списку папок</a>' +
-                   '</div></div>'
+            this.stopLightbox()
+            const tpl = this.ui.tplOpen('mod_folder.html')
+            tpl.assign(null)
+            tpl.assign('no_folder')
+            return tpl.result()
         }
-        this.editMode = args['edit'] == '1'
+        this.editMode = false
         this.selected = new Set()
         this.photoMetaHash = null
         this.uploading = false
@@ -38,70 +39,112 @@ export class ModFolder extends ModuleBase {
                                               {'path': this.path})
         const folder = resp['folder']
         this.folder = folder
+        this.editMode = args['edit'] == '1' && !!folder['canModify']
         this.pathPick = folder['parentPath'] || ''
         const displayNames = (folder['displayPath'] || '').split(' / ')
         if (!folder['parentPath'])
             this.pathPickDisplay = '/'
         else
-            this.pathPickDisplay = '/' + displayNames.slice(0, -1).join(' / ')
+            this.pathPickDisplay =
+                '/' + displayNames.slice(0, -1).join(' / ')
 
         const tpl = this.ui.tplOpen('mod_folder.html')
         const backLink = folder['parentPath'] ?
-            mklink('folder', {'path': folder['parentPath']}) :
-            mklink('album_list')
+            mklink('album_tree', {'path': folder['parentPath']}) :
+            mklink('album_tree')
         const editLink = mklink('folder', {'path': this.path, 'edit': '1'})
         const cancelLink = mklink('folder', {'path': this.path})
 
-        const tagsHtml = (folder['tags'] && folder['tags'].length) ?
-            '<div class="tags">' + folder['tags'].map(t =>
-                '<span class="tag">' + escapeHtml(t) + '</span>').join('') +
-            '</div>' : ''
-        const descHtml = folder['description'] ?
-            '<div class="folder_description">' +
-            escapeHtml(folder['description']) + '</div>' : ''
         let meta = sprintf('%d фото', folder['photoCount'])
-        if (folder['childCount'])
-            meta += sprintf(' &middot; %d %s', folder['childCount'],
+        if (folder['childCount']) {
+            meta += sprintf(' \u00b7 %d %s', folder['childCount'],
                             pluralRu(folder['childCount'],
                                      'подпапка', 'подпапки', 'подпапок'))
+        }
 
-        tpl.assign(null, {
-            'toolbar_html': this.toolbarHtml(backLink, editLink),
+        tpl.assign(null)
+        tpl.assign('page_body', {
+            'back_link': escapeHtml(backLink),
             'name': escapeHtml(folder['name']),
             'display_path': escapeHtml(folder['displayPath'] || ''),
-            'description_html': descHtml,
-            'tags_html': tagsHtml,
-            'meta': meta,
-            'folders_html': this.foldersHtml(folder['folders'] || []),
-            'selection_html': this.editMode ? this.selectionHtml() : ''})
+            'meta': escapeHtml(meta)})
+
+        if (folder['canUpload'])
+            tpl.assign('upload_btn')
+        if (!this.editMode && folder['canModify']) {
+            tpl.assign('edit_btn', {'edit_link': escapeHtml(editLink)})
+            if (!folder['shareToken'] &&
+                    folder['privacy'] != 'superPrivate')
+                tpl.assign('share_btn')
+        }
+        if (folder['description']) {
+            tpl.assign('description',
+                       {'description': escapeHtml(folder['description'])})
+        }
+        const tags = folder['tags'] || []
+        if (tags.length) {
+            tpl.assign('tags')
+            for (let tag of tags)
+                tpl.assign('tag', {'title': escapeHtml(tag)})
+        }
+        const privacy = folder['privacy']
+        if (privacy && privacy != 'public') {
+            tpl.assign('privacy_badge', {
+                'privacy': escapeHtml(privacy),
+                'privacy_title': escapeHtml(privacyLabel(privacy))})
+        }
+        if (folder['hiddenContent'])
+            tpl.assign('hidden_warning')
 
         if (folder['shareToken'])
-            tpl.assign('share_box', {
-                'share_link': escapeHtml(window.location.origin + '/s/' +
-                                         folder['shareToken'])})
+            this.assignShareBox(tpl, folder)
 
         if (this.editMode) {
             tpl.assign('edit_box', {
                 'name': escapeHtml(folder['name']),
                 'description': escapeHtml(folder['description'] || ''),
-                'tags_text': escapeHtml((folder['tags'] || []).join(', ')),
+                'tags_text': escapeHtml(tags.join(', ')),
                 'parent_display': escapeHtml(this.pathPickDisplay),
                 'cancel_link': escapeHtml(cancelLink)})
+            if (folder['isAdmin']) {
+                tpl.assign('privacy_field')
+                for (let value of PRIVACY_VALUES) {
+                    tpl.assign('option', {
+                        'value': escapeHtml(value),
+                        'selected': value == folder['privacy'] ?
+                            ' selected' : '',
+                        'title': escapeHtml(privacyLabel(value))})
+                }
+            }
             tpl.assign('photo_meta_box')
         }
 
-        tpl.assign('upload_box')
+        const children = folder['folders'] || []
+        if (children.length) {
+            tpl.assign('folders_section')
+            for (let row of children)
+                tpl.assign('folder_tile',
+                           {'html': this.folderTileHtml(row)})
+        }
+
+        if (this.editMode) {
+            tpl.assign('selection_toolbar')
+        }
 
         const photos = folder['photos'] || []
         if (photos.length) {
             if (this.editMode) {
                 tpl.assign('photo_edit_grid')
-                for (let photo of photos)
-                    tpl.assign('photo_edit_row', this.photoEditRow(photo))
+                for (let photo of photos) {
+                    tpl.assign('photo_edit_row',
+                               {'html': this.photoEditTileHtml(photo)})
+                }
             } else {
                 tpl.assign('photo_grid')
-                for (let photo of photos)
-                    tpl.assign('photo_row', this.photoRow(photo))
+                for (let photo of photos) {
+                    tpl.assign('photo_row',
+                               {'html': this.photoTileHtml(photo)})
+                }
             }
         } else {
             tpl.assign('no_photos')
@@ -120,7 +163,8 @@ export class ModFolder extends ModuleBase {
                 if (editMode)
                     linkArgs['edit'] = '1'
                 try {
-                    history.replaceState(null, '', mklink('folder', linkArgs))
+                    history.replaceState(null, '',
+                                         mklink('folder', linkArgs))
                 } catch (err) {}
                 this.onUploadShow()
             }
@@ -128,102 +172,91 @@ export class ModFolder extends ModuleBase {
         return result
     }
 
-    toolbarHtml(backLink, editLink) {
-        let html = '<div class="toolbar">'
-        html += '<a class="btn btn_small btn_gray" href="' +
-                escapeHtml(backLink) + '">Назад</a>'
-        html += '<a class="btn" onclick="ui.pushUiEvent(\'uploadShow\')">' +
-                'Добавить фото</a>'
-        if (!this.editMode) {
-            html += '<a class="btn btn_small" href="' + escapeHtml(editLink) +
-                    '">Редактировать папку</a>'
-            if (!this.folder.shareToken)
-                html += '<a class="btn btn_small btn_gray" ' +
-                        'onclick="ui.pushUiEvent(\'shareEnable\')">' +
-                        'Поделиться</a>'
+    assignShareBox(tpl, folder) {
+        tpl.assign('share_box', {
+            'share_link': escapeHtml(window.location.origin + '/s/' +
+                                     folder['shareToken'])})
+        if (folder['shareActive'] && !folder['shareExpired']) {
+            tpl.assign('share_unlimited')
+        } else if (folder['shareExpired']) {
+            let text = 'Действует до: ' + fmtDate(folder['shareExpired'])
+            if (!folder['shareActive'])
+                text += ' (срок истёк)'
+            tpl.assign('share_expired',
+                       {'share_expired_text': escapeHtml(text)})
+        } else if (!folder['shareActive']) {
+            tpl.assign('share_inactive')
         }
-        html += '</div>'
-        return html
+        if (folder['canModify'])
+            tpl.assign('share_close')
     }
 
-    foldersHtml(children) {
-        if (!children.length)
-            return ''
-        let html = '<div class="section_title">Подпапки</div>'
-        html += '<div class="folder_tiles">'
-        for (let row of children) {
-            html += '<div class="folder_tile" ' +
-                    'onclick="window.location.hash=\'' +
-                    escapeHtml(mklink('folder', {'path': row['path']})) + '\'">'
-            html += '<div class="folder_tile_cover">'
-            if (row['cover'])
-                html += '<img src="' + escapeHtml(row['cover']) +
-                        '" loading="lazy">'
-            html += '</div>'
-            html += '<div class="folder_tile_name">' +
-                    escapeHtml(row['name']) + '</div>'
-            html += '<div class="folder_tile_meta">' +
-                    sprintf('%d фото', row['photoCount']) + '</div>'
-            html += '</div>'
-        }
-        html += '</div>'
-        return html
+    folderTileHtml(row) {
+        const tpl = this.ui.tplOpen('w_folder_tile.html')
+        tpl.assign(null, {
+            'link': escapeHtml(
+                mklink('album_tree', {'path': row['path']})),
+            'title': escapeHtml(row['name']),
+            'meta': escapeHtml(sprintf('%d фото', row['photoCount']))})
+        if (row['cover'])
+            tpl.assign('cover_img', {'cover': escapeHtml(row['cover'])})
+        else
+            tpl.assign('no_cover')
+        return tpl.result()
     }
 
-    selectionHtml() {
-        let html = '<div class="toolbar selection_toolbar">'
-        html += '<a class="btn btn_small btn_gray" ' +
-                'onclick="ui.pushUiEvent(\'selectAll\')">Выбрать все</a>'
-        html += '<a class="btn btn_small btn_gray" ' +
-                'onclick="ui.pushUiEvent(\'selectNone\')">Снять выделение</a>'
-        html += '<a class="btn btn_small" ' +
-                'onclick="ui.pushUiEvent(\'copySelected\')">' +
-                'Скопировать в папку...</a>'
-        html += '<a class="btn btn_small" ' +
-                'onclick="ui.pushUiEvent(\'moveSelected\')">' +
-                'Перенести в папку...</a>'
-        html += '<a class="btn btn_small" ' +
-                'onclick="ui.pushUiEvent(\'tagsSelected\')">' +
-                'Задать теги...</a>'
-        html += '</div>'
-        html += '<div class="error_msg" id="selection_error"></div>'
-        return html
-    }
-
-    photoRow(photo) {
+    photoTileHtml(photo) {
         const desc = photo['description'] ? photo['description'] : ''
-        const tags = photo['tags'] || []
-        const tagsText = tags.map(t => '#' + t).join(' ')
-        return {'url': escapeHtml(photo['url']),
-                'thumb': escapeHtml(photo['thumb']),
-                'width': photo['width'] ? photo['width'] : 1200,
-                'height': photo['height'] ? photo['height'] : 1200,
-                'name': escapeHtml(photo['name']),
-                'description': escapeHtml(desc),
-                'description_html': desc ?
-                    '<div class="photo_desc">' + escapeHtml(desc) +
-                    '</div>' : '',
-                'tags_text': escapeHtml(tagsText),
-                'tags_html': tagsText ?
-                    '<div class="photo_tags">' + escapeHtml(tagsText) +
-                    '</div>' : ''}
+        const tagsText = (photo['tags'] || []).map(t => '#' + t).join(' ')
+        const tpl = this.ui.tplOpen('w_photo_tile.html')
+        tpl.assign(null, {
+            'url': escapeHtml(photo['url']),
+            'thumb': escapeHtml(photo['thumb']),
+            'width': photo['width'] ? photo['width'] : 1200,
+            'height': photo['height'] ? photo['height'] : 1200,
+            'name': escapeHtml(photo['name']),
+            'origName': escapeHtml(photo['origName'] || ''),
+            'description': escapeHtml(desc),
+            'tags_text': escapeHtml(tagsText)})
+        if (desc)
+            tpl.assign('description', {'description': escapeHtml(desc)})
+        if (tagsText)
+            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+        return tpl.result()
     }
 
-    photoEditRow(photo) {
-        const row = this.photoRow(photo)
-        row['hash'] = escapeHtml(photo['hash'])
-        return row
+    photoEditTileHtml(photo) {
+        const desc = photo['description'] ? photo['description'] : ''
+        const tagsText = (photo['tags'] || []).map(t => '#' + t).join(' ')
+        const tpl = this.ui.tplOpen('w_photo_edit_tile.html')
+        tpl.assign(null, {
+            'name': escapeHtml(photo['name']),
+            'thumb': escapeHtml(photo['thumb']),
+            'hash': escapeHtml(photo['hash']),
+            'description': escapeHtml(desc),
+            'tags_text': escapeHtml(tagsText)})
+        if (desc)
+            tpl.assign('description', {'description': escapeHtml(desc)})
+        if (tagsText)
+            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+        return tpl.result()
     }
 
-    initLightbox(openPhotoHash=null) {
+    stopLightbox() {
         if (this.lightbox) {
             try { this.lightbox.destroy() } catch (err) {}
             this.lightbox = null
         }
+    }
+
+    initLightbox(openPhotoHash=null) {
+        this.stopLightbox()
         const grid = $$('photo_grid')
         if (!grid)
             return
-        this.lightbox = lightboxOpen(grid, registerViewerUi)
+        this.lightbox = lightboxOpen(
+            grid, (lightbox, pswp) =>
+                registerViewerUi(lightbox, pswp, this.ui))
         if (openPhotoHash && this.lightbox && this.folder) {
             const photos = this.folder['photos'] || []
             const index = photos.findIndex(p => p['hash'] == openPhotoHash)
@@ -233,7 +266,8 @@ export class ModFolder extends ModuleBase {
     }
 
     applySelectionDom() {
-        const tiles = document.querySelectorAll('#photo_edit_grid .photo_tile')
+        const tiles =
+            document.querySelectorAll('#photo_edit_grid .photo_tile')
         for (let tile of tiles) {
             const name = tile.dataset.name
             const on = this.selected.has(name)
@@ -311,9 +345,9 @@ export class ModFolder extends ModuleBase {
         try {
             for (let i = 0; i < files.length; i++) {
                 const file = files[i]
-                statusDiv.innerHTML = sprintf('Загрузка %d из %d: %s',
-                                              i + 1, files.length,
-                                              escapeHtml(file.name))
+                statusDiv.innerHTML =
+                    sprintf('Загрузка %d из %d: %s', i + 1, files.length,
+                            escapeHtml(file.name))
                 const url = '/api/folder/photo?path=' +
                             encodeURIComponent(this.path) +
                             '&name=' + encodeURIComponent(file.name)
@@ -325,9 +359,9 @@ export class ModFolder extends ModuleBase {
                 } catch (err) {
                     if (err instanceof Ui.AuthError)
                         throw err
-                    throw new Ui.NetworkError(sprintf('Файл %s: %s',
-                                                      file.name,
-                                                      err.message || err))
+                    throw new Ui.NetworkError(
+                        sprintf('Файл %s: %s', file.name,
+                                err.message || err))
                 }
                 uploaded++
             }
@@ -366,13 +400,18 @@ export class ModFolder extends ModuleBase {
             }
             return
         }
+        const payload = {
+            'path': this.path,
+            'name': name,
+            'description': description,
+            'tags': tags,
+            'parentPath': this.pathPick}
+        const privacyEl = $$('edit_folder_privacy')
+        if (privacyEl)
+            payload['privacy'] = privacyEl.value
         try {
-            const resp = await this.ui.requestPost('/api/folder/update', {
-                'path': this.path,
-                'name': name,
-                'description': description,
-                'tags': tags,
-                'parentPath': this.pathPick})
+            const resp = await this.ui.requestPost('/api/folder/update',
+                                                   payload)
             const link = mklink('folder', {'path': resp['path']})
             if (window.location.hash == link)
                 await this.ui.render()
@@ -405,23 +444,53 @@ export class ModFolder extends ModuleBase {
     }
 
     async onFolderDelete() {
-        if (!confirm(sprintf('Удалить папку «%s» со всем содержимым?',
-                             this.folder['name'])))
+        const folder = this.folder
+        let msg = sprintf('Удалить папку «%s» со всем содержимым?',
+                          folder['name'])
+        if (folder['hiddenContent']) {
+            msg += '\n\nВнимание: в папке есть скрытое содержимое'
+            if (folder['hiddenPhotos'] !== null &&
+                    folder['hiddenPhotos'] !== undefined) {
+                msg += sprintf(' (фото: %d, подпапок: %d)',
+                               folder['hiddenPhotos'] || 0,
+                               folder['hiddenFolders'] || 0)
+            }
+            msg += '. Оно также будет удалено.'
+        }
+        if (!confirm(msg))
             return
         try {
-            await this.deleteFolderAndGoParent()
+            await this.deleteFolderAndGoParent(folder['hiddenContent'])
         } catch (err) {
             if (err instanceof Ui.AuthError)
                 throw err
+            if (err instanceof Ui.NetworkError &&
+                    err.errCode == 'confirmRequired') {
+                if (!confirm('Внимание: в папке есть скрытое содержимое. ' +
+                             'Удалить папку со всем содержимым?'))
+                    return
+                try {
+                    await this.deleteFolderAndGoParent(true)
+                } catch (err2) {
+                    if (err2 instanceof Ui.AuthError)
+                        throw err2
+                    this.selectionError(err2.message || err2)
+                }
+                return
+            }
             this.selectionError(err.message || err)
         }
     }
 
-    async deleteFolderAndGoParent() {
+    async deleteFolderAndGoParent(force=false) {
         const parentPath = this.folder['parentPath'] || ''
-        await this.ui.requestPost('/api/folder/delete', {'path': this.path})
-        const link = parentPath ? mklink('folder', {'path': parentPath}) :
-                                  mklink('album_list')
+        const payload = {'path': this.path}
+        if (force)
+            payload['force'] = true
+        await this.ui.requestPost('/api/folder/delete', payload)
+        const link = parentPath ?
+            mklink('album_tree', {'path': parentPath}) :
+            mklink('album_tree')
         if (window.location.hash == link)
             await this.ui.render()
         else
@@ -433,6 +502,8 @@ export class ModFolder extends ModuleBase {
             const resp = await this.ui.requestPost('/api/folder/share', {
                 'path': this.path, 'enable': true})
             this.folder['shareToken'] = resp['shareToken']
+            this.folder['shareExpired'] = resp['shareExpired']
+            this.folder['shareActive'] = resp['shareActive']
             await this.ui.render()
         } catch (err) {
             if (err instanceof Ui.AuthError)
@@ -446,6 +517,8 @@ export class ModFolder extends ModuleBase {
             await this.ui.requestPost('/api/folder/share', {
                 'path': this.path, 'enable': false})
             this.folder['shareToken'] = null
+            this.folder['shareExpired'] = null
+            this.folder['shareActive'] = false
             await this.ui.render()
         } catch (err) {
             if (err instanceof Ui.AuthError)
@@ -519,13 +592,15 @@ export class ModFolder extends ModuleBase {
             return
         }
         const target = await this.picker.open({
-            'title': move ? 'Перенести в папку...' : 'Скопировать в папку...',
+            'title': move ? 'Перенести в папку...' :
+                            'Скопировать в папку...',
             'selectedPath': '',
             'rootSelectable': false})
         if (!target)
             return
         const linkNames = Array.from(this.selected)
-        const url = move ? '/api/folder/photos/move' : '/api/folder/photos/copy'
+        const url = move ? '/api/folder/photos/move' :
+                           '/api/folder/photos/copy'
         try {
             const resp = await this.ui.requestPost(url, {
                 'path': this.path,
@@ -533,9 +608,11 @@ export class ModFolder extends ModuleBase {
                 'linkNames': linkNames})
             const skipped = (resp['skipped'] || []).length
             if (move) {
-                let msg = sprintf('Перенесено фото: %d', resp['moved'] || 0)
+                let msg = sprintf('Перенесено фото: %d',
+                                  resp['moved'] || 0)
                 if (skipped)
-                    msg += sprintf('; уже были в целевой папке: %d', skipped)
+                    msg += sprintf('; уже были в целевой папке: %d',
+                                   skipped)
                 alert(msg)
                 if (resp['sourceEmpty']) {
                     if (confirm(sprintf(
@@ -548,9 +625,11 @@ export class ModFolder extends ModuleBase {
                 }
                 await this.ui.render()
             } else {
-                let msg = sprintf('Скопировано фото: %d', resp['copied'] || 0)
+                let msg = sprintf('Скопировано фото: %d',
+                                  resp['copied'] || 0)
                 if (skipped)
-                    msg += sprintf('; уже были в целевой папке: %d', skipped)
+                    msg += sprintf('; уже были в целевой папке: %d',
+                                   skipped)
                 alert(msg)
                 await this.ui.render()
             }
@@ -592,6 +671,16 @@ export class ModFolder extends ModuleBase {
         const tagsEl = $$('photo_meta_tags')
         if (tagsEl)
             tagsEl.value = (photo['tags'] || []).join(', ')
+        const privField = $$('photo_meta_privacy_field')
+        const privSel = $$('photo_meta_privacy')
+        if (privField && privSel) {
+            if (this.folder && this.folder['isAdmin']) {
+                privField.style.display = ''
+                privSel.value = photo['privacy'] || 'public'
+            } else {
+                privField.style.display = 'none'
+            }
+        }
         const errEl = $$('photo_meta_error')
         if (errEl) {
             errEl.className = 'error_msg'
@@ -609,37 +698,31 @@ export class ModFolder extends ModuleBase {
         const listDiv = $$('photo_meta_folders')
         if (!listDiv)
             return
+        const tpl = this.ui.tplOpen('w_photo_folders.html')
+        tpl.assign(null)
         try {
             const resp = await this.ui.requestGet('/api/photo/' +
                                                   encodeURIComponent(hash) +
                                                   '/folders')
             const rows = resp['folders'] || []
             if (!rows.length) {
-                listDiv.innerHTML = '<div class="empty_note">' +
-                    'Фото не найдено ни в одной папке</div>'
-                return
+                tpl.assign('folders_empty')
+            } else {
+                tpl.assign('folders')
+                for (let row of rows) {
+                    const display = row['displayPath'] ?
+                        '/ ' + row['displayPath'] : '/'
+                    tpl.assign('folder',
+                               {'display': escapeHtml(display)})
+                }
             }
-            let html = ''
-            for (let row of rows) {
-                html += '<div class="photo_meta_folder">'
-                html += '<span>' +
-                        escapeHtml('/' + (row['displayPath'] || '')) +
-                        '</span>'
-                html += '<span class="tree_album_unlink" data-path="' +
-                        escapeHtml(row['path']) + '" data-linkname="' +
-                        escapeHtml(row['linkName']) +
-                        '" onclick="ui.pushUiEvent(' +
-                        '\'photoRemoveFromFolder\', this.dataset)">' +
-                        '&times;</span>'
-                html += '</div>'
-            }
-            listDiv.innerHTML = html
         } catch (err) {
             if (err instanceof Ui.AuthError)
                 throw err
-            listDiv.innerHTML = '<div class="error_msg visible">' +
-                                escapeHtml(err.message || err) + '</div>'
+            tpl.assign('folders_error',
+                       {'message': escapeHtml(err.message || err)})
         }
+        listDiv.innerHTML = tpl.result()
     }
 
     onPhotoMetaHide() {
@@ -661,11 +744,14 @@ export class ModFolder extends ModuleBase {
             errEl.className = 'error_msg'
             errEl.innerHTML = ''
         }
+        const payload = {'hash': this.photoMetaHash,
+                         'description': description,
+                         'tags': tags}
+        const privSel = $$('photo_meta_privacy')
+        if (privSel && this.folder && this.folder['isAdmin'])
+            payload['privacy'] = privSel.value
         try {
-            await this.ui.requestPost('/api/photo/update', {
-                'hash': this.photoMetaHash,
-                'description': description,
-                'tags': tags})
+            await this.ui.requestPost('/api/photo/update', payload)
         } catch (err) {
             if (err instanceof Ui.AuthError)
                 throw err
@@ -677,31 +763,6 @@ export class ModFolder extends ModuleBase {
         }
         this.onPhotoMetaHide()
         await this.ui.render()
-    }
-
-    async onPhotoRemoveFromFolder(evData) {
-        const path = evData['path']
-        const linkName = evData['linkname']
-        if (!path || !linkName)
-            return
-        try {
-            await this.ui.requestPost('/api/folder/photo/delete', {
-                'path': path, 'linkName': linkName})
-        } catch (err) {
-            if (err instanceof Ui.AuthError)
-                throw err
-            const errEl = $$('photo_meta_error')
-            if (errEl) {
-                errEl.innerHTML = escapeHtml(err.message || err)
-                errEl.className = 'error_msg visible'
-            }
-            return
-        }
-        if (path == this.path) {
-            await this.ui.render()
-            return
-        }
-        await this.loadPhotoFolders(this.photoMetaHash)
     }
 
     uiEventHandler(evType, evData={}) {
@@ -742,8 +803,6 @@ export class ModFolder extends ModuleBase {
             return this.onPhotoMetaHide()
         case 'photoMetaSave':
             return this.onPhotoMetaSave()
-        case 'photoRemoveFromFolder':
-            return this.onPhotoRemoveFromFolder(evData)
         }
     }
 

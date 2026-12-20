@@ -8,10 +8,11 @@ class Sync():
     # Storage synchronisation by one Unison over SSH (two equal peers),
     # according to the order: local actualize, Unison, local actualize,
     # Unison. Excludes local derivative files from synchronisation.
+    # 13.7, 13.8: users.json is synchronised now, audit.log is local
     LOCAL_EXCLUDES = ['Path tree.json',
                       'Path blob/metadata.json',
                       'Path .cache',
-                      'Path users.json']
+                      'Path audit.log']
 
     def __init__(s, pa):
         s.pa = pa

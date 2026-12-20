@@ -6,6 +6,7 @@ from ConfPhotoAlbum import *
 from Task import *
 from Users import Users
 from Albums import Albums
+from Audit import Audit
 from Status import Status
 from Ui import Ui
 from Exceptions import *
@@ -22,6 +23,7 @@ class PhotoAlbum():
             s.log.err("can't create storage dir %s: %s" % (storageDir, e))
         s.users = Users(s)
         s.albums = Albums(s)
+        s.audit = Audit(s)
         s.status = Status(s)
         s.ui = Ui(s) if startUi else None
 

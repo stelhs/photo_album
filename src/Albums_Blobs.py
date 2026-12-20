@@ -30,6 +30,7 @@ class AlbumsBlobs():
     HASH_RE = re.compile(r'^[0-9a-f]{64}$')
     CONFLICT_RE = re.compile(r'^([0-9a-f]{64})\.json\.conflict-.*$')
     META_SUFFIX = '.json'
+    PRIVACY_LEVELS = ('public', 'private', 'superPrivate')
 
     def __init__(s, albums):
         s.albums = albums
@@ -184,7 +185,9 @@ class AlbumsBlobs():
                 'added': now(),
                 'updated': now(),
                 'description': '',
-                'tags': []}
+                'tags': [],
+                'createdBy': None,
+                'privacy': 'public'}
 
     def meta(s, hash, renameBroken=True):
         data = s._readJsonFile(s.metaPath(hash), renameBroken=renameBroken)
@@ -200,6 +203,16 @@ class AlbumsBlobs():
                     except (TypeError, ValueError):
                         pass
             result['tags'] = AlbumsBlobs.normalizeTags(data.get('tags', []))
+            createdBy = data.get('createdBy')
+            try:
+                result['createdBy'] = (int(createdBy)
+                                       if createdBy is not None else None)
+            except (TypeError, ValueError):
+                result['createdBy'] = None
+            privacy = str(data.get('privacy') or 'public')
+            if privacy not in AlbumsBlobs.PRIVACY_LEVELS:
+                privacy = 'public'
+            result['privacy'] = privacy
         return result
 
     def hasMeta(s, hash):
@@ -213,11 +226,14 @@ class AlbumsBlobs():
             s.writeJson(s.metaPath(hash), data)
         return data
 
-    def ensureMeta(s, hash, blobName, origName='', mime='', body=None):
+    def ensureMeta(s, hash, blobName, origName='', mime='', body=None,
+                   createdBy=None):
         if s.hasMeta(hash):
             return s.meta(hash)
         meta = AlbumsBlobs.defaultMeta(blobName)
         meta['origName'] = origName or (blobName or '')
+        # createdBy is the author of the first upload only (answer 5)
+        meta['createdBy'] = createdBy
         ext = os.path.splitext(blobName)[1].lstrip('.')
         meta['mime'] = mime or AlbumsBlobs.mimeByExt(ext)
         if body is not None:
@@ -235,7 +251,8 @@ class AlbumsBlobs():
         meta['updated'] = now()
         return s.saveMeta(hash, meta)
 
-    def updateMeta(s, hash, description=None, tags=None, origName=None):
+    def updateMeta(s, hash, description=None, tags=None, origName=None,
+                   privacy=None):
         with s.lock:
             meta = s.meta(hash)
             if description is not None:
@@ -244,6 +261,12 @@ class AlbumsBlobs():
                 meta['tags'] = AlbumsBlobs.normalizeTags(tags)
             if origName is not None and str(origName).strip():
                 meta['origName'] = str(origName).strip()
+            if privacy is not None:
+                privacy = str(privacy)
+                if privacy not in AlbumsBlobs.PRIVACY_LEVELS:
+                    raise PhotoError(
+                        "неверный уровень приватности: %s" % privacy)
+                meta['privacy'] = privacy
             return s.saveMeta(hash, meta)
 
     def freeSpace(s):
@@ -254,7 +277,7 @@ class AlbumsBlobs():
             return None
 
     def _storeBody(s, hash, blobName, body, origName='', mime='',
-                   checkLimit=False):
+                   checkLimit=False, createdBy=None):
         if not body:
             raise UploadError("photo file is empty")
         if checkLimit:
@@ -276,10 +299,12 @@ class AlbumsBlobs():
         s.physical[hash] = blobName
         sniffed = AlbumsBlobs.sniffMime(body)
         meta = s.ensureMeta(hash, blobName, origName=origName,
-                            mime=sniffed or mime, body=body)
+                            mime=sniffed or mime, body=body,
+                            createdBy=createdBy)
         return meta
 
-    def importBytes(s, origName, body, mime=None, checkLimit=True):
+    def importBytes(s, origName, body, mime=None, checkLimit=True,
+                    createdBy=None):
         # Import bytes as a blob (used for web upload). Returns tuple
         # (hash, blobName, meta).
         if not body:
@@ -293,7 +318,8 @@ class AlbumsBlobs():
         blobName = "%s.%s" % (hash, ext)
         with s.lock:
             meta = s._storeBody(hash, blobName, body, origName=origName,
-                                mime=sniffed, checkLimit=checkLimit)
+                                mime=sniffed, checkLimit=checkLimit,
+                                createdBy=createdBy)
             return hash, blobName, meta
 
     def importFile(s, srcPath, origName=None, warnCb=None):

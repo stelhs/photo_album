@@ -1,0 +1,20 @@
+<!-- ============================================================
+     Плитка найденной фотографии (ModSearch).
+     Клик открывает папку с этой фотографией в просмотрщике.
+     Метки: link, thumb, name, description, tags_text, folder_display.
+     Блоки: description, tags.
+     Подставляется в: mod_search.html (блок photo_row).
+     ============================================================ -->
+<div class="photo_tile photo_result"
+     onclick="window.location.hash='{link}'">
+    <img src="{thumb}" loading="lazy" alt="{name}">
+    <!-- Описание фотографии (если задано) -->
+    <!-- START BLOCK: description -->
+        <div class="photo_desc">{description}</div>
+    <!-- END BLOCK: description -->
+    <!-- Теги фотографии (если заданы) -->
+    <!-- START BLOCK: tags -->
+        <div class="photo_tags">{tags_text}</div>
+    <!-- END BLOCK: tags -->
+    <div class="photo_result_album">{folder_display}</div>
+</div>

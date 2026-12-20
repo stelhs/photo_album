@@ -1,0 +1,24 @@
+<!-- ============================================================
+     Фрагменты «хлебных крошек» (цепочка пути к текущей папке).
+     JS-код только вызывает tplOpen/assign/result для каждого блока.
+     Блоки:
+       crumb_link    - ссылка на промежуточный уровень
+       crumb_sep     - разделитель "/" между уровнями
+       crumb_current - последний (текущий) уровень, без ссылки
+     Подставляется в: mod_album_tree.html (метка {breadcrumbs_html}).
+     ============================================================ -->
+
+<!-- Ссылка на уровень -->
+<!-- START BLOCK: crumb_link -->
+    <a class="breadcrumb" href="{link}">{title}</a>
+<!-- END BLOCK: crumb_link -->
+
+<!-- Разделитель уровней -->
+<!-- START BLOCK: crumb_sep -->
+    <span class="breadcrumb_sep"> / </span>
+<!-- END BLOCK: crumb_sep -->
+
+<!-- Текущий уровень -->
+<!-- START BLOCK: crumb_current -->
+    <span class="breadcrumb_current">{title}</span>
+<!-- END BLOCK: crumb_current -->

@@ -1,11 +1,11 @@
 import { StrontiumTpl } from './StrontiumTpl.js'
 import { ModuleBase } from './ModuleBase.js'
 import { ModLogin } from './ModLogin.js'
-import { ModAlbumList } from './ModAlbumList.js'
+import { ModAlbumTree } from './ModAlbumTree.js'
 import { ModFolder } from './ModFolder.js'
 import { ModSearch } from './ModSearch.js'
-import { ModTree } from './ModTree.js'
 import { ModStatus } from './ModStatus.js'
+import { ModUsers } from './ModUsers.js'
 
 export class Ui {
     static Error = class extends Error {}
@@ -22,9 +22,9 @@ export class Ui {
         this.templates = {}
         this.divMainContent = $$('mainContent')
         this.userInfo = null
-        this.modules = [new ModLogin(this), new ModAlbumList(this),
+        this.modules = [new ModLogin(this), new ModAlbumTree(this),
                         new ModFolder(this), new ModSearch(this),
-                        new ModTree(this), new ModStatus(this)]
+                        new ModStatus(this), new ModUsers(this)]
     }
 
     async init() {
@@ -48,7 +48,14 @@ export class Ui {
         }
 
         if (!moduleName)
-            moduleName = "album_list"
+            moduleName = "album_tree"
+
+        if (moduleName == "album_list" || moduleName == "tree") {
+            moduleName = "album_tree"
+            try {
+                history.replaceState(null, "", "#album_tree")
+            } catch (err) {}
+        }
 
         let mod = null
         try {
@@ -287,6 +294,18 @@ export class Ui {
         if (!(fName in this.templates))
             throw new Ui.Error(sprintf('Template %s is not defined', fName))
         return new StrontiumTpl(this.templates[fName], marks)
+    }
+
+    // Render a template or one of its blocks straight away (for small
+    // fragments, e.g. one table row or one card)
+    tplRender(fName, block=null, data={}) {
+        const tpl = this.tplOpen(fName)
+        tpl.assign(null)
+        if (block)
+            tpl.assign(block, data)
+        else
+            tpl.assign(null, data)
+        return tpl.result()
     }
 }
 

@@ -1,4 +1,13 @@
+<!-- ============================================================
+     Страница раздела «Статус» (ModStatus): текущая операция,
+     последняя синхронизация, сводка хранилища и предупреждения.
+     Содержимое блоков обновляется опросом (ModStatus.refresh)
+     через шаблоны w_status_task.html, w_status_sync.html,
+     w_status_summary.html и w_status_warnings.html.
+     Подставляется в: body.html (блок module_html).
+     ============================================================ -->
 <div class="page">
+    <!-- Кнопки запуска операций (блокируются, пока задача идёт) -->
     <div class="toolbar">
         <a class="btn" id="status_actualize"
            onclick="ui.pushUiEvent('runActualize')">Актуализировать</a>

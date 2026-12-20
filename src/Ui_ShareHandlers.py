@@ -6,7 +6,8 @@ from Albums_Blobs import AlbumsBlobs
 
 class UiShareHandlers():
     # Public access by share link. No authorization required: access is
-    # granted by unguessable shareToken of folder metadata.json.
+    # granted by unguessable shareToken of folder metadata.json. Share
+    # link shows the shared folder and its subfolders (12.2, 12.3).
     def __init__(s, ui):
         s.ui = ui
         s.pa = ui.pa
@@ -16,6 +17,8 @@ class UiShareHandlers():
 
         s.httpServer.setReqHandler("GET", "/s/{shareToken}", s.sharePage,
                                    retJson=False)
+        s.httpServer.setReqHandler("GET", "/s/{shareToken}/{relPath:any}",
+                                   s.sharePage, retJson=False)
         s.httpServer.setReqHandler("GET", "/api/share/{shareToken}", s.folder)
         s.httpServer.setReqHandler(
             "GET", "/api/share/{shareToken}/photo/{hash}", s.photo,
@@ -39,18 +42,58 @@ class UiShareHandlers():
 
 
     def folder(s, args, conn):
-        folder = s.folderByToken(args['shareToken'])
-        return {'folder': s.albums.publicFolderDict(folder)}
+        root = s.folderByToken(args['shareToken'])
+        try:
+            relPath = s.albums.normalizePath(args.get('path', ''))
+            data = s.albums.publicFolderDict(root, relPath)
+        except FolderNotFound:
+            raise HttpHandlerError("folder is not found", "notFound")
+        return {'folder': data}
+
+
+    def photoVisibleInShare(s, root, folder, hash):
+        for linkName, blobName in folder.links.items():
+            if blobName.split('.')[0] != hash:
+                continue
+            if s.albums.sharePhotoVisible(root, folder, linkName):
+                return True
+        return False
 
 
     def photo(s, args, conn):
-        folder = s.folderByToken(args['shareToken'])
+        root = s.folderByToken(args['shareToken'])
         hash = str(args.get('hash', ''))
         if not AlbumsBlobs.HASH_RE.match(hash):
             raise HttpHandlerError("photo is not found", "notFound")
-        # Only photos linked in this shared folder are available
-        if not any(blobName.split('.')[0] == hash
-                   for blobName in folder.links.values()):
+        try:
+            relPath = s.albums.normalizePath(args.get('path', ''))
+        except FolderNotFound:
+            raise HttpHandlerError("photo is not found", "notFound")
+        rootPath = root.path()
+        if relPath:
+            fullPath = ("%s/%s" % (rootPath, relPath) if rootPath
+                        else relPath)
+            with s.albums.lock:
+                target = s.albums.folders.get(fullPath)
+            if target is None:
+                raise HttpHandlerError("photo is not found", "notFound")
+            candidates = [target]
+        else:
+            with s.albums.lock:
+                allFolders = list(s.albums.folders.values())
+            candidates = []
+            for folder in allFolders:
+                if (folder.path() == rootPath or
+                        folder.path().startswith(rootPath + '/')):
+                    candidates.append(folder)
+        allowed = False
+        for folder in candidates:
+            if not s.albums.shareFolderVisible(root, folder):
+                continue
+            if s.photoVisibleInShare(root, folder, hash):
+                allowed = True
+                break
+        if not allowed:
             raise HttpHandlerError("photo is not found", "notFound")
         path = None
         mime = None

@@ -1,0 +1,23 @@
+<!-- ============================================================
+     Фрагменты «хлебных крошек» для страницы по ссылке (Share.js).
+     Переходы внутри расшаренной папки идут через shareGo() и
+     не меняют адрес страницы (history.pushState).
+     Блоки: crumb_link, crumb_sep, crumb_current.
+     Подставляется в: share_page.html (метка {breadcrumbs_html}).
+     ============================================================ -->
+
+<!-- Ссылка на уровень внутри расшаренной папки -->
+<!-- START BLOCK: crumb_link -->
+    <a class="breadcrumb" href="{link}" data-rel="{rel}"
+       onclick="return shareGo(this, event)">{title}</a>
+<!-- END BLOCK: crumb_link -->
+
+<!-- Разделитель уровней -->
+<!-- START BLOCK: crumb_sep -->
+    <span class="breadcrumb_sep"> / </span>
+<!-- END BLOCK: crumb_sep -->
+
+<!-- Текущий уровень -->
+<!-- START BLOCK: crumb_current -->
+    <span class="breadcrumb_current">{title}</span>
+<!-- END BLOCK: crumb_current -->

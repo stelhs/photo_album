@@ -1,101 +1,291 @@
+import { StrontiumTpl } from './StrontiumTpl.js'
 import { lightboxOpen, registerViewerUi } from './PhotoViewer.js'
 
-// Public folder page (share link /s/<shareToken>). Works without login.
+// Public folder page (share link /s/TOKEN/relpath, see shareUrl).
+// Works without login; navigation stays inside the shared folder (12.2).
+// Разметка страницы — в шаблонах share_page.html, w_folder_card_share.html,
+// w_photo_tile.html и w_breadcrumbs_share.html (получаются через /api/setup).
+function parseLocation() {
+    const parts = window.location.pathname.split('/').filter(x => x)
+    let token = ''
+    if (parts.length > 0 && parts[0] == 's')
+        token = parts[1] || ''
+    else
+        token = parts[0] || ''
+    let rel = ''
+    if (parts.length > 2) {
+        const decoded = parts.slice(2).map((item) => {
+            try {
+                return decodeURIComponent(item)
+            } catch (err) {
+                return item
+            }
+        })
+        rel = decoded.join('/')
+    }
+    return {'token': token, 'rel': rel}
+}
+
+
+function shareUrl(token, rel) {
+    let url = '/s/' + encodeURIComponent(token)
+    if (rel) {
+        const enc = rel.split('/').map(x => encodeURIComponent(x)).join('/')
+        url += '/' + enc
+    }
+    return url
+}
+
+
+function shareGo(el, event) {
+    if (event)
+        event.preventDefault()
+    if (window.sharePage)
+        window.sharePage.go(el.dataset.rel || '')
+    return false
+}
+
+
+window.shareGo = shareGo
+
+
 class SharePage {
     constructor() {
         this.div = document.getElementById('shareContent')
-        this.token = window.location.pathname.split('/').filter(x => x).pop()
+        const loc = parseLocation()
+        this.token = loc.token
+        this.rel = loc.rel
+        this.templates = null
+        this.folder = null
+        this.lightbox = null
+        window.addEventListener('popstate', () => {
+            const cur = parseLocation()
+            this.token = cur.token
+            this.rel = cur.rel
+            this.load()
+        })
     }
 
     async init() {
+        await this.load()
+    }
+
+    // Шаблоны страницы приходят с сервера (GET /api/setup, без авторизации)
+    async obtainTemplates() {
+        if (this.templates)
+            return
+        const resp = await fetch('/api/setup')
+        const data = await resp.json()
+        this.templates = data['templates'] || {}
+    }
+
+    tplOpen(fName, marks={}) {
+        if (!this.templates || !(fName in this.templates))
+            throw new Error(sprintf('Template %s is not defined', fName))
+        return new StrontiumTpl(this.templates[fName], marks)
+    }
+
+    tplRender(fName, block=null, data={}) {
+        const tpl = this.tplOpen(fName)
+        tpl.assign(null)
+        if (block)
+            tpl.assign(block, data)
+        else
+            tpl.assign(null, data)
+        return tpl.result()
+    }
+
+    stopLightbox() {
+        if (this.lightbox) {
+            try { this.lightbox.destroy() } catch (err) {}
+            this.lightbox = null
+        }
+    }
+
+    errorShow(msg) {
+        this.stopLightbox()
+        if (this.templates) {
+            this.div.innerHTML = this.tplRender('share_page.html', 'error',
+                                                {'message': escapeHtml(msg)})
+        } else {
+            this.div.textContent = msg
+        }
+    }
+
+    async load() {
+        this.stopLightbox()
         try {
-            const resp = await fetch(
-                '/api/share/' + encodeURIComponent(this.token))
+            await this.obtainTemplates()
+        } catch (err) {
+            this.errorShow('Ошибка загрузки шаблонов: ' + err)
+            return
+        }
+        try {
+            let url = '/api/share/' + encodeURIComponent(this.token)
+            if (this.rel)
+                url += '?path=' + encodeURIComponent(this.rel)
+            const resp = await fetch(url)
             const data = await resp.json()
             if (data['status'] != 'ok') {
                 this.errorShow(data['reason'] || 'Папка не найдена')
                 return
             }
             this.folder = data['folder']
+            document.title = this.folder.name + ' - Фотоальбом'
             this.render()
         } catch (err) {
             this.errorShow('Ошибка загрузки: ' + err)
         }
     }
 
-    errorShow(msg) {
-        this.div.innerHTML = '<div class="page">' +
-                             '<div class="error_msg visible">' +
-                             escapeHtml(msg) + '</div></div>'
+    go(rel) {
+        const url = shareUrl(this.token, rel)
+        try {
+            history.pushState(null, '', url)
+        } catch (err) {}
+        this.rel = rel || ''
+        this.load()
+    }
+
+    childRel(row) {
+        const part = row['dirName'] || row['path'].split('/').pop()
+        return this.rel ? this.rel + '/' + part : part
+    }
+
+    breadcrumbsHtml() {
+        const crumbs = this.folder.breadcrumbs || []
+        let html = ''
+        for (let i = 0; i < crumbs.length; i++) {
+            const crumb = crumbs[i]
+            const isLast = (i == crumbs.length - 1)
+            if (i > 0)
+                html += this.tplRender('w_breadcrumbs_share.html',
+                                       'crumb_sep')
+            const title = escapeHtml(crumb.name)
+            if (isLast) {
+                html += this.tplRender('w_breadcrumbs_share.html',
+                                       'crumb_current', {'title': title})
+            } else {
+                const link = shareUrl(this.token, crumb.path)
+                html += this.tplRender('w_breadcrumbs_share.html',
+                                       'crumb_link', {
+                                           'link': escapeHtml(link),
+                                           'rel': escapeHtml(crumb.path),
+                                           'title': title})
+            }
+        }
+        return html
+    }
+
+    folderCardHtml(row) {
+        const tpl = this.tplOpen('w_folder_card_share.html')
+        let meta = sprintf('%d фото', row.photoCount)
+        if (row.childCount) {
+            meta += sprintf(' \u00b7 %d %s', row.childCount,
+                            pluralRu(row.childCount, 'подпапка',
+                                     'подпапки', 'подпапок'))
+        }
+        tpl.assign(null, {
+            'rel': escapeHtml(this.childRel(row)),
+            'title': escapeHtml(row.name),
+            'meta': escapeHtml(meta)})
+        if (row.cover)
+            tpl.assign('cover_img', {'cover': escapeHtml(row.cover)})
+        else
+            tpl.assign('no_cover')
+        if (row.description) {
+            tpl.assign('description',
+                       {'description': escapeHtml(row.description)})
+        }
+        const tags = row.tags || []
+        if (tags.length) {
+            tpl.assign('tags')
+            for (let tag of tags)
+                tpl.assign('tag', {'title': escapeHtml(tag)})
+        }
+        return tpl.result()
+    }
+
+    photoTileHtml(photo) {
+        const desc = photo.description ? photo.description : ''
+        const tagsText = (photo.tags || []).map(t => '#' + t).join(' ')
+        const tpl = this.tplOpen('w_photo_tile.html')
+        tpl.assign(null, {
+            'url': escapeHtml(photo.url),
+            'thumb': escapeHtml(photo.thumb),
+            'width': photo.width ? photo.width : 1200,
+            'height': photo.height ? photo.height : 1200,
+            'name': escapeHtml(photo.name),
+            'origName': escapeHtml(photo.origName || ''),
+            'description': escapeHtml(desc),
+            'tags_text': escapeHtml(tagsText)})
+        if (desc)
+            tpl.assign('description', {'description': escapeHtml(desc)})
+        if (tagsText)
+            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+        return tpl.result()
     }
 
     render() {
+        this.stopLightbox()
         const folder = this.folder
-        let html = '<div class="share_header">'
-        html += '<h1>' + escapeHtml(folder.name) + '</h1>'
-        if (folder.displayPath)
-            html += '<div class="folder_path">' +
-                    escapeHtml(folder.displayPath) + '</div>'
-        if (folder.description)
-            html += '<div class="folder_description" ' +
-                    'style="white-space: pre-wrap">' +
-                    escapeHtml(folder.description) + '</div>'
-        if (folder.tags && folder.tags.length) {
-            html += '<div class="tags">' + folder.tags.map(t =>
-                '<span class="tag">' + escapeHtml(t) + '</span>').join('') +
-                '</div>'
-        }
-        html += '<div style="font-size: 13px; opacity: 0.7; margin-top: 4px">' +
-                folder.photos.length + ' фото</div>'
-        html += '</div>'
+        const rel = folder['path'] || ''
+        const folders = folder.folders || []
+        const photos = folder.photos || []
 
-        if (!folder.photos.length) {
-            html += '<div class="empty_note">В этой папке нет фотографий</div>'
-            this.div.innerHTML = html
-            return
+        const tpl = this.tplOpen('share_page.html')
+        tpl.assign(null)
+        tpl.assign('page', {
+            'breadcrumbs_html': this.breadcrumbsHtml(),
+            'name': escapeHtml(folder.name),
+            'photos_count': photos.length})
+        if (folder.description) {
+            tpl.assign('description', {
+                'description': escapeHtml(folder.description)})
         }
-
-        html += '<div class="photo_grid" id="photo_grid">'
-        for (let photo of folder.photos) {
-            const desc = photo.description ? photo.description : ''
-            const tags = (photo.tags || []).map(t => '#' + t).join(' ')
-            html += '<div class="photo_tile">' +
-                    '<a class="photo_link" href="' +
-                    escapeHtml(photo.url) + '"' +
-                    ' data-pswp-width="' + (photo.width || 1200) + '"' +
-                    ' data-pswp-height="' + (photo.height || 1200) + '"' +
-                    ' data-photo-name="' + escapeHtml(photo.name) + '"' +
-                    ' data-pswp-caption="' + escapeHtml(desc) + '"' +
-                    ' data-pswp-tags="' + escapeHtml(tags) + '">' +
-                    '<img src="' + escapeHtml(photo.thumb) +
-                    '" loading="lazy" alt="' +
-                    escapeHtml(photo.name) + '"></a>' +
-                    (desc ? '<div class="photo_desc">' +
-                            escapeHtml(desc) + '</div>' : '') +
-                    (tags ? '<div class="photo_tags">' +
-                            escapeHtml(tags) + '</div>' : '') +
-                    '</div>'
+        const tags = folder.tags || []
+        if (tags.length) {
+            tpl.assign('tags')
+            for (let tag of tags)
+                tpl.assign('tag', {'title': escapeHtml(tag)})
         }
-        html += '</div>'
-        this.div.innerHTML = html
+        if (rel) {
+            const parentRel = (folder['parentPath'] === null ||
+                               folder['parentPath'] === undefined) ?
+                '' : folder['parentPath']
+            tpl.assign('parent_nav',
+                       {'parent_rel': escapeHtml(parentRel)})
+        }
+        if (folders.length) {
+            tpl.assign('folders_section')
+            for (let row of folders) {
+                tpl.assign('folder_row',
+                           {'html': this.folderCardHtml(row)})
+            }
+        }
+        if (photos.length) {
+            tpl.assign('photos_section')
+            for (let photo of photos) {
+                tpl.assign('photo_row',
+                           {'html': this.photoTileHtml(photo)})
+            }
+        }
+        if (!folders.length && !photos.length)
+            tpl.assign('empty')
+        this.div.innerHTML = tpl.result()
 
-        this.lightbox = lightboxOpen(document.getElementById('photo_grid'),
-                                     registerViewerUi)
+        const grid = document.getElementById('photo_grid')
+        if (grid) {
+            this.lightbox = lightboxOpen(
+                grid, (lightbox, pswp) =>
+                    registerViewerUi(lightbox, pswp, this))
+        }
     }
 }
 
-function escapeHtml(text) {
-    if (text === null || text === undefined)
-        return ''
-    return String(text)
-        .split('&').join('&amp;')
-        .split('<').join('&lt;')
-        .split('>').join('&gt;')
-        .split('"').join('&quot;')
-        .split("'").join('&#39;')
-}
 
 window.addEventListener('load', () => {
     const page = new SharePage()
+    window.sharePage = page
     page.init()
 })

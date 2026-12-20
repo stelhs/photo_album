@@ -104,7 +104,8 @@ export class ModStatus extends ModuleBase {
         this.renderSummary(state['summary'] || {})
         this.renderWarnings(state['summary'] || {})
         const busy = !!state['busy']
-        for (let id of ['status_actualize', 'status_sync', 'status_restore']) {
+        for (let id of ['status_actualize', 'status_sync',
+                        'status_restore']) {
             const btn = $$(id)
             if (!btn)
                 continue
@@ -119,105 +120,105 @@ export class ModStatus extends ModuleBase {
         const el = $$('status_task')
         if (!el)
             return
+        const tpl = this.ui.tplOpen('w_status_task.html')
+        tpl.assign(null)
         if (!task) {
-            el.innerHTML = '<div class="empty_note">' +
-                           'Операции ещё не запускались</div>'
+            tpl.assign('task_empty')
+            el.innerHTML = tpl.result()
             return
         }
-        let html = '<div class="status_task_title">' +
-                   escapeHtml(task['title'] || task['name'] || '') +
-                   ' &mdash; ' +
-                   escapeHtml(this.stateText(task['state'])) + '</div>'
-        html += '<div class="status_line">Начало: ' +
-                escapeHtml(fmtDate(task['started'])) +
-                (task['finished'] ? ' &middot; Завершение: ' +
-                 escapeHtml(fmtDate(task['finished'])) : '') + '</div>'
+        tpl.assign('task', {
+            'title': escapeHtml(task['title'] || task['name'] || ''),
+            'state': escapeHtml(this.stateText(task['state'])),
+            'started': escapeHtml(fmtDate(task['started']))})
+        if (task['finished']) {
+            tpl.assign('finished',
+                       {'finished': escapeHtml(fmtDate(task['finished']))})
+        }
         const current = task['current'] || 0
         const total = task['total']
+        const hasTotal = total !== null && total !== undefined &&
+                         total !== ''
         if (task['state'] == 'running') {
-            if (total !== null && total !== undefined && total !== '') {
+            if (hasTotal) {
                 const totalNum = Number(total)
                 const pct = totalNum > 0 ?
-                    Math.min(100, Math.round(current / totalNum * 100)) : 0
-                html += '<div class="progress_outer visible">' +
-                        '<div class="progress_inner" style="width: ' +
-                        pct + '%">' +
-                        '</div></div>'
-                html += '<div class="status_line">сделано ' + current +
-                        ' из ' + totalNum + ' (' + pct + '%)</div>'
+                    Math.min(100,
+                             Math.round(current / totalNum * 100)) : 0
+                tpl.assign('progress', {
+                    'pct': pct,
+                    'current': current,
+                    'total': totalNum})
             } else {
-                html += '<div class="status_spinner_row">' +
-                        '<span class="status_spinner"></span>' +
-                        '<span>сделано ' + current + '</span></div>'
+                tpl.assign('spinner', {'current': current})
             }
         } else if (current) {
-            html += '<div class="status_line">сделано ' + current +
-                    (total !== null && total !== undefined ?
-                     ' из ' + total : '') + '</div>'
+            tpl.assign('done_count', {
+                'current': current,
+                'total_part': hasTotal ? ' из ' + total : ''})
         }
-        if (task['message'])
-            html += '<div class="status_message">' +
-                    escapeHtml(task['message']) + '</div>'
+        if (task['message']) {
+            tpl.assign('message',
+                       {'message': escapeHtml(task['message'])})
+        }
         if (task['error'])
-            html += '<div class="error_msg visible">' +
-                    escapeHtml(task['error']) + '</div>'
-        if (task['result'])
-            html += '<div class="status_line">Результат: ' +
-                    escapeHtml(this.resultText(task['name'], task['result'])) +
-                    '</div>'
-        if (task['warnings'] && task['warnings'].length)
-            html += '<div class="status_line">Предупреждений: ' +
-                    task['warnings'].length + '</div>'
-        el.innerHTML = html
+            tpl.assign('error', {'error': escapeHtml(task['error'])})
+        if (task['result']) {
+            tpl.assign('result', {
+                'result': escapeHtml(
+                    this.resultText(task['name'], task['result']))})
+        }
+        if (task['warnings'] && task['warnings'].length) {
+            tpl.assign('warnings',
+                       {'count': task['warnings'].length})
+        }
+        el.innerHTML = tpl.result()
     }
 
     renderLastSync(lastSync) {
         const el = $$('status_sync_block')
         if (!el)
             return
+        const tpl = this.ui.tplOpen('w_status_sync.html')
+        tpl.assign(null)
         if (!lastSync) {
-            el.innerHTML = '<div class="empty_note">' +
-                           'Синхронизация ещё не выполнялась</div>'
+            tpl.assign('sync_empty')
+            el.innerHTML = tpl.result()
             return
         }
-        let html = '<div class="status_line">Состояние: ' +
-                   escapeHtml(this.stateText(lastSync['state'])) + '</div>'
-        html += '<div class="status_line">Начало: ' +
-                escapeHtml(fmtDate(lastSync['started'])) +
-                (lastSync['finished'] ? ' &middot; Завершение: ' +
-                 escapeHtml(fmtDate(lastSync['finished'])) : '') + '</div>'
-        html += '<div class="status_line">Перенесено файлов: ' +
-                (lastSync['copied'] || 0) + ' &middot; Удалено файлов: ' +
-                (lastSync['deleted'] || 0) + '</div>'
         let conflicts = lastSync['conflicts']
         if (Array.isArray(conflicts))
             conflicts = conflicts.length
-        html += '<div class="status_line">Конфликтов: ' +
-                (conflicts || 0) + '</div>'
-        if (lastSync['message'])
-            html += '<div class="status_message">' +
-                    escapeHtml(lastSync['message']) + '</div>'
+        tpl.assign('sync', {
+            'state': escapeHtml(this.stateText(lastSync['state'])),
+            'started': escapeHtml(fmtDate(lastSync['started'])),
+            'copied': lastSync['copied'] || 0,
+            'deleted': lastSync['deleted'] || 0,
+            'conflicts': conflicts || 0})
+        if (lastSync['finished']) {
+            tpl.assign('finished', {
+                'finished': escapeHtml(fmtDate(lastSync['finished']))})
+        }
+        if (lastSync['message']) {
+            tpl.assign('message',
+                       {'message': escapeHtml(lastSync['message'])})
+        }
         if (lastSync['error'])
-            html += '<div class="error_msg visible">' +
-                    escapeHtml(lastSync['error']) + '</div>'
-        el.innerHTML = html
+            tpl.assign('error', {'error': escapeHtml(lastSync['error'])})
+        el.innerHTML = tpl.result()
     }
 
     renderSummary(summary) {
         const el = $$('status_summary')
         if (!el)
             return
-        let html = '<div class="status_summary">'
-        html += '<div>Файлов в blob/: ' + (summary['blobCount'] || 0) + '</div>'
-        html += '<div>Размер blob/: ' +
-                escapeHtml(fmtSize(summary['blobSize'] || 0)) + '</div>'
-        html += '<div>Свободно на ФС: ' +
-                escapeHtml(fmtSize(summary['freeSpace'] || 0)) + '</div>'
-        html += '<div>Папок: ' + (summary['folderCount'] || 0) +
-                ' &middot; альбомов: ' + (summary['albumCount'] || 0) + '</div>'
-        html += '<div>Предупреждений: ' +
-                (summary['warningsCount'] || 0) + '</div>'
-        html += '</div>'
+        const html = this.ui.tplRender('w_status_summary.html', null, {
+            'blob_count': summary['blobCount'] || 0,
+            'blob_size': escapeHtml(fmtSize(summary['blobSize'] || 0)),
+            'free_space': escapeHtml(fmtSize(summary['freeSpace'] || 0)),
+            'folder_count': summary['folderCount'] || 0,
+            'album_count': summary['albumCount'] || 0,
+            'warnings_count': summary['warningsCount'] || 0})
         el.innerHTML = html
     }
 
@@ -226,15 +227,17 @@ export class ModStatus extends ModuleBase {
         if (!el)
             return
         const warnings = summary['warnings'] || []
+        const tpl = this.ui.tplOpen('w_status_warnings.html')
+        tpl.assign(null)
         if (!warnings.length) {
-            el.innerHTML = '<div class="empty_note">Предупреждений нет</div>'
-            return
+            tpl.assign('warnings_empty')
+        } else {
+            tpl.assign('warnings')
+            for (let warning of warnings)
+                tpl.assign('warning',
+                           {'text': escapeHtml(warning)})
         }
-        let html = '<ul class="status_warnings_list">'
-        for (let warning of warnings)
-            html += '<li>' + escapeHtml(warning) + '</li>'
-        html += '</ul>'
-        el.innerHTML = html
+        el.innerHTML = tpl.result()
     }
 
     async runOperation(url) {

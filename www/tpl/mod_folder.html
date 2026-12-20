@@ -1,25 +1,107 @@
+<!-- ============================================================
+     Страница папки (ModFolder): просмотр и редактирование папки.
+     Блоки:
+       upload_btn        - кнопка «Добавить фото»
+       edit_btn          - кнопка «Редактировать папку»
+       share_btn         - кнопка «Поделиться» (если ссылки ещё нет)
+       description       - описание папки
+       tags / tag        - теги папки
+       privacy_badge     - метка приватности (если не public)
+       hidden_warning    - в папке есть скрытое содержимое (без цифр!)
+       share_box         - блок ссылки для просмотра (подблоки ниже)
+       edit_box          - форма редактирования папки
+       folders_section   - подпапки (folder_tile повторяется)
+       selection_toolbar - панель массовых операций (режим правки)
+       photo_meta_box    - форма метаданных выбранной фотографии
+       upload_box        - прогресс загрузки фотографий
+       photo_grid        - сетка фото (photo_row повторяется)
+       photo_edit_grid   - сетка фото в режиме правки (photo_edit_row)
+       no_photos         - заглушка «нет фотографий»
+       no_folder         - папка не выбрана (пустой адрес)
+     HTML плиток/карточек формируется шаблонами w_photo_tile.html,
+     w_photo_edit_tile.html и w_folder_tile.html.
+     Подставляется в: body.html (блок module_html).
+     ============================================================ -->
 <div class="page">
-    {toolbar_html}
+    <!-- Папка не выбрана (пустой адрес или раздел без параметров) -->
+    <!-- START BLOCK: no_folder -->
+        <div class="empty_note">Папка не выбрана.
+            <a href="#album_tree">К списку папок</a></div>
+    <!-- END BLOCK: no_folder -->
 
+    <!-- Тело страницы папки: показывается, когда папка выбрана -->
+    <!-- START BLOCK: page_body -->
+    <!-- Панель инструментов -->
+    <div class="toolbar">
+        <a class="btn btn_small btn_gray" href="{back_link}">Назад</a>
+        <!-- START BLOCK: upload_btn -->
+            <a class="btn"
+               onclick="ui.pushUiEvent('uploadShow')">Добавить фото</a>
+        <!-- END BLOCK: upload_btn -->
+        <!-- START BLOCK: edit_btn -->
+            <a class="btn btn_small" href="{edit_link}">Редактировать папку</a>
+        <!-- END BLOCK: edit_btn -->
+        <!-- START BLOCK: share_btn -->
+            <a class="btn btn_small btn_gray"
+               onclick="ui.pushUiEvent('shareEnable')">Поделиться</a>
+        <!-- END BLOCK: share_btn -->
+    </div>
+
+    <!-- Заголовок папки: название, путь, описание, теги, счётчики -->
     <div class="folder_header">
         <h1>{name}</h1>
         <div class="folder_path">{display_path}</div>
-        {description_html}
-        {tags_html}
+        <!-- START BLOCK: description -->
+            <div class="folder_description">{description}</div>
+        <!-- END BLOCK: description -->
+        <!-- START BLOCK: tags -->
+            <div class="tags">
+                <!-- START BLOCK: tag -->
+                    <span class="tag">{title}</span>
+                <!-- END BLOCK: tag -->
+            </div>
+        <!-- END BLOCK: tags -->
         <div class="folder_meta">{meta}</div>
+        <!-- START BLOCK: privacy_badge -->
+            <span class="privacy_badge privacy_{privacy}">{privacy_title}</span>
+        <!-- END BLOCK: privacy_badge -->
     </div>
 
+    <!-- Предупреждение: в папке есть скрытое содержимое.
+         Количество скрытых объектов не показывается. -->
+    <!-- START BLOCK: hidden_warning -->
+        <div class="hidden_warning">В папке есть скрытое содержимое</div>
+    <!-- END BLOCK: hidden_warning -->
+
+    <!-- Ссылка для просмотра папки без авторизации -->
     <!-- START BLOCK: share_box -->
         <div class="share_box">
             <div>Ссылка для просмотра (работает без авторизации):</div>
             <div class="share_link" id="share_link">{share_link}</div>
-            <div class="toolbar" style="margin-top: 8px">
-                <a class="btn btn_small btn_gray"
-                   onclick="ui.pushUiEvent('shareDisable')">Закрыть доступ</a>
-            </div>
+            <!-- Ссылка без ограничения срока действия -->
+            <!-- START BLOCK: share_unlimited -->
+                <div class="share_expired">Срок действия не ограничен</div>
+            <!-- END BLOCK: share_unlimited -->
+            <!-- Ссылка ограничена датой -->
+            <!-- START BLOCK: share_expired -->
+                <div class="share_expired">{share_expired_text}</div>
+            <!-- END BLOCK: share_expired -->
+            <!-- Срок действия ссылки истёк -->
+            <!-- START BLOCK: share_inactive -->
+                <div class="share_expired">Срок действия ссылки истёк</div>
+            <!-- END BLOCK: share_inactive -->
+            <!-- Кнопка закрытия доступа (для тех, кто может менять) -->
+            <!-- START BLOCK: share_close -->
+                <div class="toolbar" style="margin-top: 8px">
+                    <a class="btn btn_small btn_gray"
+                       onclick="ui.pushUiEvent('shareDisable')">
+                Закрыть доступ</a>
+                </div>
+            <!-- END BLOCK: share_close -->
         </div>
     <!-- END BLOCK: share_box -->
 
+    <!-- Форма редактирования папки (открывается по ?edit=1) -->
     <!-- START BLOCK: edit_box -->
         <div id="folder_edit_box">
             <div class="field">
@@ -36,6 +118,17 @@
                 <input type="text" class="input_text" id="edit_folder_tags"
                        value="{tags_text}">
             </div>
+            <!-- Выбор приватности (только для администратора) -->
+            <!-- START BLOCK: privacy_field -->
+                <div class="field">
+                    <label>Приватность</label>
+                    <select class="input_text" id="edit_folder_privacy">
+                        <!-- START BLOCK: option -->
+                            <option value="{value}"{selected}>{title}</option>
+                        <!-- END BLOCK: option -->
+                    </select>
+                </div>
+            <!-- END BLOCK: privacy_field -->
             <div class="field">
                 <label>Путь (родительская папка)</label>
                 <div class="folder_path_field"
@@ -57,9 +150,35 @@
         </div>
     <!-- END BLOCK: edit_box -->
 
-    {folders_html}
-    {selection_html}
+    <!-- Подпапки -->
+    <!-- START BLOCK: folders_section -->
+        <div class="section_title">Подпапки</div>
+        <div class="folder_tiles">
+            <!-- START BLOCK: folder_tile -->
+                {html}
+            <!-- END BLOCK: folder_tile -->
+        </div>
+    <!-- END BLOCK: folders_section -->
 
+    <!-- Панель массовых операций над фотографиями (режим правки) -->
+    <!-- START BLOCK: selection_toolbar -->
+        <div class="toolbar selection_toolbar">
+            <a class="btn btn_small btn_gray"
+               onclick="ui.pushUiEvent('selectAll')">Выбрать все</a>
+            <a class="btn btn_small btn_gray"
+               onclick="ui.pushUiEvent('selectNone')">Снять выделение</a>
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('copySelected')">
+                Скопировать в папку...</a>
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('moveSelected')">Перенести в папку...</a>
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('tagsSelected')">Задать теги...</a>
+        </div>
+        <div class="error_msg" id="selection_error"></div>
+    <!-- END BLOCK: selection_toolbar -->
+
+    <!-- Форма метаданных фотографии (показывается по карандашу) -->
     <!-- START BLOCK: photo_meta_box -->
         <div id="photo_meta_box" style="display: none">
             <h3>Фотография: <span id="photo_meta_name"></span></h3>
@@ -71,6 +190,16 @@
             <div class="field">
                 <label>Теги (через запятую или пробел)</label>
                 <input type="text" class="input_text" id="photo_meta_tags">
+            </div>
+            <!-- Выбор приватности фото (только для администратора) -->
+            <div class="field" id="photo_meta_privacy_field"
+                 style="display: none">
+                <label>Приватность</label>
+                <select class="input_text" id="photo_meta_privacy">
+                    <option value="public">Видят все</option>
+                    <option value="private">Приватный</option>
+                    <option value="superPrivate">Суперприватный</option>
+                </select>
             </div>
             <div class="field">
                 <label>Папки, в которых есть фото</label>
@@ -87,6 +216,7 @@
         </div>
     <!-- END BLOCK: photo_meta_box -->
 
+    <!-- Прогресс загрузки фотографий -->
     <!-- START BLOCK: upload_box -->
         <div id="upload_box" style="display: none">
             <div class="progress_outer" id="upload_progress_outer">
@@ -102,51 +232,30 @@
         </div>
     <!-- END BLOCK: upload_box -->
 
+    <!-- Сетка фотографий (режим просмотра) -->
     <!-- START BLOCK: photo_grid -->
         <div class="photo_grid" id="photo_grid">
             <!-- START BLOCK: photo_row -->
-                <div class="photo_tile">
-                    <a class="photo_link" href="{url}"
-                       data-pswp-width="{width}" data-pswp-height="{height}"
-                       data-photo-name="{name}"
-                       data-pswp-caption="{description}"
-                       data-pswp-tags="{tags_text}">
-                        <img src="{thumb}" loading="lazy" alt="{name}">
-                    </a>
-                    {description_html}
-                    {tags_html}
-                </div>
+                {html}
             <!-- END BLOCK: photo_row -->
         </div>
     <!-- END BLOCK: photo_grid -->
 
+    <!-- Сетка фотографий (режим правки): выбор, удаление, метаданные -->
     <!-- START BLOCK: photo_edit_grid -->
         <div class="photo_grid" id="photo_edit_grid">
             <!-- START BLOCK: photo_edit_row -->
-                <div class="photo_tile selectable" data-name="{name}"
-                     onclick="ui.pushUiEvent('photoSelect', this.dataset)">
-                    <img src="{thumb}" loading="lazy" alt="{name}">
-                    <span class="photo_check"></span>
-                    <span class="photo_del" data-name="{name}"
-                          onclick="event.stopPropagation();
-                              ui.pushUiEvent('photoDelete',
-                                  this.dataset)">&times;</span>
-                    <span class="photo_edit" data-hash="{hash}"
-                          data-name="{name}"
-                          onclick="event.stopPropagation();
-                              ui.pushUiEvent('photoMetaShow',
-                                  this.dataset)">&#9998;</span>
-                    {description_html}
-                    {tags_html}
-                </div>
+                {html}
             <!-- END BLOCK: photo_edit_row -->
         </div>
     <!-- END BLOCK: photo_edit_grid -->
 
+    <!-- Заглушка: в папке нет фотографий -->
     <!-- START BLOCK: no_photos -->
         <div class="empty_note">В этой папке пока нет фотографий</div>
     <!-- END BLOCK: no_photos -->
 
     <input type="file" id="folder_upload_input" accept="image/*" multiple
            style="display: none" onchange="ui.pushUiEvent('filesSelected')">
+    <!-- END BLOCK: page_body -->
 </div>

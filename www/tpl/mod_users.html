@@ -1,0 +1,262 @@
+<!-- ============================================================
+     Раздел «Пользователи» (ModUsers). Один шаблон на все виды:
+     список пользователей, карточка пользователя, история, смена
+     пароля. Вид включается блоками из ModUsers.html().
+     Блоки:
+       admin_title      - заголовок страницы (только администратор)
+       message          - сообщение о результате операции
+       superprivate     - переключатель показа суперприватного
+       tabs             - вкладки раздела (только администратор)
+       users_list       - список пользователей (user_row повторяется)
+       user_card        - карточка редактирования/создания пользователя
+       history          - вкладка «История» (фильтры + таблица)
+       password         - форма смены пароля
+     Подставляется в: body.html (блок module_html).
+     ============================================================ -->
+<div class="page">
+    <!-- Заголовок страницы (только для администратора) -->
+    <!-- START BLOCK: admin_title -->
+        <h1>Пользователи</h1>
+    <!-- END BLOCK: admin_title -->
+
+    <!-- Сообщение о результате операции: успех или ошибка -->
+    <!-- START BLOCK: message -->
+        <div class="{message_class}" id="users_message">{message_text}</div>
+    <!-- END BLOCK: message -->
+
+    <!-- Переключатель «Показывать суперприватные фото и папки».
+         Показывается только администратору. -->
+    <!-- START BLOCK: superprivate -->
+        <label class="checkbox_line">
+            <input type="checkbox" id="show_superprivate"{checked}
+                   onchange="ui.pushUiEvent('superprivateToggle')">
+            Показывать суперприватные фото и папки
+        </label>
+    <!-- END BLOCK: superprivate -->
+
+    <!-- Вкладки раздела (только для администратора) -->
+    <!-- START BLOCK: tabs -->
+        <div class="tabs">
+            <a class="{tab_users_class}" data-tab="users"
+               onclick="ui.pushUiEvent('usersTab', this.dataset)">
+                Пользователи</a>
+            <a class="{tab_history_class}" data-tab="history"
+               onclick="ui.pushUiEvent('usersTab', this.dataset)">История</a>
+            <a class="{tab_password_class}" data-tab="password"
+               onclick="ui.pushUiEvent('usersTab', this.dataset)">
+                Смена пароля</a>
+        </div>
+    <!-- END BLOCK: tabs -->
+
+    <!-- Вкладка «Пользователи»: только список пользователей -->
+    <!-- START BLOCK: users_list -->
+        <div class="section_title">Список пользователей</div>
+        <!-- Кнопка открытия карточки нового пользователя -->
+        <div class="toolbar">
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('userNew')">
+                Добавить нового пользователя</a>
+        </div>
+        <!-- Таблица: клик по строке открывает карточку пользователя -->
+        <table class="users_table">
+            <tr class="header_row">
+                <th class="col_name">Имя</th>
+                <th>Логин</th>
+                <th class="col_status">Статус</th>
+                <th>Доступные папки</th>
+            </tr>
+            <!-- Строки пользователей (шаблон w_user_row.html) -->
+            <!-- START BLOCK: user_row -->
+                {html}
+            <!-- END BLOCK: user_row -->
+        </table>
+    <!-- END BLOCK: users_list -->
+
+    <!-- Карточка пользователя: редактирование существующего или
+         создание нового. Кнопки блокировки нет: состояние меняется
+         птичкой «Активен». -->
+    <!-- START BLOCK: user_card -->
+        <div class="user_form" id="user_form">
+            <!-- Заголовок карточки существующего пользователя:
+                 имя и логин на момент открытия карточки -->
+            <!-- START BLOCK: card_title_edit -->
+                <div class="section_title">Редактирование пользователя:
+                    {orig_name} ({orig_login})</div>
+            <!-- END BLOCK: card_title_edit -->
+            <!-- Заголовок карточки нового пользователя -->
+            <!-- START BLOCK: card_title_new -->
+                <div class="section_title">Новый пользователь</div>
+            <!-- END BLOCK: card_title_new -->
+            <div class="field">
+                <label>Имя</label>
+                <input type="text" class="input_text" id="user_name_input"
+                       value="{name}">
+            </div>
+            <div class="field">
+                <label>Логин</label>
+                <input type="text" class="input_text" id="user_login_input"
+                       value="{login}">
+            </div>
+            <div class="field">
+                <label>Пароль{password_hint}</label>
+                <div class="password_row">
+                    <input type="text" class="input_text"
+                           id="user_password_input" value="{password}">
+                    <a class="btn btn_small btn_gray"
+                       onclick="ui.pushUiEvent('passwordGenerate')">
+                Сгенерировать</a>
+                </div>
+            </div>
+            <!-- Активность: снятая птичка блокирует вход -->
+            <label class="checkbox_line">
+                <input type="checkbox" id="user_enabled"{enabled_checked}>
+                Активен
+            </label>
+            <!-- Права пользователя -->
+            <div class="section_title">Права</div>
+            <label class="checkbox_line">
+                <input type="checkbox" id="opt_is_admin"{admin_checked}>
+                Администратор
+            </label>
+            <label class="checkbox_line">
+                <input type="checkbox"
+                       id="opt_can_view_private"{private_checked}>
+                Видеть приватные
+            </label>
+            <label class="checkbox_line">
+                <input type="checkbox" id="opt_read_only"{readonly_checked}>
+                Только просмотр
+            </label>
+            <!-- Доступные папки (чипсы) -->
+            <div class="field">
+                <label>Доступные папки (пустой список — все папки)</label>
+                <div class="folder_chips" id="user_folders">
+                    <!-- START BLOCK: folder_chip -->
+                        <span class="folder_chip">{label}
+                            <span class="folder_chip_remove"
+                                  data-path="{path}"
+                                  onclick="ui.pushUiEvent('folderRemove',
+                                      this.dataset)">
+                        &times;</span></span>
+                    <!-- END BLOCK: folder_chip -->
+                </div>
+                <div class="toolbar">
+                    <a class="btn btn_small btn_gray"
+                       onclick="ui.pushUiEvent('folderAdd')">Добавить папку</a>
+                </div>
+            </div>
+            <!-- Кнопки карточки -->
+            <div class="toolbar">
+                <a class="btn btn_small"
+                   onclick="ui.pushUiEvent('userSave')">Сохранить</a>
+                <a class="btn btn_small btn_gray"
+                   onclick="ui.pushUiEvent('userCancel')">Отмена</a>
+                <!-- Кнопка удаления: только для существующего пользователя -->
+                <!-- START BLOCK: delete_btn -->
+                    <a class="btn btn_small btn_gray btn_red" data-id="{id}"
+                       onclick="ui.pushUiEvent('userDelete', this.dataset)">
+                Удалить</a>
+                <!-- END BLOCK: delete_btn -->
+            </div>
+        </div>
+    <!-- END BLOCK: user_card -->
+
+    <!-- Вкладка «История»: фильтры и таблица событий аудита -->
+    <!-- START BLOCK: history -->
+        <!-- Фильтры журнала изменений -->
+        <!-- START BLOCK: audit_filters -->
+            <div class="audit_filters">
+                <div class="field">
+                    <label>Пользователь</label>
+                    <select class="input_text" id="audit_user">
+                        <option value="">Все пользователи</option>
+                        <!-- Строки списка пользователей -->
+                        <!-- START BLOCK: user_option -->
+                            <option value="{value}"{selected}>{title}</option>
+                        <!-- END BLOCK: user_option -->
+                    </select>
+                </div>
+                <div class="field">
+                    <label>Действие</label>
+                    <select class="input_text" id="audit_action">
+                        <option value="">Все действия</option>
+                        <!-- Строки списка действий -->
+                        <!-- START BLOCK: action_option -->
+                            <option value="{value}"{selected}>{title}</option>
+                        <!-- END BLOCK: action_option -->
+                    </select>
+                </div>
+                <div class="field">
+                    <label>С даты</label>
+                    <input type="date" class="input_text" id="audit_from"
+                           value="{from}">
+                </div>
+                <div class="field">
+                    <label>По дату</label>
+                    <input type="date" class="input_text" id="audit_to"
+                           value="{to}">
+                </div>
+            </div>
+            <div class="toolbar">
+                <a class="btn btn_small"
+                   onclick="ui.pushUiEvent('auditApply')">Применить</a>
+                <a class="btn btn_small btn_gray"
+                   onclick="ui.pushUiEvent('auditReset')">Сбросить</a>
+            </div>
+        <!-- END BLOCK: audit_filters -->
+        <!-- Таблица журнала изменений -->
+        <!-- START BLOCK: audit_table -->
+            <div class="section_title">История изменений ({total})</div>
+            <!-- Таблица записей (есть записи) -->
+            <!-- START BLOCK: audit_entries -->
+                <table class="audit_table">
+                    <tr class="header_row">
+                        <th>Время</th>
+                        <th>Пользователь</th>
+                        <th>Действие</th>
+                        <th>Объект</th>
+                        <th>Подробности</th>
+                    </tr>
+                    <!-- Строки записей (шаблон w_audit_row.html) -->
+                    <!-- START BLOCK: audit_row -->
+                        {html}
+                    <!-- END BLOCK: audit_row -->
+                </table>
+                <!-- Кнопка догрузки следующих записей -->
+                <!-- START BLOCK: audit_more -->
+                    <div class="toolbar">
+                        <a class="btn btn_small btn_gray"
+                           onclick="ui.pushUiEvent('auditMore')">
+                        Загрузить ещё</a>
+                    </div>
+                <!-- END BLOCK: audit_more -->
+            <!-- END BLOCK: audit_entries -->
+            <!-- Записей нет -->
+            <!-- START BLOCK: audit_empty -->
+                <div class="empty_note">Записей нет</div>
+            <!-- END BLOCK: audit_empty -->
+        <!-- END BLOCK: audit_table -->
+    <!-- END BLOCK: history -->
+
+    <!-- Форма смены пароля (для администратора — вкладка, для
+         обычного пользователя — единственное содержимое страницы) -->
+    <!-- START BLOCK: password -->
+        <div class="section_title">Смена пароля</div>
+        <div class="field">
+            <label>Старый пароль</label>
+            <input type="password" class="input_text" id="pwd_old">
+        </div>
+        <div class="field">
+            <label>Новый пароль</label>
+            <input type="password" class="input_text" id="pwd_new">
+        </div>
+        <div class="field">
+            <label>Повтор нового пароля</label>
+            <input type="password" class="input_text" id="pwd_repeat">
+        </div>
+        <div class="toolbar">
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('passwordChange')">Сменить пароль</a>
+        </div>
+    <!-- END BLOCK: password -->
+</div>

@@ -1,11 +1,18 @@
+<!-- ============================================================
+     Страница входа в фотоальбом (mod_login.html).
+     Рендерится модулем ModLogin; верхняя панель без ссылок.
+     Подставляется в: body.html (блок module_html).
+     ============================================================ -->
 <div class="page page_narrow">
     <div class="login_box">
         <h1>Фотоальбом</h1>
+        <!-- Поле логина -->
         <div class="field">
             <label for="login_input">Логин</label>
             <input type="text" class="input_text" id="login_input"
                    autocomplete="username">
         </div>
+        <!-- Поле пароля -->
         <div class="field">
             <label for="password_input">Пароль</label>
             <input type="password" class="input_text" id="password_input"
@@ -13,6 +20,7 @@
         </div>
         <a class="btn btn_block"
            onclick="ui.pushUiEvent('loginBtn', {}, 'login')">Войти</a>
+        <!-- Сообщение об ошибке входа (скрыто, пока нет ошибки) -->
         <div class="error_msg" id="login_error">
             <span id="login_error_msg_box"></span>
         </div>

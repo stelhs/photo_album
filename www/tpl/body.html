@@ -1,22 +1,41 @@
+<!-- ============================================================
+     Оболочка страницы (body.html).
+     Рендерится в Ui.render() в элемент #mainContent.
+     Блоки:
+       page_404   - страница не найдена
+       page_500   - страница ошибки
+       page       - обычная страница с верхней панелью и модулем
+       logout_btn - кнопки верхней панели (скрываются на странице входа)
+       module_html - содержимое выбранного модуля
+     Подставляется в: www/index.html (элемент #mainContent,
+     Ui.render()).
+     ============================================================ -->
+
+<!-- Страница 404: неизвестный маршрут -->
 <!-- START BLOCK: page_404 -->
     <div class="page">
         404 - page not found
     </div>
 <!-- END BLOCK: page_404 -->
 
+<!-- Страница ошибки: текст исключения -->
 <!-- START BLOCK: page_500 -->
     <div class="page">
         <div class="error_msg visible">{msg}</div>
     </div>
 <!-- END BLOCK: page_500 -->
 
+<!-- Обычная страница: верхняя панель + содержимое модуля -->
 <!-- START BLOCK: page -->
+    <!-- Верхняя панель -->
     <div class="topbar">
         <div class="topbar_title">{topbar_title}</div>
+        <!-- Ссылки и поиск: показываются только
+             авторизованному пользователю -->
         <!-- START BLOCK: logout_btn -->
-            <a class="topbar_link" href="#album_list">Альбомы</a>
-            <a class="topbar_link" href="#tree">Дерево</a>
+            <a class="topbar_link" href="#album_tree">Альбомы</a>
             <a class="topbar_link" href="#status">Статус</a>
+            <a class="topbar_link" href="#users">Пользователи</a>
             <input type="search" class="topbar_search" id="top_search_input"
                    placeholder="Поиск..." autocomplete="off">
             <a class="btn btn_small btn_gray topbar_search_btn"
@@ -27,10 +46,10 @@
         <!-- END BLOCK: logout_btn -->
     </div>
 
+    <!-- Содержимое текущего модуля (результат рендера его шаблона) -->
     <div class="page_content">
         <!-- START BLOCK: module_html -->
             {html}
         <!-- END BLOCK: module_html -->
     </div>
-
 <!-- END BLOCK: page -->

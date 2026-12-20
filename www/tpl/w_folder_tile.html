@@ -1,0 +1,18 @@
+<!-- ============================================================
+     Плитка подпапки на странице папки (ModFolder).
+     Клик открывает папку в разделе «Альбомы».
+     Метки: link, title, meta.
+     Блоки: cover_img / no_cover.
+     Подставляется в: mod_folder.html (блок folder_tile).
+     ============================================================ -->
+<div class="folder_tile" onclick="window.location.hash='{link}'">
+    <div class="folder_tile_cover">
+        <!-- START BLOCK: cover_img -->
+            <img src="{cover}" loading="lazy">
+        <!-- END BLOCK: cover_img -->
+        <!-- START BLOCK: no_cover -->
+        <!-- END BLOCK: no_cover -->
+    </div>
+    <div class="folder_tile_name">{title}</div>
+    <div class="folder_tile_meta">{meta}</div>
+</div>

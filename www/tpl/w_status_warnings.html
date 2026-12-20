@@ -1,0 +1,22 @@
+<!-- ============================================================
+     Блок «Предупреждения» страницы статуса (ModStatus).
+     Блоки:
+       warnings_empty - предупреждений нет
+       warnings       - список предупреждений, блок warning
+                        повторяется для каждого текста
+     Подставляется в: mod_status.html (элемент #status_warnings).
+     ============================================================ -->
+
+<!-- Предупреждений нет -->
+<!-- START BLOCK: warnings_empty -->
+    <div class="empty_note">Предупреждений нет</div>
+<!-- END BLOCK: warnings_empty -->
+
+<!-- Список предупреждений -->
+<!-- START BLOCK: warnings -->
+    <ul class="status_warnings_list">
+        <!-- START BLOCK: warning -->
+            <li>{text}</li>
+        <!-- END BLOCK: warning -->
+    </ul>
+<!-- END BLOCK: warnings -->

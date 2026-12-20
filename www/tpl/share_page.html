@@ -1,0 +1,82 @@
+<!-- ============================================================
+     Страница просмотра папки по ссылке (share.html + Share.js).
+     Работает без авторизации. Блоки:
+       error            - ошибка загрузки/папка не найдена
+       breadcrumbs_html - цепочка пути (фрагменты w_breadcrumbs_share)
+       description      - описание папки (если есть)
+       tags / tag       - теги папки (если есть)
+       parent_nav       - переход на родительский уровень
+       folders_section  - подпапки (folder_row повторяется)
+       photos_section   - фотографии (photo_row повторяется)
+       empty            - в папке нет ни фото, ни подпапок
+     Строки списков приходят из w_folder_card_share.html и
+     w_photo_tile.html.
+     Подставляется в: www/share.html (элемент #shareContent, Share.js).
+     ============================================================ -->
+
+<!-- Страница ошибки -->
+<!-- START BLOCK: error -->
+    <div class="page share_page">
+        <div class="error_msg visible">{message}</div>
+    </div>
+<!-- END BLOCK: error -->
+
+<!-- Страница расшаренной папки -->
+<!-- START BLOCK: page -->
+    <div class="page share_page">
+        <!-- Путь внутри расшаренной папки -->
+        <div class="breadcrumbs" id="breadcrumbs">{breadcrumbs_html}</div>
+        <div class="share_header">
+            <h1>{name}</h1>
+            <!-- Описание папки -->
+            <!-- START BLOCK: description -->
+                <div class="folder_description"
+                     style="white-space: pre-wrap">{description}</div>
+            <!-- END BLOCK: description -->
+            <!-- Теги папки -->
+            <!-- START BLOCK: tags -->
+                <div class="tags">
+                    <!-- START BLOCK: tag -->
+                        <span class="tag">{title}</span>
+                    <!-- END BLOCK: tag -->
+                </div>
+            <!-- END BLOCK: tags -->
+            <div class="folder_meta">{photos_count} фото</div>
+        </div>
+        <!-- Ссылка «Наверх» (если это не корень расшаренной папки) -->
+        <!-- START BLOCK: parent_nav -->
+            <div class="album_list">
+                <div class="album_card parent_card" data-rel="{parent_rel}"
+                     onclick="shareGo(this, event)">
+                    <div class="album_cover parent_cover">..</div>
+                    <div class="album_info">
+                        <div class="album_title">..</div>
+                        <div class="album_meta">Наверх</div>
+                    </div>
+                </div>
+            </div>
+        <!-- END BLOCK: parent_nav -->
+        <!-- Подпапки -->
+        <!-- START BLOCK: folders_section -->
+            <div class="section_title">Подпапки</div>
+            <div class="album_list">
+                <!-- START BLOCK: folder_row -->
+                    {html}
+                <!-- END BLOCK: folder_row -->
+            </div>
+        <!-- END BLOCK: folders_section -->
+        <!-- Фотографии -->
+        <!-- START BLOCK: photos_section -->
+            <div class="section_title">Фотографии</div>
+            <div class="photo_grid" id="photo_grid">
+                <!-- START BLOCK: photo_row -->
+                    {html}
+                <!-- END BLOCK: photo_row -->
+            </div>
+        <!-- END BLOCK: photos_section -->
+        <!-- Пустая папка -->
+        <!-- START BLOCK: empty -->
+            <div class="empty_note">В этой папке нет фотографий и подпапок</div>
+        <!-- END BLOCK: empty -->
+    </div>
+<!-- END BLOCK: page -->

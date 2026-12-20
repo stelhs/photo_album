@@ -1,0 +1,13 @@
+<!-- ============================================================
+     Строка таблицы пользователей (ModUsers, вкладка «Пользователи»).
+     Клик по всей строке открывает карточку редактирования.
+     Метки: id, name, login, status, folders.
+     Подставляется в: mod_users.html (блок user_row).
+     ============================================================ -->
+<tr class="clickable_row" data-id="{id}"
+    onclick="ui.pushUiEvent('userEdit', this.dataset)">
+    <td class="col_name">{name}</td>
+    <td>{login}</td>
+    <td class="col_status">{status}</td>
+    <td>{folders}</td>
+</tr>

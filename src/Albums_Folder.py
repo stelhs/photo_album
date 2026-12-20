@@ -8,8 +8,11 @@ from common import *
 class AlbumsFolder():
     # One directory of the albums tree. Its place on disk is a path of
     # latin slug directory names relative to storage/albums. Displayed
-    # name, description, tags and share token are stored in optional
-    # metadata.json inside the directory and are kept in memory here.
+    # name, description, tags, share token and new optional fields
+    # (createdBy, privacy, shareExpired) are stored in metadata.json
+    # inside the directory and are kept in memory here.
+    PRIVACY_LEVELS = ('public', 'private', 'superPrivate')
+
     def __init__(s, albums, path, meta=None):
         s.albums = albums
         s.pa = albums.pa
@@ -21,6 +24,9 @@ class AlbumsFolder():
         s._description = ''
         s._tags = []
         s._shareToken = None
+        s._shareExpired = None
+        s._createdBy = None
+        s._privacy = 'public'
         s.links = {}  # link name -> blob file name
         if isinstance(meta, dict):
             s.loadMeta(meta)
@@ -34,12 +40,29 @@ class AlbumsFolder():
             s._tags = [str(t).strip()
                        for t in data.get('tags', []) if str(t).strip()]
         s._shareToken = data.get('shareToken') or None
+        expired = data.get('shareExpired')
+        try:
+            s._shareExpired = int(expired) if expired is not None else None
+        except (TypeError, ValueError):
+            s._shareExpired = None
+        createdBy = data.get('createdBy')
+        try:
+            s._createdBy = int(createdBy) if createdBy is not None else None
+        except (TypeError, ValueError):
+            s._createdBy = None
+        privacy = str(data.get('privacy') or 'public')
+        if privacy not in AlbumsFolder.PRIVACY_LEVELS:
+            privacy = 'public'
+        s._privacy = privacy
 
     def metaDict(s):
         return {'name': s._name,
                 'description': s._description,
                 'tags': list(s._tags),
-                'shareToken': s._shareToken}
+                'shareToken': s._shareToken,
+                'shareExpired': s._shareExpired,
+                'createdBy': s._createdBy,
+                'privacy': s._privacy}
 
     def path(s):
         return s._path
@@ -88,6 +111,33 @@ class AlbumsFolder():
     def setShareToken(s, token):
         with s._lock:
             s._shareToken = token
+
+    def shareExpired(s):
+        return s._shareExpired
+
+    def setShareExpired(s, expired):
+        with s._lock:
+            if expired is None:
+                s._shareExpired = None
+            else:
+                s._shareExpired = int(expired)
+
+    def createdBy(s):
+        return s._createdBy
+
+    def setCreatedBy(s, createdBy):
+        with s._lock:
+            s._createdBy = createdBy
+
+    def privacy(s):
+        return s._privacy
+
+    def setPrivacy(s, privacy):
+        privacy = str(privacy or 'public')
+        if privacy not in AlbumsFolder.PRIVACY_LEVELS:
+            raise AlbumError("неверный уровень приватности: %s" % privacy)
+        with s._lock:
+            s._privacy = privacy
 
     def saveMeta(s):
         # Write metadata.json atomically. Only folder metadata.json is

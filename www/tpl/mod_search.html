@@ -1,38 +1,38 @@
+<!-- ============================================================
+     Страница результатов поиска (ModSearch).
+     Блоки:
+       results          - есть результаты
+       folders_results  - секция найденных папок (folder_row повторяется)
+       photos_results   - секция найденных фотографий (photo_row повторяется)
+       empty            - ничего не найдено (текст в {empty_text})
+     Строки списков получают готовый HTML из шаблонов
+     w_folder_card.html и w_photo_result.html.
+     Подставляется в: body.html (блок module_html).
+     ============================================================ -->
 <div class="page">
     <div class="section_title">Результаты поиска</div>
+    <!-- Результаты поиска: папки и/или фотографии -->
     <!-- START BLOCK: results -->
+        <!-- Найденные папки -->
         <!-- START BLOCK: folders_results -->
             <div class="section_title">Найденные папки</div>
             <div class="album_list">
                 <!-- START BLOCK: folder_row -->
-                    <div class="album_card"
-                         onclick="window.location.hash='{link}'">
-                        <div class="album_cover">{cover_html}</div>
-                        <div class="album_info">
-                            <div class="album_title">{title}</div>
-                            {description_html}
-                            {tags_html}
-                            <div class="album_meta">{meta}</div>
-                        </div>
-                    </div>
+                    {html}
                 <!-- END BLOCK: folder_row -->
             </div>
         <!-- END BLOCK: folders_results -->
+        <!-- Найденные фотографии -->
         <!-- START BLOCK: photos_results -->
             <div class="section_title">Найденные фотографии</div>
             <div class="photo_grid">
                 <!-- START BLOCK: photo_row -->
-                    <div class="photo_tile photo_result"
-                         onclick="window.location.hash='{link}'">
-                        <img src="{thumb}" loading="lazy" alt="{name}">
-                        {description_html}
-                        {tags_html}
-                        <div class="photo_result_album">{folder_display}</div>
-                    </div>
+                    {html}
                 <!-- END BLOCK: photo_row -->
             </div>
         <!-- END BLOCK: photos_results -->
     <!-- END BLOCK: results -->
+    <!-- Ничего не найдено -->
     <!-- START BLOCK: empty -->
         <div class="empty_note">{empty_text}</div>
     <!-- END BLOCK: empty -->

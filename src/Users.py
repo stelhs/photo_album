@@ -4,6 +4,7 @@ import string
 import threading
 import uuid
 import json
+import os
 from Exceptions import *
 from common import *
 
@@ -19,13 +20,15 @@ class Users():
 
         if not s.list:
             s.createDefaultUser()
+        s.ensureAdmin()
 
 
     def load(s):
         try:
             data = json.loads(fileGetContent(s.fileName))
         except (FileError, json.JSONDecodeError) as e:
-            s.pa.log.info("users file %s is not loaded: %s" % (s.fileName, e))
+            s.pa.log.info("users file %s is not loaded: %s" % (
+                          s.fileName, e))
             return
 
         for row in data.get('users', []):
@@ -34,6 +37,7 @@ class Users():
                               row['password'], enabled)
             user.setSavedAuthCode(row.get('authCode'),
                                   row.get('authCodeExpired'))
+            user.loadOptions(row.get('options'))
             s.list.append(user)
 
 
@@ -47,11 +51,33 @@ class Users():
                                   'is_enabled': 1 if user.isEnabled() else 0,
                                   'authCode': user.authCode(),
                                   'authCodeExpired':
-                                      user.authCodeExpiredTime()})
+                                      user.authCodeExpiredTime(),
+                                  'options': user.options()})
         content = json.dumps(data, indent=4, ensure_ascii=False)
         tmpName = "%s.tmp" % s.fileName
         filePutContent(tmpName, content)
         os.replace(tmpName, s.fileName)
+
+
+    def ensureAdmin(s):
+        # D6: administrator is a user with options.is_admin=true. If there
+        # is no administrator, defaultUser (or first enabled user) becomes
+        # one and users.json is saved again.
+        for user in s.list:
+            if user.isAdmin():
+                return
+        if not s.list:
+            return
+        chosen = None
+        login = s.conf.photoalbum.get('defaultUser', {}).get('login')
+        if login:
+            chosen = s.userByLoginRc(login)
+        if chosen is None:
+            enabled = s.enabledUsers()
+            chosen = enabled[0] if enabled else s.list[0]
+        chosen.setOptions({'is_admin': True})
+        s.pa.log.info("users: %s is assigned as administrator" %
+                      chosen.login())
 
 
     def createDefaultUser(s):
@@ -59,7 +85,8 @@ class Users():
         name = conf.get('name', 'Administrator')
         login = conf.get('login', 'admin')
         password = conf.get('password', 'admin')
-        s.register(name, login, password, quiet=True)
+        s.register(name, login, password, quiet=True,
+                   options={'is_admin': True})
         print("Photo album: default user is created:\n"
               "\tlogin: %s\n"
               "\tpassword: %s" % (login, password))
@@ -86,11 +113,13 @@ class Users():
         return uuid.uuid4().hex + uuid.uuid4().hex[:8]
 
 
-    def register(s, name, login, password=None, quiet=False):
+    def register(s, name, login, password=None, quiet=False, options=None):
         with s.lock:
+            login = str(login or '').strip()
+            if not login:
+                raise UserNotRegistredError("login can't be empty")
             if s.userByLoginRc(login):
-                raise UserNotRegistredError(
-                    "user %s is already registred" % login)
+                raise UserNotRegistredError("логин %s занят" % login)
 
             if not password:
                 password = s.randomPassword()
@@ -100,7 +129,9 @@ class Users():
             for user in s.list:
                 nextId = max(nextId, user.id() + 1)
 
-            user = Users.User(s, nextId, name, login, encPassword, True)
+            user = Users.User(s, nextId, str(name or '').strip() or login,
+                              login, encPassword, True)
+            user.loadOptions(options)
             s.list.append(user)
             s.save()
 
@@ -116,6 +147,17 @@ class Users():
             if user.login() == login:
                 return user
         return None
+
+
+    def userById(s, id):
+        try:
+            id = int(id)
+        except (TypeError, ValueError):
+            raise UserNotRegistredError("user %s is not registred" % id)
+        for user in s.list:
+            if user.id() == id:
+                return user
+        raise UserNotRegistredError("user %s is not registred" % id)
 
 
     def userByLoginAndPassword(s, login, password):
@@ -157,6 +199,49 @@ class Users():
         with s.lock:
             s.list.remove(user)
             s.save()
+
+
+    def updateUser(s, id, name=None, login=None, password=None,
+                   isEnabled=None, options=None):
+        # Change user record. Password change and deactivation clear
+        # authCode, so all sessions of the user are finished (D13).
+        with s.lock:
+            user = s.userById(id)
+            if name is not None:
+                name = str(name).strip()
+                if name:
+                    user.setName(name)
+            if login is not None:
+                login = str(login).strip()
+                if not login:
+                    raise UserNotRegistredError("login can't be empty")
+                other = s.userByLoginRc(login)
+                if other is not None and other.id() != user.id():
+                    raise UserNotRegistredError("логин %s занят" % login)
+                user.setLogin(login)
+            if password:
+                user.changePassword(password)
+            if isEnabled is not None:
+                user.setEnabled(bool(isEnabled))
+                if not user.isEnabled():
+                    user.setSavedAuthCode(None, None)
+            if isinstance(options, dict):
+                current = user.options()
+                for key in ('is_admin', 'can_view_private', 'read_only',
+                            'folders', 'show_superprivate'):
+                    if key in options:
+                        current[key] = options[key]
+                user.loadOptions(current)
+            s.save()
+            return user
+
+
+    def deleteUser(s, id):
+        with s.lock:
+            user = s.userById(id)
+            s.list.remove(user)
+            s.save()
+            return user
 
 
     def __repr__(s):

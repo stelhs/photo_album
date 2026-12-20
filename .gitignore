@@ -1,0 +1,12 @@
+# runtime data of the local instance
+storage/
+
+# python bytecode
+__pycache__/
+*.pyc
+
+# python repl history
+.photoalbum_python_history
+
+# reference project, a separate repository
+skynet/

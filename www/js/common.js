@@ -61,3 +61,14 @@ function fmtSize(bytes) {
         return (bytes / 1024).toFixed(0) + ' КБ';
     return (bytes / (1024 * 1024)).toFixed(1) + ' МБ';
 }
+
+// Значения приватности и их подписи для интерфейса
+const PRIVACY_VALUES = ['public', 'private', 'superPrivate'];
+
+const PRIVACY_LABELS = {'public': 'Видят все',
+                        'private': 'Приватный',
+                        'superPrivate': 'Суперприватный'};
+
+function privacyLabel(value) {
+    return PRIVACY_LABELS[value] || PRIVACY_LABELS['public'];
+}

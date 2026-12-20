@@ -1,0 +1,42 @@
+<!-- ============================================================
+     Карточка подпапки (используется на странице альбома и в поиске).
+     Клик по всей карточке открывает папку.
+     Метки: link, title, meta.
+     Блоки:
+       cover_img      - превью папки (если есть)
+       no_cover       - заглушка «нет фото»
+       privacy_badge  - метка приватности (если не public)
+       description    - описание папки
+       tags / tag     - список тегов
+     Подставляется в: mod_album_tree.html (блок folder_row),
+     mod_search.html (блок folder_row).
+     ============================================================ -->
+<div class="album_card" onclick="window.location.hash='{link}'">
+    <div class="album_cover">
+        <!-- START BLOCK: cover_img -->
+            <img src="{cover}" loading="lazy">
+        <!-- END BLOCK: cover_img -->
+        <!-- START BLOCK: no_cover -->
+            нет фото
+        <!-- END BLOCK: no_cover -->
+    </div>
+    <div class="album_info">
+        <div class="album_title">{title}
+            <!-- START BLOCK: privacy_badge -->
+                <span class="privacy_badge privacy_{privacy}">
+                    {privacy_title}</span>
+            <!-- END BLOCK: privacy_badge -->
+        </div>
+        <!-- START BLOCK: description -->
+            <div class="album_desc">{description}</div>
+        <!-- END BLOCK: description -->
+        <!-- START BLOCK: tags -->
+            <div class="tags">
+                <!-- START BLOCK: tag -->
+                    <span class="tag">{title}</span>
+                <!-- END BLOCK: tag -->
+            </div>
+        <!-- END BLOCK: tags -->
+        <div class="album_meta">{meta}</div>
+    </div>
+</div>

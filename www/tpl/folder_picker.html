@@ -1,0 +1,21 @@
+<!-- ============================================================
+     Диалог выбора папки (FolderPicker): заголовок, выбранная
+     папка, дерево папок, ошибка и кнопки.
+     Метки: title, selected_text, tree_html, error_class, error_text.
+     Блок create_btn - кнопка «+ Новая папка» (если создание разрешено).
+     Подставляется в: FolderPicker.js (оверлей
+     #folder_picker_overlay).
+     ============================================================ -->
+<div class="modal_box">
+    <div class="modal_title">{title}</div>
+    <div class="fp_selected">{selected_text}</div>
+    <div class="fp_tree">{tree_html}</div>
+    <div class="{error_class}">{error_text}</div>
+    <div class="toolbar fp_actions">
+        <!-- START BLOCK: create_btn -->
+            <a class="btn btn_small btn_gray" id="fp_new">+ Новая папка</a>
+        <!-- END BLOCK: create_btn -->
+        <a class="btn btn_small" id="fp_ok">Выбрать</a>
+        <a class="btn btn_small btn_gray" id="fp_cancel">Отмена</a>
+    </div>
+</div>

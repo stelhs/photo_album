@@ -1,6 +1,8 @@
 // Hierarchical folder picker widget (9.2.1). Opens as a modal dialog,
 // lets user expand/collapse folders, select one, create a new subfolder
 // inside the selected one and confirm or cancel.
+// Разметка диалога и узлов дерева — в шаблонах folder_picker.html и
+// w_picker_node.html.
 export class FolderPicker {
     static Error = class extends Error {}
 
@@ -41,28 +43,8 @@ export class FolderPicker {
         const overlay = document.createElement('div')
         overlay.className = 'modal_overlay'
         overlay.id = 'folder_picker_overlay'
-        const html = [
-            '<div class="modal_box">',
-            '  <div class="modal_title" id="fp_title"></div>',
-            '  <div class="fp_selected" id="fp_selected"></div>',
-            '  <div class="fp_tree" id="fp_tree"></div>',
-            '  <div class="error_msg" id="fp_error"></div>',
-            '  <div class="toolbar fp_actions">',
-            '    <a class="btn btn_small btn_gray" id="fp_new">' +
-            '+ Новая папка</a>',
-            '    <a class="btn btn_small" id="fp_ok">Выбрать</a>',
-            '    <a class="btn btn_small btn_gray" id="fp_cancel">Отмена</a>',
-            '  </div>',
-            '</div>'].join('\n')
-        overlay.innerHTML = html
         document.body.appendChild(overlay)
         this.overlay = overlay
-        overlay.querySelector('#fp_new').addEventListener(
-            'click', () => this.onCreate())
-        overlay.querySelector('#fp_ok').addEventListener(
-            'click', () => this.onOk())
-        overlay.querySelector('#fp_cancel').addEventListener(
-            'click', () => this.finish(null))
     }
 
     async load() {
@@ -121,31 +103,32 @@ export class FolderPicker {
         const isSelected = (path === '') ?
             (this.rootSelectable && this.selectedPath === '') :
             (this.selectedPath === path)
-        let html = '<div class="fp_node">'
-        html += '<div class="fp_node_row' + (isSelected ? ' selected' : '') +
-                (path === '' ? ' fp_root' : '') + '" data-path="' +
-                escapeHtml(path) + '" style="padding-left: ' +
-                (depth * 18 + 8) + 'px">'
-        html += '<span class="fp_toggle">' +
-                (hasChildren ? (isExpanded ? '-' : '+') : '&#183;') + '</span>'
-        html += '<span class="fp_name">' + escapeHtml(name) + '</span>'
-        html += '<span class="fp_check">' +
-                (isSelected ? '&#10003;' : '') + '</span>'
-        html += '</div>'
+        let toggle = '\u00b7'
+        if (hasChildren)
+            toggle = isExpanded ? '-' : '+'
+        const tpl = this.ui.tplOpen('w_picker_node.html')
+        tpl.assign(null, {
+            'selected_cls': isSelected ? ' selected' : '',
+            'root_cls': path === '' ? ' fp_root' : '',
+            'path': escapeHtml(path),
+            'padding': depth * 18 + 8,
+            'toggle': toggle,
+            'name': escapeHtml(name),
+            'check': isSelected ? '\u2713' : ''})
+        let childrenHtml = ''
         if (hasChildren && isExpanded) {
-            for (let child of children)
-                html += this.nodeHtml(child['path'], child['name'], depth + 1)
+            for (let child of children) {
+                childrenHtml += this.nodeHtml(child['path'], child['name'],
+                                              depth + 1)
+            }
         }
-        html += '</div>'
-        return html
+        tpl.assign('children', {'children_html': childrenHtml})
+        return tpl.result()
     }
 
     render() {
         if (!this.overlay)
             return
-        const titleEl = this.overlay.querySelector('#fp_title')
-        titleEl.textContent = this.title
-        const selectedEl = this.overlay.querySelector('#fp_selected')
         let selectedText
         if (this.selectedPath)
             selectedText = 'Выбрано: ' + this.displayPathOf(this.selectedPath)
@@ -153,11 +136,27 @@ export class FolderPicker {
             selectedText = 'Выбрано: /'
         else
             selectedText = 'Папка не выбрана'
-        selectedEl.textContent = selectedText
 
-        const tree = this.overlay.querySelector('#fp_tree')
-        tree.innerHTML = this.nodeHtml('', 'Все папки', 0)
-        const rows = tree.querySelectorAll('.fp_node_row')
+        const tpl = this.ui.tplOpen('folder_picker.html')
+        tpl.assign(null, {
+            'title': escapeHtml(this.title),
+            'selected_text': escapeHtml(selectedText),
+            'tree_html': this.nodeHtml('', 'Все папки', 0),
+            'error_class': this.errorText ?
+                'error_msg visible' : 'error_msg',
+            'error_text': escapeHtml(this.errorText)})
+        if (this.allowCreate)
+            tpl.assign('create_btn')
+        this.overlay.innerHTML = tpl.result()
+
+        const newBtn = this.overlay.querySelector('#fp_new')
+        if (newBtn)
+            newBtn.addEventListener('click', () => this.onCreate())
+        this.overlay.querySelector('#fp_ok').addEventListener(
+            'click', () => this.onOk())
+        this.overlay.querySelector('#fp_cancel').addEventListener(
+            'click', () => this.finish(null))
+        const rows = this.overlay.querySelectorAll('.fp_node_row')
         for (let row of rows) {
             row.addEventListener('click', (e) => {
                 const target = e.target
@@ -170,12 +169,6 @@ export class FolderPicker {
                 this.onNodeClick(row.dataset.path)
             })
         }
-
-        const errEl = this.overlay.querySelector('#fp_error')
-        errEl.textContent = this.errorText
-        errEl.className = this.errorText ? 'error_msg visible' : 'error_msg'
-        const newBtn = this.overlay.querySelector('#fp_new')
-        newBtn.style.display = this.allowCreate ? '' : 'none'
     }
 
     toggleExpand(path) {
