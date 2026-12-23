@@ -4,6 +4,7 @@ import time
 import threading
 from Exceptions import *
 from common import *
+from Archives import Archives
 
 
 class Status():
@@ -23,6 +24,8 @@ class Status():
         s.lastSync = None
         s.thread = None
         s.lastWrite = 0
+        s.archives = Archives(pa)
+        s.archives.startCleaner()
         s.load()
 
     def filePath(s):
@@ -53,11 +56,8 @@ class Status():
         with s.lock:
             data = {'task': s.task, 'lastSync': s.lastSync, 'updated': now()}
         try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmpName = "%s.tmp.%d" % (path, os.getpid())
             content = json.dumps(data, indent=4, ensure_ascii=False)
-            filePutContent(tmpName, content)
-            os.replace(tmpName, path)
+            filePutAtomic(path, content)
             s.lastWrite = time.time()
         except Exception as e:
             s.log.err("can't write status file %s: %s" % (path, e))
@@ -117,18 +117,67 @@ class Status():
         except Exception as e:
             s.log.err("status summary error: %s" % e)
             summary = {}
-        return {'task': task,
-                'lastSync': lastSync,
-                'summary': summary,
-                'busy': busy}
+        disk = {'free': summary.get('freeSpace'),
+                'freeText': summary.get('freeSpaceText'),
+                'total': summary.get('diskTotal'),
+                'reserve': summary.get('reserve')}
+        archives = []
+        try:
+            archives = s.archives.list(access)
+        except Exception as e:
+            s.log.err("status archives error: %s" % e)
+        videosTop = []
+        try:
+            videosTop = s.pa.albums.videosTop(20, access=access)
+        except Exception as e:
+            s.log.err("status videos top error: %s" % e)
+        heavyFolders = []
+        try:
+            heavyFolders = s.pa.albums.heavyFolders(10, access=access)
+        except Exception as e:
+            s.log.err("status heavy folders error: %s" % e)
+        shares = []
+        try:
+            shares = s.pa.albums.sharesList(access)
+        except Exception as e:
+            s.log.err("status shares error: %s" % e)
+        result = {'task': task,
+                  'lastSync': lastSync,
+                  'summary': summary,
+                  'busy': busy,
+                  'disk': disk,
+                  'videosTop': videosTop,
+                  'heavyFolders': heavyFolders,
+                  'archives': archives,
+                  'shares': shares,
+                  'sync': s.syncInfo()}
+        security = getattr(s.pa, 'security', None)
+        if isinstance(security, dict):
+            # 21.6.3: the administrator sees blocked logins and the
+            # last security events
+            if access is None or access.isAdmin():
+                result['security'] = {
+                    'events': list(security.get('events') or []),
+                    'loginBlocked': security.get('loginBlocked', 0)}
+        return result
 
-    def _taskUpdate(s, task, message=None, total=None, add=0, warning=None):
+    def _taskReset(s, task, total=None):
+        # Новая фаза задачи: счётчики начинаются заново
+        with s.lock:
+            task['current'] = 0
+            task['total'] = total
+            s._writeStateThrottle()
+
+    def _taskUpdate(s, task, message=None, total=None, add=0, warning=None,
+                    current=None):
         with s.lock:
             if message is not None:
                 task['message'] = message
             if total is not None:
                 task['total'] = int(total)
-            if add:
+            if current is not None:
+                task['current'] = int(current)
+            elif add:
                 task['current'] = int(task.get('current', 0)) + add
             if warning:
                 task['warnings'].append(warning)
@@ -144,7 +193,8 @@ class Status():
     def startTask(s, name, title, fn, user=None):
         with s.lock:
             if s.isRunning():
-                raise StatusBusy("уже выполняется задача «%s»" % s.taskTitle())
+                raise StatusBusy("task \"%s\" is already running"
+                                  % s.taskTitle())
             task = {'name': name,
                     'title': title,
                     'state': 'running',
@@ -205,7 +255,10 @@ class Status():
                             "предупреждений %d" % (
                                 len(s.pa.albums.folders), len(warnings)))
         return {'folders': len(s.pa.albums.folders),
-                'blobs': len(s.pa.albums.blobs.physical),
+                'blobs': (len(s.pa.albums.blobs.physical) +
+                          len(s.pa.albums.blobs.physicalVideo)),
+                'photos': len(s.pa.albums.blobs.physical),
+                'videos': len(s.pa.albums.blobs.physicalVideo),
                 'warnings': len(warnings)}
 
     def startRestore(s, user=None):
@@ -221,8 +274,39 @@ class Status():
             "Восстановление завершено: создано ссылок %d" % restored)
         return result
 
+    def startIntegrity(s, user=None):
+        # 22.10.2: "Проверить архив" task
+        return s.startTask('integrity', 'Проверить архив',
+                           s._taskIntegrity, user=user)
+
+    def _taskIntegrity(s, progress):
+        result = s.pa.albums.checkIntegrity(progress)
+        problems = result.get('problemsCount', 0)
+        progress.setMessage(
+            "Проверка завершена: проверено %d, проблем %d" % (
+                result.get('checked', 0), problems))
+        return result
+
+    def syncInfo(s):
+        # 13.8: роль (server/client) и настройки синхронизации
+        from Sync import Sync
+        try:
+            return Sync(s.pa).info()
+        except Exception as e:
+            s.log.err("can't read sync config: %s" % e)
+            return {'role': 'server', 'configured': False}
+
+
     def startSync(s, user=None):
-        return s.startTask('sync', 'Синхронизация', s._taskSync, user=user)
+        from Sync import Sync
+        sync = Sync(s.pa)
+        if not sync.isClient():
+            raise SyncError(
+                "sync is disabled for the server role: set "
+                "\"role\": \"client\" in the \"sync\" section of "
+                "configs/photoalbum.conf")
+        return s.startTask('sync', 'Синхронизация', s._taskSync,
+                           user=user)
 
     def _taskSync(s, progress):
         from Sync import Sync
@@ -234,8 +318,12 @@ class Status():
             with s.lock:
                 s.lastSync = {'started': started, 'finished': now(),
                               'state': 'error', 'error': str(e),
-                              'copied': 0, 'deleted': 0, 'conflicts': [],
-                              'message': None}
+                              'copied': 0, 'deleted': 0,
+                              'downloadedFiles': 0,
+                              'downloadedBytes': 0,
+                              'uploadedFiles': 0,
+                              'uploadedBytes': 0,
+                              'conflicts': [], 'message': None}
                 s._writeState()
             raise
         with s.lock:
@@ -245,7 +333,17 @@ class Status():
                           'error': None,
                           'copied': result.get('copied', 0),
                           'deleted': result.get('deleted', 0),
-                          'conflicts': result.get('conflicts', []),
+                          'downloadedFiles':
+                              result.get('downloadedFiles', 0),
+                          'downloadedBytes':
+                              result.get('downloadedBytes', 0),
+                          'uploadedFiles':
+                              result.get('uploadedFiles', 0),
+                          'uploadedBytes':
+                              result.get('uploadedBytes', 0),
+                          'conflicts': [],
+                          'host': result.get('host', ''),
+                          'storagePath': result.get('storagePath', ''),
                           'message': 'Синхронизация завершена'}
             s._writeState()
         return result

@@ -1,4 +1,4 @@
-import os, math, datetime, time, fnmatch
+import os, math, datetime, time, fnmatch, threading
 
 
 class FileError(Exception):
@@ -29,6 +29,81 @@ def fileGetBinary(filename):
             return data
     except Exception as e:
         raise FileError("fileGetBinary(%s) error: %s" % (filename, e)) from e
+
+
+def filePutAtomic(filename, data, binary=False):
+    # Atomic file replace: write into neighbour temporary file, fsync it
+    # and rename over target, so a crash never leaves a broken file
+    dirName = os.path.dirname(os.path.abspath(filename))
+    tmpName = "%s.tmp_%d_%d" % (filename, os.getpid(),
+                                threading.get_ident())
+    mode = "wb" if binary else "w"
+    try:
+        os.makedirs(dirName, exist_ok=True)
+        with open(tmpName, mode) as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmpName, filename)
+        try:
+            fd = os.open(dirName, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+    except Exception as e:
+        try:
+            if os.path.exists(tmpName):
+                os.remove(tmpName)
+        except OSError:
+            pass
+        raise FileError("filePutAtomic(%s) error: %s" % (filename, e)) from e
+
+
+def humanSize(size):
+    # Binary units formatting for the storage sizes (see 12.2 of todo3)
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        size = 0
+    if size < 0:
+        size = 0
+    gb = 1024 * 1024 * 1024
+    tb = gb * 1024
+    if size < gb:
+        return "%d МБ" % (size // (1024 * 1024))
+    if size < tb:
+        value = size / gb
+        if value >= 100:
+            return "%d ГБ" % round(value)
+        return "%.1f ГБ" % value
+    return "%.2f ТБ" % (size / tb)
+
+
+def confInt(section, key, default=0):
+    # Configuration values may be strings (5.4 of todo3)
+    try:
+        value = section.get(key, default)
+    except Exception:
+        return default
+    if value is None or value == '':
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def confStr(section, key, default=''):
+    try:
+        value = section.get(key, default)
+    except Exception:
+        return default
+    if value is None:
+        return default
+    return str(value).strip()
 
 
 def wildcardMatch(pattern, string):

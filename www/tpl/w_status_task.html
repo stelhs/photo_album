@@ -1,62 +1,59 @@
 <!-- ============================================================
      Блок «Текущая операция» страницы статуса (ModStatus).
      Блоки:
-       task_empty - операций ещё не было
-       task       - описание задачи; подблоки ниже добавляются
-                    в зависимости от состояния:
-         finished    - время завершения
-         progress    - прогресс-бар при известном общем объёме
-         spinner     - индикатор без общего объёма
-         done_count  - счётчик для завершённой операции
-         message     - текстовое сообщение задачи
-         error       - ошибка задачи
-         result      - результат задачи
-         warnings    - число предупреждений
+       task_empty - операции не было
+       task       - описание операции; подблоки:
+         finished  - время завершения
+         progress  - прогресс с полосой и процентами
+         spinner   - индикатор без известного общего объёма
+         done_count - число обработанных объектов
+         message   - сообщение
+         error     - ошибка
+         result    - результат операции
+         warnings  - число предупреждений
      Подставляется в: mod_status.html (элемент #status_task).
      ============================================================ -->
 
-<!-- Операций ещё не было -->
+<!-- Операции не было -->
 <!-- START BLOCK: task_empty -->
     <div class="empty_note">Операции ещё не запускались</div>
 <!-- END BLOCK: task_empty -->
 
-<!-- Описание текущей/последней операции -->
+<!-- Описание операции -->
 <!-- START BLOCK: task -->
-    <div class="status_task_title">{title} &mdash; {state}</div>
+    <div class="status_line">Операция: {title}</div>
+    <div class="status_line">Состояние: {state}</div>
     <div class="status_line">Начало: {started}<!-- START BLOCK: finished -->
              &middot; Завершение: {finished}
         <!-- END BLOCK: finished --></div>
-    <!-- Прогресс-бар (известен общий объём работ) -->
+    <!-- Прогресс с известным общим объёмом -->
     <!-- START BLOCK: progress -->
         <div class="progress_outer visible">
             <div class="progress_inner" style="width: {pct}%"></div>
         </div>
-        <div class="status_line">сделано {current} из {total} ({pct}%)</div>
+        <div class="status_line">{pct}% ({current} из {total})</div>
     <!-- END BLOCK: progress -->
-    <!-- Индикатор без общего объёма работ -->
+    <!-- Прогресс без общего объёма -->
     <!-- START BLOCK: spinner -->
-        <div class="status_spinner_row">
-            <span class="status_spinner"></span>
-            <span>сделано {current}</span>
-        </div>
+        <div class="status_line">Обработано: {current}</div>
     <!-- END BLOCK: spinner -->
-    <!-- Счётчик для завершённой операции -->
+    <!-- Число обработанных объектов (операция завершена) -->
     <!-- START BLOCK: done_count -->
-        <div class="status_line">сделано {current}{total_part}</div>
+        <div class="status_line">Обработано: {current}{total_part}</div>
     <!-- END BLOCK: done_count -->
-    <!-- Сообщение задачи -->
+    <!-- Сообщение операции -->
     <!-- START BLOCK: message -->
         <div class="status_message">{message}</div>
     <!-- END BLOCK: message -->
-    <!-- Ошибка задачи -->
+    <!-- Ошибка операции -->
     <!-- START BLOCK: error -->
         <div class="error_msg visible">{error}</div>
     <!-- END BLOCK: error -->
-    <!-- Результат задачи -->
+    <!-- Результат операции -->
     <!-- START BLOCK: result -->
         <div class="status_line">Результат: {result}</div>
     <!-- END BLOCK: result -->
-    <!-- Число предупреждений задачи -->
+    <!-- Предупреждения операции -->
     <!-- START BLOCK: warnings -->
         <div class="status_line">Предупреждений: {count}</div>
     <!-- END BLOCK: warnings -->

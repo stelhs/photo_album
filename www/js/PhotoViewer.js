@@ -72,6 +72,16 @@ export function lightboxOpen(gallery, onRegister=null) {
 
     // Описание и имя фотографии берутся из data-атрибутов ссылки
     lightbox.addFilter('domItemData', (itemData, element, linkEl) => {
+        // Если размеров снимка нет (data-pswp-width/height пустые),
+        // берём пропорции миниатюры: иначе PhotoSwipe растянет
+        // фотографию на квадрат 1200x1200
+        if (!itemData.width || !itemData.height) {
+            const img = linkEl ? linkEl.querySelector('img') : null
+            if (img && img.naturalWidth && img.naturalHeight) {
+                itemData.width = img.naturalWidth
+                itemData.height = img.naturalHeight
+            }
+        }
         if (linkEl && linkEl.dataset) {
             itemData.caption = linkEl.dataset.pswpCaption || ''
             itemData.pswpTags = linkEl.dataset.pswpTags || ''
@@ -268,7 +278,7 @@ export function registerViewerUi(lightbox, pswp, provider) {
 
 
 // Всплывающее уведомление просмотрщика (стили в ui.css: .photo_notify)
-function notify(text) {
+export function notify(text) {
     let box = document.getElementById('photo_notify')
     if (!box) {
         box = document.createElement('div')
@@ -315,7 +325,7 @@ function blobToPng(blob) {
 }
 
 
-function downloadBlob(blob, name) {
+export function downloadBlob(blob, name) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

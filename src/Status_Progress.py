@@ -15,5 +15,11 @@ class StatusProgress():
     def step(s, n=1):
         s.status._taskUpdate(s.task, add=n)
 
+    def setCurrent(s, value):
+        s.status._taskUpdate(s.task, current=int(value))
+
+    def reset(s, total=None):
+        s.status._taskReset(s.task, total=total)
+
     def addWarning(s, warning):
         s.status._taskUpdate(s.task, warning=str(warning))

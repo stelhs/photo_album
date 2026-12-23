@@ -1,0 +1,37 @@
+<!-- ============================================================
+     Плитка видео в режиме редактирования папки (ModFolder, 9.2.2):
+     выбор, удаление, метаданные и строка сведений (длительность,
+     размер, размер кадра), если они известны.
+     Метки: name, hash, description, tags_text, meta_text.
+     Блоки:
+       poster_img         - постер видео (если есть)
+       poster_placeholder - заглушка со значком ▶
+       description        - описание видео
+       tags               - теги видео
+     Подставляется в: mod_folder.html (блок video_edit_row).
+     ============================================================ -->
+<div class="photo_tile selectable video_edit_tile" data-name="{name}"
+     onclick="ui.pushUiEvent('photoSelect', this.dataset)">
+    <!-- START BLOCK: poster_img -->
+        <img src="{poster_url}" loading="lazy" alt="{name}">
+    <!-- END BLOCK: poster_img -->
+    <!-- START BLOCK: poster_placeholder -->
+        <div class="video_placeholder">&#9654;</div>
+    <!-- END BLOCK: poster_placeholder -->
+    <span class="photo_check"></span>
+    <span class="photo_del" data-name="{name}"
+          onclick="event.stopPropagation();
+              ui.pushUiEvent('photoDelete', this.dataset)">&times;</span>
+    <span class="photo_edit" data-hash="{hash}" data-name="{name}"
+          onclick="event.stopPropagation();
+              ui.pushUiEvent('photoMetaShow', this.dataset)">&#9998;</span>
+    <div class="video_edit_meta">{meta_text}</div>
+    <!-- Описание видео (если задано) -->
+    <!-- START BLOCK: description -->
+        <div class="photo_desc">{description}</div>
+    <!-- END BLOCK: description -->
+    <!-- Теги видео (если заданы) -->
+    <!-- START BLOCK: tags -->
+        <div class="photo_tags">{tags_text}</div>
+    <!-- END BLOCK: tags -->
+</div>

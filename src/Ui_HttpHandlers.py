@@ -1,9 +1,12 @@
 import os
 import re
+import time
 from HttpServer import *
 from Exceptions import *
 from Albums_Blobs import AlbumsBlobs
 from Albums_Access import AlbumsAccess
+from common import confInt
+
 
 
 TplBlockMarkRe = re.compile(
@@ -31,6 +34,11 @@ class UiHttpHandlers():
         s.albums = s.pa.albums
         s.conf = s.pa.conf
         s.httpServer = ui.httpServer
+        # 21.6: security counters for the status page and for the
+        # login attempt limit (21.3.3)
+        s.loginFails = {}
+        s.security = {'events': [], 'blockedIps': 0, 'loginBlocked': 0}
+        s.pa.security = s.security
 
         s.httpServer.setReqHandler("GET", "/api/setup", s.setup)
         s.httpServer.setReqHandler("POST", "/api/login", s.login)
@@ -56,7 +64,7 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("POST", "/api/folder/share", s.folderShare)
 
         s.httpServer.setReqHandler("POST", "/api/folder/photo", s.photoUpload,
-                                   errLog=True)
+                                   errLog=True, streamBody=True)
         s.httpServer.setReqHandler("POST", "/api/folder/photo/delete",
                                    s.photoDelete)
         s.httpServer.setReqHandler("POST", "/api/folder/photos/copy",
@@ -79,6 +87,26 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("POST", "/api/status/sync", s.statusSync)
         s.httpServer.setReqHandler("POST", "/api/status/restore",
                                    s.statusRestore)
+        s.httpServer.setReqHandler("POST", "/api/status/integrity",
+                                   s.statusIntegrity)
+
+        # 15.2: media, archives and shares
+        s.httpServer.setReqHandler("POST", "/api/upload/check",
+                                   s.uploadCheck)
+        s.httpServer.setReqHandler("GET", "/api/media/{hash}", s.media,
+                                   retJson=False)
+        s.httpServer.setReqHandler("GET", "/api/poster/{hash}", s.poster,
+                                   retJson=False)
+        s.httpServer.setReqHandler("DELETE", "/api/media/{hash}",
+                                   s.mediaDelete)
+        s.httpServer.setReqHandler("GET", "/api/archives", s.archivesList)
+        s.httpServer.setReqHandler("POST", "/api/archive", s.archiveCreate)
+        s.httpServer.setReqHandler("DELETE", "/api/archive/{id}",
+                                   s.archiveDelete)
+        s.httpServer.setReqHandler("GET", "/api/archive/{id}/download",
+                                   s.archiveDownload, retJson=False)
+        s.httpServer.setReqHandler("GET", "/api/shares", s.sharesList)
+        s.httpServer.setReqHandler("POST", "/api/share/close", s.shareClose)
 
 
     # ----- helpers -----
@@ -191,6 +219,111 @@ class UiHttpHandlers():
         return False
 
 
+    # ----- helpers: common values -----
+
+    def boolValue(s, value, default=False):
+        if value is None:
+            return default
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return bool(value)
+        return str(value).strip().lower() in ('1', 'true', 'yes', 'on',
+                                              'да')
+
+    def securityEvent(s, kind, detail=''):
+        # 21.6.1, 21.6.3: short list of security events for the status
+        # page; the full record goes to audit and syslog
+        s.security['events'].insert(0, {'time': now(), 'kind': str(kind),
+                                        'detail': str(detail)[:200]})
+        if len(s.security['events']) > 50:
+            del s.security['events'][50:]
+        s.pa.log.err("security %s: %s" % (kind, detail))
+
+    def blobKind(s, hash):
+        name = s.albums.blobs.blobNameByHash(hash)
+        if not name:
+            return None
+        return s.albums.blobs.kindOfBlob(name) or 'photo'
+
+    def visibleMedia(s, access, hash):
+        hash = str(hash or '')
+        if not AlbumsBlobs.HASH_RE.match(hash):
+            raise HttpHandlerError("file is not found", "notFound")
+        if not s.albums.blobs.exists(hash):
+            raise HttpHandlerError("file is not found", "notFound")
+        if not access.blobVisible(hash):
+            raise HttpHandlerError("file is not found", "notFound")
+        if not s.albums.photoFolders(hash, access):
+            raise HttpHandlerError("file is not found", "notFound")
+        return hash
+
+    def blobMime(s, path, kind):
+        # 21.5.1: content type is defined by the file content, not by
+        # the name from the request
+        blobs = s.albums.blobs
+        try:
+            with open(path, 'rb') as f:
+                head = f.read(1024)
+        except OSError:
+            head = b''
+        mime = ''
+        if kind == 'video':
+            mime = blobs.sniffVideoMime(head) or ''
+        if not mime:
+            mime = blobs.sniffMime(head) or ''
+        if not mime:
+            ext = os.path.splitext(path)[1].lstrip('.').lower()
+            mime = blobs.mimeByExt(ext)
+        if not mime:
+            mime = 'application/octet-stream'
+        return mime
+
+    def downloadNameFor(s, hash, linkName=None):
+        blobs = s.albums.blobs
+        kind = s.blobKind(hash)
+        meta = blobs.meta(hash, kind=kind)
+        blobName = blobs.blobNameByHash(hash) or ''
+        ext = os.path.splitext(blobName)[1].lstrip('.').lower()
+        name = ''
+        if linkName:
+            name = s.albums.cleanLinkName(str(linkName))
+        if not name:
+            name = s.albums.cleanLinkName(
+                meta.get('origName') or ('media.' + (ext or 'bin')))
+        if ext and not name.lower().endswith('.' + ext):
+            name = "%s.%s" % (name, ext)
+        return name
+
+    def mediaResponse(s, hash, args, access=None):
+        blobs = s.albums.blobs
+        kind = s.blobKind(hash)
+        meta = blobs.meta(hash, kind=kind)
+        if args.get('size') == 'thumb':
+            if kind == 'photo' and blobs.ensureThumb(hash):
+                path = blobs.thumbPath(hash)
+                if os.path.isfile(path):
+                    return FileResponse(
+                        path, 'image/jpeg',
+                        cacheControl='private, max-age=86400')
+            if meta.get('poster'):
+                path = blobs.posterPath(hash)
+                if os.path.isfile(path):
+                    return FileResponse(
+                        path, 'image/jpeg',
+                        cacheControl='private, max-age=86400')
+        path = blobs.blobPathByHash(hash)
+        if not path or not os.path.isfile(path):
+            raise HttpHandlerError("file is not found", "notFound")
+        cacheControl = ('private, max-age=86400' if args.get('size')
+                        else 'private, max-age=3600')
+        downloadName = None
+        if s.boolValue(args.get('download')):
+            downloadName = s.downloadNameFor(hash, args.get('name'))
+        return FileResponse(path, s.blobMime(path, kind),
+                            cacheControl=cacheControl,
+                            downloadName=downloadName)
+
     # ----- auth -----
 
     def setup(s, args, conn):
@@ -212,6 +345,26 @@ class UiHttpHandlers():
             templates[fileName] = tplStripComments(
                 fileGetContent("%s/%s" % (tplDir, fileName)))
         setup['templates'] = templates
+        setup['config'] = {
+            'maxPhotoSize': confInt(s.conf.photoalbum, 'maxPhotoSize',
+                                    40000000),
+            'maxVideoSize': confInt(s.conf.photoalbum, 'maxVideoSize',
+                                    10737418240),
+            'videoStorageLimit': confInt(s.conf.photoalbum,
+                                         'videoStorageLimit', 21474836480),
+            'videoWarnPercent': confInt(s.conf.photoalbum,
+                                        'videoWarnPercent', 80),
+            'videoShareMaxSize': confInt(s.conf.photoalbum,
+                                         'videoShareMaxSize', 209715200),
+            'shareArchiveMaxSize': confInt(s.conf.photoalbum,
+                                           'shareArchiveMaxSize',
+                                           1073741824),
+            'minFreeDiskSpace': confInt(s.conf.photoalbum,
+                                        'minFreeDiskSpace', 1000000000)}
+        syncInfo = s.pa.status.syncInfo()
+        setup['config']['syncRole'] = syncInfo.get('role', 'server')
+        setup['config']['syncConfigured'] = bool(
+            syncInfo.get('configured'))
         return setup
 
 
@@ -224,16 +377,29 @@ class UiHttpHandlers():
             raise HttpHandlerError("field %s is absent" % e)
         except (ValueError, TypeError) as e:
             raise HttpHandlerError("login data is incorrect: %s" % e)
+        key = "%s|%s" % (str(login), s.remoteIp(conn))
+        blocked = s.loginBlockLeft(key)
+        if blocked:
+            s.securityEvent('loginBlocked', key)
+            raise HttpHandlerError(
+                "too many login attempts, try again in %d s" % (
+                    int(blocked)), "authErr")
         found = s.users.userByLoginRc(login)
         if (found is None or not found.isEnabled() or
                 found.encPassword() != s.users.sha256(password)):
             s.audit(found, 'loginFail', target=str(login),
                     details={'login': str(login)}, login=str(login))
+            fails = s.loginFail(key)
+            s.securityEvent('loginFail', key)
+            # 21.6.2: the answer is delayed, the delay grows with the
+            # number of failures
+            time.sleep(min(0.5 * fails, 2.0))
             if found is not None and not found.isEnabled():
                 raise HttpHandlerError("User locked", "userCredentialsErr")
             raise HttpHandlerError("Login or password is not correct",
                                    "userCredentialsErr")
         user = found
+        s.loginFails.pop(key, None)
         authCode = s.users.randomAuthCode()
         user.setAuthCode(authCode)
         conn.setCookie("authCode", authCode)
@@ -241,9 +407,53 @@ class UiHttpHandlers():
         return {'userInfo': user.publicInfo()}
 
 
+    def remoteIp(s, conn):
+        try:
+            addr = conn.remoteAddr()
+        except Exception:
+            return ''
+        if ':' in addr:
+            return addr.rsplit(':', 1)[0]
+        return addr
+
+    def loginBlockLeft(s, key):
+        row = s.loginFails.get(key)
+        if not row:
+            return 0
+        left = (row.get('blockedUntil') or 0) - now()
+        if left > 0:
+            return left
+        return 0
+
+    def loginFail(s, key):
+        # 21.3.3: 5 failures from one login/IP - 5 minutes of blocking
+        row = s.loginFails.get(key) or {'count': 0, 'last': 0,
+                                        'blockedUntil': 0}
+        if row.get('last') and now() - row['last'] > 300:
+            row['count'] = 0
+        row['count'] = (row.get('count') or 0) + 1
+        row['last'] = now()
+        if row['count'] >= 5:
+            row['blockedUntil'] = now() + 300
+            row['count'] = 0
+            s.security['loginBlocked'] = (
+                s.security.get('loginBlocked', 0) + 1)
+        s.loginFails[key] = row
+        return row['count'] or 5
+
+
     def logout(s, args, conn):
+        # завершаем только эту сессию: остальные устройства остаются
+        # авторизованными
         user = s.userByConn(conn)
-        user.clearAuthCode()
+        try:
+            authCode = conn.cookie("authCode")
+        except HttpConnectionCookieError:
+            authCode = None
+        if authCode:
+            user.removeAuthCode(authCode)
+        else:
+            user.clearAuthCode()
         conn.removeCookie("authCode")
 
 
@@ -308,8 +518,8 @@ class UiHttpHandlers():
         if wasAdmin and s.adminCount() <= 1:
             if (not newIsAdmin) or (isEnabled is not None and
                                     not bool(isEnabled)):
-                raise HttpHandlerError("нельзя изменить последнего "
-                                       "администратора", "accessDenied")
+                raise HttpHandlerError("can't change the last "
+                                       "administrator", "accessDenied")
         password = data.get('password') or None
         try:
             target = s.users.updateUser(
@@ -335,9 +545,9 @@ class UiHttpHandlers():
         except UserNotRegistredError as e:
             raise HttpHandlerError(e, "notFound")
         if target.id() == user.id():
-            raise HttpHandlerError("нельзя удалить самого себя")
+            raise HttpHandlerError("can't delete yourself")
         if target.isAdmin() and s.adminCount() <= 1:
-            raise HttpHandlerError("нельзя удалить последнего администратора")
+            raise HttpHandlerError("can't delete the last administrator")
         info = target.adminInfo()
         s.users.deleteUser(target.id())
         s.audit(user, 'userDelete', str(info['id']),
@@ -351,9 +561,9 @@ class UiHttpHandlers():
         oldPassword = data.get('oldPassword') or ''
         newPassword = data.get('newPassword') or ''
         if not oldPassword or not newPassword:
-            raise HttpHandlerError("укажите старый и новый пароль")
+            raise HttpHandlerError("specify the old and the new password")
         if user.encPassword() != s.users.sha256(oldPassword):
-            raise HttpHandlerError("неверный старый пароль",
+            raise HttpHandlerError("the old password is incorrect",
                                    "userCredentialsErr")
         user.changePassword(newPassword, keepAuthCode=True)
         s.audit(user, 'userPassword', str(user.id()), details={})
@@ -450,7 +660,7 @@ class UiHttpHandlers():
                 if not access.canCreate(targetParent):
                     raise HttpHandlerError("access denied", "accessDenied")
         if name is not None and not str(name).strip():
-            raise HttpHandlerError("название папки не может быть пустым")
+            raise HttpHandlerError("folder name cannot be empty")
         try:
             folder = s.albums.updateFolder(oldPath, name=name,
                                            description=description,
@@ -492,11 +702,11 @@ class UiHttpHandlers():
         hasHidden = bool(hidden['photos'] or hidden['folders'])
         if hasHidden and not bool(data.get('force')):
             if access.isAdmin():
-                msg = ("папка содержит скрытое содержимое: фото %d, "
-                       "подпапок %d; передайте force=1 для удаления" % (
+                msg = ("folder contains hidden content: photos %d, "
+                       "subfolders %d; pass force=1 to delete it" % (
                            hidden['photos'], hidden['folders']))
             else:
-                msg = "папка содержит скрытое содержимое"
+                msg = "folder contains hidden content"
             raise HttpHandlerError(msg, "confirmRequired")
         superFlag = s.subtreeSuper(path)
         name = folder.name()
@@ -525,31 +735,86 @@ class UiHttpHandlers():
                 'path': folder.path()}
 
 
+    def canShare(s, access, user, folder):
+        # 20.1.1, 20.1.2: the owner of the media (folder creator) or the
+        # administrator; a folder with foreign media can't be shared
+        if access.isAdmin():
+            return True
+        if access.readOnly():
+            return False
+        if not access.canModifyFolder(folder):
+            return False
+        if s.albums.folderHasForeignMedia(folder.path(), user.id()):
+            return False
+        return True
+
+
+    def closeShare(s, folder, user, access):
+        # 20.1.3: only the administrator or the author of the share
+        # closes it; archives made by the link are removed (20.5.5)
+        if not access.isAdmin() and folder.shareCreatedBy() != user.id():
+            raise HttpHandlerError("access denied", "accessDenied")
+        path = folder.path()
+        superFlag = s.isSuperPath(path)
+        token = s.albums.shareDisable(path)
+        removed = 0
+        try:
+            removed = s.pa.status.archives.removeByShareToken(token)
+        except Exception as e:
+            s.pa.log.err("can't remove share archives: %s" % e)
+        s.audit(user, 'folderShareDisable', path,
+                details={'archivesRemoved': removed},
+                superPrivate=superFlag)
+        return token
+
+
     def folderShare(s, args, conn):
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
-        enable = bool(data.get('enable', True))
-        folder = s.folderForModify(access, data.get('path', ''))
+        enable = s.boolValue(data.get('enable', True), True)
+        folder = s.visibleFolder(access, data.get('path', ''))
         path = folder.path()
         superFlag = s.isSuperPath(path)
         if enable:
+            if not s.canShare(access, user, folder):
+                raise HttpHandlerError("access denied", "accessDenied")
             if folder.privacy() == 'superPrivate':
                 raise HttpHandlerError("access denied", "accessDenied")
+            active = s.albums.shareActive(folder)
+            wantSub = (data.get('subfolders')
+                       if 'subfolders' in data else None)
+            if active:
+                # 20.3.7: settings of an active share are not changed
+                if wantSub is not None:
+                    if (s.boolValue(wantSub) !=
+                            bool(folder.shareSubfolders())):
+                        raise HttpHandlerError(
+                            "stop the sharing first, then enable it "
+                            "again with the required checkbox")
+                return {'shareToken': folder.shareToken(),
+                        'link': '/s/%s' % folder.shareToken(),
+                        'shareExpired': folder.shareExpired(),
+                        'shareSubfolders': bool(folder.shareSubfolders()),
+                        'shareActive': True}
+            subfolders = (True if wantSub is None
+                          else s.boolValue(wantSub))
             try:
-                token = s.albums.shareEnable(path)
+                token = s.albums.shareEnable(path, subfolders, user.id())
             except FolderNotFound as e:
                 raise HttpHandlerError(e, "notFound")
             s.audit(user, 'folderShareEnable', path,
-                    details={'shareExpired': folder.shareExpired()},
+                    details={'shareExpired': folder.shareExpired(),
+                             'shareSubfolders': subfolders},
                     superPrivate=superFlag)
             return {'shareToken': token,
                     'link': '/s/%s' % token,
                     'shareExpired': folder.shareExpired(),
+                    'shareSubfolders': bool(folder.shareSubfolders()),
                     'shareActive': True}
-        s.albums.shareDisable(path)
-        s.audit(user, 'folderShareDisable', path, superPrivate=superFlag)
+        s.closeShare(folder, user, access)
         return {'shareToken': None, 'link': None,
-                'shareExpired': None, 'shareActive': False}
+                'shareExpired': None, 'shareSubfolders': None,
+                'shareActive': False}
 
 
     # ----- photos -----
@@ -564,34 +829,108 @@ class UiHttpHandlers():
         return mime
 
 
-    def photoUpload(s, args, conn):
+    def uploadAction(s, kind):
+        # 7.5.9: separate audit actions for photos and videos
+        return 'videoUpload' if kind == 'video' else 'photoUpload'
+
+    def uploadResult(s, media, folder, access, path=''):
+        # 7.5.10: {hash, kind, name, link, size, duplicate, ...}
+        return {'photo': media,
+                'media': media,
+                'hash': media.get('hash'),
+                'kind': media.get('kind', 'photo'),
+                'name': media.get('name'),
+                'size': media.get('size'),
+                'link': media.get('link'),
+                'duration': media.get('duration'),
+                'poster': media.get('poster'),
+                'duplicate': bool(media.get('duplicate')),
+                'path': path or folder.path(),
+                'folder': s.albums.folderBrief(folder, access)}
+
+    def uploadCheck(s, args, conn):
+        # 6.6: preliminary check before sending the file body
         user, access = s.userAccess(conn)
-        name = args.get('name', 'photo.jpg')
+        data = conn.bodyJson()
+        name = str(data.get('name') or 'media')
+        try:
+            size = int(data.get('size') or 0)
+        except (TypeError, ValueError):
+            size = 0
+        parentPath = data.get('parentPath')
+        if parentPath is None:
+            parentPath = data.get('folder', '')
+        parentPath = s.albums.normalizePath(parentPath or '')
+        if parentPath:
+            s.visibleFolder(access, parentPath)
+        if not access.canCreate(parentPath):
+            raise HttpHandlerError("access denied", "accessDenied")
+        blobs = s.albums.blobs
+        ext = os.path.splitext(name)[1].lstrip('.').lower()
+        kind = blobs.kindForExt(ext) or 'photo'
+        quota = blobs.quotaLimit()
+        used = blobs.videoUsed() if kind == 'video' else 0
+        quotaLeft = blobs.quotaLeft() if kind == 'video' else None
+        free = blobs.freeSpace()
+        reserve = blobs.reserve()
+        ok = True
+        reason = ''
+        message = ''
+        try:
+            blobs.checkSizeLimit(size, kind, name)
+            blobs.checkSpace(size, kind, name)
+        except UploadError as e:
+            ok = False
+            reason = e.code()
+            message = str(e)
+        return {'ok': ok, 'kind': kind, 'duplicate': False,
+                'willTake': size, 'quota': quota, 'used': used,
+                'quotaLeft': quotaLeft, 'freeSpace': free,
+                'reserve': reserve, 'reason': reason,
+                'message': message,
+                'usedText': humanSize(used),
+                'quotaText': humanSize(quota) if quota else '',
+                'quotaLeftText': (humanSize(quotaLeft or 0)
+                                  if quota else ''),
+                'freeSpaceText': (humanSize(free) if free is not None
+                                  else ''),
+                'maxSize': blobs.maxSizeFor(kind),
+                'name': name, 'size': size}
+
+
+    def photoUpload(s, args, conn):
+        # 7.4, 7.5: streaming upload of a photo or a video
+        user, access = s.userAccess(conn)
+        name = args.get('name', 'media')
         mime = s.uploadMime(conn)
-        createDate = str(args.get('createDateFolder', '')).lower() in (
-            '1', 'true', 'yes')
+        contentLength = int(getattr(conn, '_contentLength', 0) or 0)
+        createDate = s.boolValue(args.get('createDateFolder'))
         if createDate:
             parentPath = s.parentForCreate(
                 access, args.get('parentPath', args.get('path', '')))
             try:
-                result = s.albums.uploadDatePhoto(
-                    parentPath, name, conn.bodyBytes(), mime,
+                result = s.albums.uploadDateMedia(
+                    parentPath, name, conn.readChunk, contentLength, mime,
                     createdBy=user.id())
             except FolderNotFound as e:
                 raise HttpHandlerError(e, "notFound")
-            except (UploadError, PhotoError) as e:
+            except CodedError as e:
+                raise HttpHandlerError(e, e.code())
+            except (UploadError, PhotoError, AlbumError) as e:
                 raise HttpHandlerError(e)
             except Exception as e:
-                s.pa.log.err("photo upload error: %s" % e)
-                raise HttpHandlerError("can't save photo: %s" % e)
+                s.pa.log.err("media upload error: %s" % e)
+                raise HttpHandlerError("can't save the file")
             folder = s.albums.folderByPath(result['path'])
-            photo = result['photo']
-            s.audit(user, 'photoUpload', folder.path(),
-                    details={'hash': photo['hash'], 'name': photo['name']},
+            media = result['media']
+            s.audit(user, s.uploadAction(media.get('kind')),
+                    folder.path(),
+                    details={'hash': media.get('hash'),
+                             'size': media.get('size'),
+                             'name': media.get('name')},
                     superPrivate=s.isSuperPath(folder.path()))
-            return {'photo': photo,
-                    'path': folder.path(),
-                    'folder': s.albums.folderBrief(folder, access)}
+            return s.uploadResult(media, folder, access,
+                                  path=folder.path())
         path = s.albums.normalizePath(args.get('path', ''))
         if not path:
             raise HttpHandlerError("access denied", "accessDenied")
@@ -599,22 +938,24 @@ class UiHttpHandlers():
         if not access.canCreate(folder.path()):
             raise HttpHandlerError("access denied", "accessDenied")
         try:
-            photo = s.albums.uploadPhoto(folder.path(), name,
-                                         conn.bodyBytes(), mime,
-                                         createdBy=user.id())
+            media = s.albums.uploadMedia(folder.path(), name,
+                                         conn.readChunk, contentLength,
+                                         mime, createdBy=user.id())
         except FolderNotFound as e:
             raise HttpHandlerError(e, "notFound")
-        except UploadError as e:
-            raise HttpHandlerError(e)
-        except PhotoError as e:
+        except CodedError as e:
+            raise HttpHandlerError(e, e.code())
+        except (UploadError, PhotoError, AlbumError) as e:
             raise HttpHandlerError(e)
         except Exception as e:
-            s.pa.log.err("photo upload error: %s" % e)
-            raise HttpHandlerError("can't save photo: %s" % e)
-        s.audit(user, 'photoUpload', folder.path(),
-                details={'hash': photo['hash'], 'name': photo['name']},
+            s.pa.log.err("media upload error: %s" % e)
+            raise HttpHandlerError("can't save the file")
+        s.audit(user, s.uploadAction(media.get('kind')), folder.path(),
+                details={'hash': media.get('hash'),
+                         'size': media.get('size'),
+                         'name': media.get('name')},
                 superPrivate=s.isSuperPath(folder.path()))
-        return {'photo': photo, 'path': folder.path()}
+        return s.uploadResult(media, folder, access)
 
 
     def photo(s, args, conn):
@@ -626,24 +967,86 @@ class UiHttpHandlers():
             raise HttpHandlerError("Authorization required", "authErr")
         hash = str(args.get('hash', ''))
         s.visibleBlob(access, hash)
-        path = None
-        mime = None
-        if args.get('size') == 'thumb' and s.albums.blobs.ensureThumb(hash):
-            path = s.albums.blobs.thumbPath(hash)
-            mime = 'image/jpeg'
-        else:
-            path = s.albums.blobs.blobPathByHash(hash)
-            if path:
-                ext = os.path.splitext(path)[1].lstrip('.')
-                mime = (s.albums.blobs.meta(hash).get('mime') or
-                        s.albums.blobs.mimeByExt(ext))
-        if not path:
-            raise HttpHandlerError("photo is not found", "notFound")
+        # 21.5.5: the file is streamed, not read into memory
+        return s.mediaResponse(hash, args)
+
+
+    # ----- media: photos and videos (10.8, 15.2) -----
+
+    def media(s, args, conn):
         try:
-            data = fileGetBinary(path)
-        except FileError as e:
+            user, access = s.userAccess(conn)
+        except HttpHandlerError:
+            raise HttpHandlerError("Authorization required", "authErr")
+        hash = s.visibleMedia(access, args.get('hash'))
+        return s.mediaResponse(hash, args)
+
+
+    def poster(s, args, conn):
+        try:
+            user, access = s.userAccess(conn)
+        except HttpHandlerError:
+            raise HttpHandlerError("Authorization required", "authErr")
+        hash = s.visibleMedia(access, args.get('hash'))
+        blobs = s.albums.blobs
+        path = blobs.posterPath(hash)
+        if not os.path.isfile(path):
+            try:
+                if blobs.kindOfBlob(blobs.blobNameByHash(hash) or '') \
+                        == 'video':
+                    blobs.ensurePoster(hash)
+            except Exception as e:
+                s.pa.log.err("poster error for %s: %s" % (hash, e))
+            path = blobs.posterPath(hash)
+        if not os.path.isfile(path):
+            raise HttpHandlerError("poster is not found", "notFound")
+        return FileResponse(path, 'image/jpeg',
+                            cacheControl='private, max-age=86400')
+
+
+    def mediaDelete(s, args, conn):
+        # 13.2.4: full deletion of a video file: the blob, the poster,
+        # metadata and every link; the administrator only
+        user, access = s.userAccess(conn)
+        s.adminOnly(user)
+        hash = str(args.get('hash', ''))
+        data = {}
+        if int(getattr(conn, '_contentLength', 0) or 0) > 0:
+            try:
+                data = conn.bodyJson()
+            except Exception:
+                data = {}
+        if not AlbumsBlobs.HASH_RE.match(hash):
+            raise HttpHandlerError("file is not found", "notFound")
+        if not s.albums.blobs.exists(hash):
+            raise HttpHandlerError("file is not found", "notFound")
+        confirm = s.boolValue(data.get('confirm')) or s.boolValue(
+            args.get('confirm'))
+        if not confirm:
+            folders = s.albums.linkMap().get(hash, [])
+            names = []
+            for item in folders:
+                if isinstance(item, dict):
+                    name = item.get('path') or item.get('name') or ''
+                else:
+                    name = str(item)
+                if name:
+                    names.append(str(name))
+            raise HttpHandlerError(
+                "delete the file and all its links? folders: %d%s" % (
+                    len(folders),
+                    (': ' + ', '.join(names[:5])) if names else ''),
+                "confirmRequired")
+        try:
+            result = s.albums.deleteMediaHash(hash)
+        except PhotoNotFound as e:
             raise HttpHandlerError(e, "notFound")
-        return Response(data, mime)
+        except CodedError as e:
+            raise HttpHandlerError(e, e.code())
+        except (PhotoError, AlbumError) as e:
+            raise HttpHandlerError(e)
+        s.audit(user, 'videoDelete', hash, details=result)
+        return result
 
 
     def photoFolders(s, args, conn):
@@ -761,7 +1164,7 @@ class UiHttpHandlers():
             raise HttpHandlerError("access denied", "accessDenied")
         linkNames = [str(item) for item in (data.get('linkNames') or [])]
         if not linkNames:
-            raise HttpHandlerError("не выбрано ни одной фотографии")
+            raise HttpHandlerError("no photos selected")
         for linkName in linkNames:
             if (linkName not in src.links or
                     not access.photoVisible(src, linkName)):
@@ -841,6 +1244,11 @@ class UiHttpHandlers():
             task = s.pa.status.startSync(user=user)
         except StatusBusy as e:
             raise HttpHandlerError(e, "busy")
+        except SyncError as e:
+            info = s.pa.status.syncInfo()
+            code = 'syncDisabled' if info.get('role') != 'client' \
+                else 'syncNotConfigured'
+            raise HttpHandlerError(e, code)
         return {'task': task, 'status': s.pa.status.state(
             access=s.accessFromConn(conn))}
 
@@ -853,3 +1261,129 @@ class UiHttpHandlers():
             raise HttpHandlerError(e, "busy")
         return {'task': task, 'status': s.pa.status.state(
             access=s.accessFromConn(conn))}
+
+
+    def statusIntegrity(s, args, conn):
+        # 22.10.2: "Проверить архив" - the administrator only
+        user, access = s.userAccess(conn)
+        s.adminOnly(user)
+        try:
+            task = s.pa.status.startIntegrity(user=user)
+        except StatusBusy as e:
+            raise HttpHandlerError(e, "busy")
+        return {'task': task,
+                'status': s.pa.status.state(access=access)}
+
+
+    # ----- archives (14, 15.2) -----
+
+    def archivesList(s, args, conn):
+        user, access = s.userAccess(conn)
+        archives = s.pa.status.archives
+        archives.cleanExpired()
+        return {'archives': archives.list(access)}
+
+
+    def archiveCreate(s, args, conn):
+        user, access = s.userAccess(conn)
+        data = conn.bodyJson()
+        kind = str(data.get('kind') or 'photos')
+        path = s.albums.normalizePath(data.get('path', ''))
+        subfolders = s.boolValue(data.get('subfolders'), True)
+        if path:
+            folder = s.visibleFolder(access, path)
+            path = folder.path()
+        try:
+            state = s.pa.status.archives.create(
+                kind, path, subfolders, user=user, access=access)
+        except ArchiveNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except CodedError as e:
+            raise HttpHandlerError(e, e.code())
+        except (FolderNotFound, PhotoNotFound):
+            raise HttpHandlerError("folder is not found", "notFound")
+        except (ArchiveError, AlbumError) as e:
+            raise HttpHandlerError(e)
+        s.audit(user, 'archiveCreate', path,
+                details={'archiveId': state.get('id'),
+                         'kind': kind, 'subfolders': subfolders,
+                         'size': state.get('bytesTotal'),
+                         'name': state.get('name')},
+                superPrivate=s.isSuperPath(path))
+        return {'id': state.get('id'), 'state': state.get('state'),
+                'name': state.get('name'),
+                'fileName': state.get('fileName'),
+                'archive': state}
+
+
+    def archiveState(s, args, conn):
+        user, access = s.userAccess(conn)
+        archives = s.pa.status.archives
+        id = str(args.get('id', ''))
+        try:
+            state = archives.get(id)
+        except ArchiveNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        # 21.1.3: someone else's archive is reported as 404
+        if not access.isAdmin() and state.get('userId') != user.id():
+            raise HttpHandlerError("archive is not found", "notFound")
+        return state
+
+
+    def archiveDelete(s, args, conn):
+        user, access = s.userAccess(conn)
+        state = s.archiveState(args, conn)
+        id = state.get('id')
+        try:
+            s.pa.status.archives.delete(id, user=user,
+                                        isAdmin=access.isAdmin())
+        except ArchiveNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except CodedError as e:
+            raise HttpHandlerError(e, e.code())
+        s.audit(user, 'archiveDelete', id,
+                details={'name': state.get('name'),
+                         'kind': state.get('kind')})
+        return {}
+
+
+    def archiveDownload(s, args, conn):
+        try:
+            user, access = s.userAccess(conn)
+        except HttpHandlerError:
+            raise HttpHandlerError("Authorization required", "authErr")
+        state = s.archiveState(args, conn)
+        archives = s.pa.status.archives
+        if state.get('state') != 'ready':
+            raise HttpHandlerError("archive is not ready yet", "notFound")
+        path = archives.zipPath(state.get('id'))
+        if not os.path.isfile(path):
+            raise HttpHandlerError("archive is not found", "notFound")
+        s.audit(user, 'archiveDownload', state.get('id'),
+                details={'name': state.get('name')})
+        return FileResponse(path, 'application/zip',
+                            downloadName=(state.get('fileName') or
+                                          state.get('name')))
+
+
+    # ----- shares (13.4, 15.2) -----
+
+    def sharesList(s, args, conn):
+        user, access = s.userAccess(conn)
+        return {'shares': s.albums.sharesList(access)}
+
+
+    def shareClose(s, args, conn):
+        # 13.4.2: close a share by the admin or by its author
+        user, access = s.userAccess(conn)
+        data = conn.bodyJson()
+        path = s.albums.normalizePath(data.get('path', ''))
+        try:
+            folder = s.albums.folderByPath(path)
+        except FolderNotFound:
+            raise HttpHandlerError("folder is not found", "notFound")
+        if not access.isAdmin() and folder.shareCreatedBy() != user.id():
+            raise HttpHandlerError("folder is not found", "notFound")
+        token = s.closeShare(folder, user, access)
+        return {'shareToken': None, 'path': folder.path(),
+                'closed': bool(token)}

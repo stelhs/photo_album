@@ -1,4 +1,5 @@
 import { ModuleBase } from './ModuleBase.js'
+import { fmtDuration } from './PhotoViewer_Video.js'
 
 
 export class ModSearch extends ModuleBase {
@@ -20,6 +21,7 @@ export class ModSearch extends ModuleBase {
         const resp = await this.search(query)
         const folders = resp['folders'] || []
         const photos = resp['photos'] || []
+        const videos = resp['videos'] || []
 
         if (folders.length) {
             tpl.assign('results')
@@ -39,7 +41,15 @@ export class ModSearch extends ModuleBase {
             }
         }
 
-        if (!folders.length && !photos.length) {
+        if (videos.length) {
+            tpl.assign('results')
+            tpl.assign('videos_results')
+            for (let row of videos) {
+                tpl.assign('video_row', {'html': this.videoResultHtml(row)})
+            }
+        }
+
+        if (!folders.length && !photos.length && !videos.length) {
             tpl.assign('empty',
                        {'empty_text': 'По запросу ничего не найдено'})
         }
@@ -49,11 +59,15 @@ export class ModSearch extends ModuleBase {
 
     folderCardHtml(row) {
         const tpl = this.ui.tplOpen('w_folder_card.html')
+        let meta = sprintf('%d фото', row['photoCount'])
+        if (row['videoCount'])
+            meta += sprintf(' \u00b7 %d видео', row['videoCount'])
         tpl.assign(null, {
             'link': escapeHtml(
                 mklink('album_tree', {'path': row['path']})),
+            'path': escapeHtml(row['path'] || ''),
             'title': escapeHtml(row['name']),
-            'meta': escapeHtml(sprintf('%d фото', row['photoCount']))})
+            'meta': escapeHtml(meta)})
         if (row['cover'])
             tpl.assign('cover_img', {'cover': escapeHtml(row['cover'])})
         else
@@ -91,6 +105,40 @@ export class ModSearch extends ModuleBase {
             'tags_text': escapeHtml(tagsText),
             'folder_display':
                 escapeHtml(row['folderDisplayPath'] || '')})
+        if (desc)
+            tpl.assign('description', {'description': escapeHtml(desc)})
+        if (tagsText)
+            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+        return tpl.result()
+    }
+
+    // 11.2, 11.3: плитка найденного видео открывает папку в
+    // просмотрщике видео на этом файле
+    videoResultHtml(row) {
+        const desc = row['description'] ? row['description'] : ''
+        const tagsText = (row['tags'] || []).map(t => '#' + t).join(' ')
+        const durationText = fmtDuration(row['duration'])
+        const metaText = formatSize(row['size'] || 0)
+        const tpl = this.ui.tplOpen('w_video_result.html')
+        tpl.assign(null, {
+            'link': escapeHtml(mklink('folder', {
+                'path': row['folderPath'],
+                'video': row['hash']})),
+            'poster': escapeHtml(row['poster'] || row['thumb'] || ''),
+            'name': escapeHtml(row['name']),
+            'meta_text': escapeHtml(metaText),
+            'duration_text': escapeHtml(durationText),
+            'description': escapeHtml(desc),
+            'tags_text': escapeHtml(tagsText),
+            'folder_display':
+                escapeHtml(row['folderDisplayPath'] || '')})
+        if (row['poster'] || row['thumb'])
+            tpl.assign('poster_img',
+                       {'poster': escapeHtml(row['poster'] || row['thumb'])})
+        else
+            tpl.assign('poster_placeholder')
+        if (durationText)
+            tpl.assign('duration', {'duration_text': escapeHtml(durationText)})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)

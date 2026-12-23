@@ -1,43 +1,36 @@
 <!-- ============================================================
-     Страница раздела «Альбомы» (ModAlbumTree): список подпапок
-     и фотографий текущего уровня.
+     Страница раздела «Альбомы» (ModAlbumTree): список подпапок,
+     фотографий и видео текущего уровня.
+     Порядок: адресная строка (хлебные крошки) → папки, фото, видео →
+     кнопки управления и архивы.
      Блоки:
-       upload_btn        - кнопка «Добавить фото» (есть право загрузки)
-       create_btn        - кнопка «Новая папка» (есть право создания)
-       delete_btn        - кнопка «Удалить папку» (для вложенных папок)
-       edit_btn          - ссылка «Редактировать папку»
-       hidden_warning    - в уровне есть скрытое содержимое (без цифр!)
-       parent_nav        - ссылка на родительский уровень
-       folders_section   - секция подпапок, блок folder_row повторяется
-       photos_section    - секция фотографий, блок photo_row повторяется
-       empty_folder      - заглушка «в папке пока нет фотографий»
-       empty_root        - заглушка для пустого корня
-     Блоки folder_row / photo_row получают готовый HTML карточки
-     (см. шаблоны w_folder_card.html и w_photo_tile.html).
+       create_btn          - кнопка «Создать папку» (есть право создания)
+       delete_btn          - кнопка «Удалить» (для вложенных папок)
+       edit_btn            - ссылка «Редактировать»
+       share_btn           - кнопка «Поделиться» и галочка
+                             «с подпапками» для текущей папки
+       hidden_warning      - в уровне есть скрытое содержимое (без цифр!)
+       share_box           - ссылка для просмотра папки-подпапки,
+                             открытая кнопкой «Поделиться»
+       archive_photo_pack  - кнопка «Запаковать фото» (архива ещё нет,
+                             в папке есть фото)
+       archive_photo_ready - рамка готового архива: имя, размер, «✕»
+       archive_video_pack  - кнопка «Запаковать видео»
+       archive_video_ready - рамка готового видео-архива
+       download_subfolders - галочка «с подпапками» (для упаковки)
+       folders_section     - секция подпапок, блок folder_row повторяется
+       photos_section      - секция фотографий, блок photo_row повторяется
+       videos_section      - секция видео, блок video_row повторяется
+       empty_folder        - заглушка «в папке пока нет медиафайлов»
+       empty_root          - заглушка для пустого корня
+     Блоки folder_row / photo_row / video_row получают готовый HTML
+     карточки (см. шаблоны w_folder_card.html, w_photo_tile.html и
+     w_video_tile.html).
      Подставляется в: body.html (блок module_html).
      ============================================================ -->
 <div class="page">
-    <!-- Панель инструментов -->
-    <div class="toolbar">
-        <!-- START BLOCK: upload_btn -->
-            <a class="btn"
-               onclick="ui.pushUiEvent('uploadShow')">Добавить фото</a>
-        <!-- END BLOCK: upload_btn -->
-        <!-- START BLOCK: create_btn -->
-            <a class="btn btn_small btn_gray"
-               onclick="ui.pushUiEvent('folderCreate')">Новая папка</a>
-        <!-- END BLOCK: create_btn -->
-        <!-- START BLOCK: delete_btn -->
-            <a class="btn btn_small btn_gray"
-               onclick="ui.pushUiEvent('folderDelete')">Удалить папку</a>
-        <!-- END BLOCK: delete_btn -->
-        <!-- START BLOCK: edit_btn -->
-            <a class="btn btn_small btn_gray"
-               href="{edit_link}">Редактировать папку</a>
-        <!-- END BLOCK: edit_btn -->
-    </div>
-
-    <!-- Путь к текущему уровню (фрагменты из w_breadcrumbs.html) -->
+    <!-- Адресная строка (хлебные крошки): крупная, чтобы по ней было
+         удобно попадать пальцем с телефона -->
     <div class="breadcrumbs" id="breadcrumbs">{breadcrumbs_html}</div>
     <div class="error_msg" id="album_tree_error"></div>
 
@@ -47,23 +40,9 @@
         <div class="hidden_warning">В этом уровне есть скрытое содержимое</div>
     <!-- END BLOCK: hidden_warning -->
 
-    <!-- Переход на родительский уровень -->
-    <!-- START BLOCK: parent_nav -->
-        <div class="album_list">
-            <div class="album_card parent_card" data-link="{parent_link}"
-                 onclick="window.location.hash=this.dataset.link">
-                <div class="album_cover parent_cover">..</div>
-                <div class="album_info">
-                    <div class="album_title">..</div>
-                    <div class="album_meta">Наверх</div>
-                </div>
-            </div>
-        </div>
-    <!-- END BLOCK: parent_nav -->
-
     <!-- Подпапки -->
     <!-- START BLOCK: folders_section -->
-        <div class="section_title">Подпапки</div>
+        <div class="section_title">Папки</div>
         <div class="album_list" id="folder_list">
             <!-- START BLOCK: folder_row -->
                 {html}
@@ -81,32 +60,137 @@
         </div>
     <!-- END BLOCK: photos_section -->
 
-    <!-- Прогресс загрузки фотографий (скрыт по умолчанию) -->
-    <div id="upload_box" style="display: none">
-        <div class="progress_outer" id="upload_progress_outer">
-            <div class="progress_inner" id="upload_progress_inner"></div>
+    <!-- Видео -->
+    <!-- START BLOCK: videos_section -->
+        <div class="section_title">Видео</div>
+        <div class="photo_grid video_grid" id="video_grid">
+            <!-- START BLOCK: video_row -->
+                {html}
+            <!-- END BLOCK: video_row -->
         </div>
-        <div class="upload_status" id="upload_status"></div>
-        <div class="error_msg" id="upload_error"></div>
-        <div class="toolbar">
-            <a class="btn btn_small btn_gray"
-               onclick="ui.pushUiEvent('uploadHide')">Скрыть</a>
-        </div>
-    </div>
+    <!-- END BLOCK: videos_section -->
 
     <!-- Заглушка: в папке пока нет содержимого -->
     <!-- START BLOCK: empty_folder -->
         <div class="empty_note">В этой папке пока нет
-            фотографий и подпапок</div>
+            фотографий, видео и подпапок</div>
     <!-- END BLOCK: empty_folder -->
 
     <!-- Заглушка: корневой уровень пуст -->
     <!-- START BLOCK: empty_root -->
-        <div class="empty_note">Папок пока нет. Нажмите «Добавить фото»,
-            чтобы создать папку с текущей датой, или «Новая папка».</div>
+        <div class="empty_note">Папок пока нет. Нажмите «+Медиа» в шапке,
+            чтобы создать папку с текущей датой, или «Создать папку».</div>
     <!-- END BLOCK: empty_root -->
 
-    <input type="file" id="album_tree_upload_input" accept="image/*"
-           multiple style="display: none"
-           onchange="ui.pushUiEvent('filesSelected')">
+    <!-- Кнопки управления папкой (ниже содержимого) -->
+    <div class="toolbar bottom_toolbar">
+        <!-- START BLOCK: create_btn -->
+            <a class="btn btn_small btn_gray"
+               onclick="ui.pushUiEvent('folderCreate')">Создать папку</a>
+        <!-- END BLOCK: create_btn -->
+        <!-- START BLOCK: edit_btn -->
+            <a class="btn btn_small btn_gray"
+               href="{edit_link}">Редактировать</a>
+        <!-- END BLOCK: edit_btn -->
+        <!-- START BLOCK: delete_btn -->
+            <a class="btn btn_small btn_gray"
+               onclick="ui.pushUiEvent('folderDelete')">Удалить</a>
+        <!-- END BLOCK: delete_btn -->
+        <!-- START BLOCK: share_btn -->
+            <a class="btn btn_small btn_gray"
+               onclick="ui.pushUiEvent('folderShare')">Поделиться</a>
+            <label class="check_label">
+                <input type="checkbox" id="share_subfolders" checked>
+                с подпапками</label>
+        <!-- END BLOCK: share_btn -->
+    </div>
+
+    <!-- Архивы папки (14.2): пока архива нет — «Запаковать»; когда
+         архив готов — рамка с именем файла, размером и крестиком.
+         Для папки существует только один фото- и один видео-архив. -->
+    <div class="toolbar archive_toolbar">
+        <!-- START BLOCK: archive_photo_pack -->
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('downloadPhotos')">
+                Запаковать фото</a>
+        <!-- END BLOCK: archive_photo_pack -->
+        <!-- START BLOCK: archive_photo_ready -->
+            <div class="archive_chip">
+                <a class="archive_chip_link" href="{photo_archive_url}"
+                   title="Скачать архив фотографий">
+                    <span class="archive_chip_label">архив:</span>
+                    <span class="archive_chip_name">
+                        {photo_archive_name}</span>
+                    <span class="archive_chip_size">
+                        {photo_archive_size}</span>
+                </a>
+                <a class="archive_chip_del" title="Удалить архив"
+                   onclick="ui.pushUiEvent('archiveDelete',
+                       {kind: 'photos'})">&#10005;</a>
+            </div>
+        <!-- END BLOCK: archive_photo_ready -->
+        <!-- START BLOCK: archive_video_pack -->
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('downloadVideos')">
+                Запаковать видео</a>
+        <!-- END BLOCK: archive_video_pack -->
+        <!-- START BLOCK: archive_video_ready -->
+            <div class="archive_chip">
+                <a class="archive_chip_link" href="{video_archive_url}"
+                   title="Скачать архив видео">
+                    <span class="archive_chip_label">архив:</span>
+                    <span class="archive_chip_name">
+                        {video_archive_name}</span>
+                    <span class="archive_chip_size">
+                        {video_archive_size}</span>
+                </a>
+                <a class="archive_chip_del" title="Удалить архив"
+                   onclick="ui.pushUiEvent('archiveDelete',
+                       {kind: 'videos'})">&#10005;</a>
+            </div>
+        <!-- END BLOCK: archive_video_ready -->
+        <!-- START BLOCK: download_subfolders -->
+            <label class="check_label">
+                <input type="checkbox" id="download_subfolders" checked>
+                с подпапками</label>
+        <!-- END BLOCK: download_subfolders -->
+    </div>
+    <div id="archive_status" style="display: none"></div>
+
+    <!-- Ссылка для просмотра папки без авторизации (20.2) -->
+    <!-- Рамка действующей ссылки: сама ссылка с кнопкой копирования
+         и крестик «закрыть доступ» внутри рамки -->
+    <!-- START BLOCK: share_box -->
+        <div class="share_box" id="folder_share_box" style="display: none">
+            <div class="share_chip">
+                <div class="share_chip_body">
+                    <div class="share_chip_label">Ссылка для просмотра
+                        (работает без авторизации):</div>
+                    <div class="share_link_row">
+                        <div class="share_link" id="folder_share_link">
+                        </div>
+                        <a class="btn btn_small btn_gray share_copy_btn"
+                           title="Скопировать ссылку"
+                           onclick="ui.copyShareLink(
+                               'folder_share_link', this)">
+                            <svg class="copy_icon" viewBox="0 0 24 24"
+                                 width="16" height="16" fill="none"
+                                 stroke="currentColor"
+                                 stroke-width="2">
+                                <rect x="9" y="9" width="11"
+                                      height="11" rx="2"/>
+                                <path d="M5 15V5a2 2 0 0 1 2-2h10"/>
+                            </svg>
+                        </a>
+                    </div>
+                    <div class="share_expired" id="folder_share_mode">
+                    </div>
+                </div>
+                <a class="archive_chip_del share_chip_del"
+                   title="Закрыть доступ"
+                   onclick="ui.pushUiEvent('folderShareClose')">
+                    &#10005;</a>
+            </div>
+        </div>
+    <!-- END BLOCK: share_box -->
 </div>

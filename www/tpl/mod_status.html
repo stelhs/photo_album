@@ -1,9 +1,18 @@
 <!-- ============================================================
      Страница раздела «Статус» (ModStatus): текущая операция,
-     последняя синхронизация, сводка хранилища и предупреждения.
+     последняя синхронизация, сводка хранилища, предупреждения,
+     самые тяжёлые видеофайлы, архивы и расшаренные папки.
      Содержимое блоков обновляется опросом (ModStatus.refresh)
      через шаблоны w_status_task.html, w_status_sync.html,
-     w_status_summary.html и w_status_warnings.html.
+     w_status_summary.html, w_status_warnings.html,
+     w_status_videos_top.html, w_status_archives.html,
+     w_status_shares.html.
+     Блоки:
+       integrity_btn  - кнопка «Проверить архив» (администратору)
+       sync_btn       - кнопка «Синхронизировать»: только у
+                        роли client (в "sync" конфига)
+       sync_section   - блок «Последняя синхронизация»: только
+                        у роли client
      Подставляется в: body.html (блок module_html).
      ============================================================ -->
 <div class="page">
@@ -11,10 +20,21 @@
     <div class="toolbar">
         <a class="btn" id="status_actualize"
            onclick="ui.pushUiEvent('runActualize')">Актуализировать</a>
-        <a class="btn" id="status_sync"
-           onclick="ui.pushUiEvent('runSync')">Синхронизировать</a>
+        <!-- Кнопка синхронизации: только на клиенте (есть с чем
+             синхронизироваться) -->
+        <!-- START BLOCK: sync_btn -->
+            <a class="btn" id="status_sync"
+               onclick="ui.pushUiEvent('runSync')">
+                Синхронизировать</a>
+        <!-- END BLOCK: sync_btn -->
         <a class="btn btn_small btn_gray" id="status_restore"
            onclick="ui.pushUiEvent('runRestore')">Восстановить ссылки</a>
+        <!-- Кнопка проверки архива (22.10.2, только администратор) -->
+        <!-- START BLOCK: integrity_btn -->
+            <a class="btn btn_small btn_gray" id="status_integrity"
+               onclick="ui.pushUiEvent('runIntegrity')">
+            Проверить архив</a>
+        <!-- END BLOCK: integrity_btn -->
     </div>
     <div class="error_msg" id="status_error"></div>
 
@@ -23,10 +43,13 @@
         <div id="status_task"></div>
     </div>
 
-    <div class="status_block">
-        <div class="section_title">Последняя синхронизация</div>
-        <div id="status_sync_block"></div>
-    </div>
+    <!-- Последняя синхронизация: только на клиенте -->
+    <!-- START BLOCK: sync_section -->
+        <div class="status_block">
+            <div class="section_title">Последняя синхронизация</div>
+            <div id="status_sync_block"></div>
+        </div>
+    <!-- END BLOCK: sync_section -->
 
     <div class="status_block">
         <div class="section_title">Хранилище</div>
@@ -36,5 +59,20 @@
     <div class="status_block">
         <div class="section_title">Предупреждения</div>
         <div id="status_warnings"></div>
+    </div>
+
+    <div class="status_block">
+        <div class="section_title">Самые тяжёлые видеофайлы (топ-20)</div>
+        <div id="status_videos_top"></div>
+    </div>
+
+    <div class="status_block">
+        <div class="section_title">Архивы</div>
+        <div id="status_archives"></div>
+    </div>
+
+    <div class="status_block">
+        <div class="section_title">Расшаренные папки</div>
+        <div id="status_shares"></div>
     </div>
 </div>

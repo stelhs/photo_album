@@ -1,0 +1,39 @@
+<!-- ============================================================
+     Плитка найденного видеофайла (ModSearch, 11.2).
+     Клик открывает папку с этим видео в просмотрщике видео.
+     Метки: link, name, meta_text, description, tags_text,
+            folder_display, poster.
+     Блоки:
+       poster_img         - постер видео (если есть)
+       poster_placeholder - заглушка со значком ▶
+       duration           - длительность видео
+       description        - описание видео
+       tags               - теги видео
+     Подставляется в: mod_search.html (блок video_row).
+     ============================================================ -->
+<div class="video_tile video_result" data-link="{link}"
+     onclick="window.location.hash=this.dataset.link">
+    <div class="video_poster">
+        <!-- START BLOCK: poster_img -->
+            <img src="{poster}" loading="lazy" alt="{name}">
+        <!-- END BLOCK: poster_img -->
+        <!-- START BLOCK: poster_placeholder -->
+            <div class="video_placeholder">&#9654;</div>
+        <!-- END BLOCK: poster_placeholder -->
+        <div class="video_play">&#9654;</div>
+        <!-- START BLOCK: duration -->
+            <span class="video_duration">{duration_text}</span>
+        <!-- END BLOCK: duration -->
+    </div>
+    <div class="video_name">{name}</div>
+    <div class="video_size">{meta_text}</div>
+    <!-- Описание видео (если задано) -->
+    <!-- START BLOCK: description -->
+        <div class="photo_desc">{description}</div>
+    <!-- END BLOCK: description -->
+    <!-- Теги видео (если заданы) -->
+    <!-- START BLOCK: tags -->
+        <div class="photo_tags">{tags_text}</div>
+    <!-- END BLOCK: tags -->
+    <div class="photo_result_album">{folder_display}</div>
+</div>

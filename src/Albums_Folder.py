@@ -25,6 +25,9 @@ class AlbumsFolder():
         s._tags = []
         s._shareToken = None
         s._shareExpired = None
+        s._shareSubfolders = True
+        s._shareCreatedBy = None
+        s._shareCreated = None
         s._createdBy = None
         s._privacy = 'public'
         s.links = {}  # link name -> blob file name
@@ -45,6 +48,19 @@ class AlbumsFolder():
             s._shareExpired = int(expired) if expired is not None else None
         except (TypeError, ValueError):
             s._shareExpired = None
+        s._shareSubfolders = bool(data.get('shareSubfolders', True))
+        shareCreatedBy = data.get('shareCreatedBy')
+        try:
+            s._shareCreatedBy = (int(shareCreatedBy)
+                                 if shareCreatedBy is not None else None)
+        except (TypeError, ValueError):
+            s._shareCreatedBy = None
+        shareCreated = data.get('shareCreated')
+        try:
+            s._shareCreated = (int(shareCreated)
+                               if shareCreated is not None else None)
+        except (TypeError, ValueError):
+            s._shareCreated = None
         createdBy = data.get('createdBy')
         try:
             s._createdBy = int(createdBy) if createdBy is not None else None
@@ -61,6 +77,9 @@ class AlbumsFolder():
                 'tags': list(s._tags),
                 'shareToken': s._shareToken,
                 'shareExpired': s._shareExpired,
+                'shareSubfolders': s._shareSubfolders,
+                'shareCreatedBy': s._shareCreatedBy,
+                'shareCreated': s._shareCreated,
                 'createdBy': s._createdBy,
                 'privacy': s._privacy}
 
@@ -122,6 +141,27 @@ class AlbumsFolder():
             else:
                 s._shareExpired = int(expired)
 
+    def shareSubfolders(s):
+        return s._shareSubfolders
+
+    def setShareSubfolders(s, value):
+        with s._lock:
+            s._shareSubfolders = bool(value)
+
+    def shareCreatedBy(s):
+        return s._shareCreatedBy
+
+    def setShareCreatedBy(s, value):
+        with s._lock:
+            s._shareCreatedBy = value
+
+    def shareCreated(s):
+        return s._shareCreated
+
+    def setShareCreated(s, value):
+        with s._lock:
+            s._shareCreated = value
+
     def createdBy(s):
         return s._createdBy
 
@@ -135,7 +175,7 @@ class AlbumsFolder():
     def setPrivacy(s, privacy):
         privacy = str(privacy or 'public')
         if privacy not in AlbumsFolder.PRIVACY_LEVELS:
-            raise AlbumError("неверный уровень приватности: %s" % privacy)
+            raise AlbumError("invalid privacy level: %s" % privacy)
         with s._lock:
             s._privacy = privacy
 

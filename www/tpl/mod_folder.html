@@ -1,9 +1,16 @@
 <!-- ============================================================
      Страница папки (ModFolder): просмотр и редактирование папки.
      Блоки:
-       upload_btn        - кнопка «Добавить фото»
        edit_btn          - кнопка «Редактировать папку»
-       share_btn         - кнопка «Поделиться» (если ссылки ещё нет)
+       upload_btn          - кнопка «Добавить медиа» в тулбаре,
+                             правее «Назад» (режим правки)
+       archive_photo_pack  - кнопка «Запаковать фото» (есть фото)
+       archive_photo_ready - рамка готового архива: имя, размер, «✕»
+       archive_video_pack  - кнопка «Запаковать видео» (есть видео)
+       archive_video_ready - рамка готового видео-архива
+       download_subfolders - галочка «с подпапками» (для упаковки)
+       share_create      - галочка «с подпапками» и кнопка
+                           «Поделиться» (если ссылки ещё нет)
        description       - описание папки
        tags / tag        - теги папки
        privacy_badge     - метка приватности (если не public)
@@ -12,14 +19,19 @@
        edit_box          - форма редактирования папки
        folders_section   - подпапки (folder_tile повторяется)
        selection_toolbar - панель массовых операций (режим правки)
-       photo_meta_box    - форма метаданных выбранной фотографии
-       upload_box        - прогресс загрузки фотографий
+       photo_edit_section - отдельный раздел редактирования
+                           фотографии (адрес с photo=<hash>);
+                           подблоки photo_privacy_field и
+                           photo_privacy_option
        photo_grid        - сетка фото (photo_row повторяется)
        photo_edit_grid   - сетка фото в режиме правки (photo_edit_row)
-       no_photos         - заглушка «нет фотографий»
+       video_grid        - сетка видео (video_row повторяется)
+       video_edit_grid   - сетка видео в режиме правки (video_edit_row)
+       no_photos         - заглушка «нет фотографий и видео»
        no_folder         - папка не выбрана (пустой адрес)
      HTML плиток/карточек формируется шаблонами w_photo_tile.html,
-     w_photo_edit_tile.html и w_folder_tile.html.
+     w_photo_edit_tile.html, w_video_tile.html, w_video_edit_tile.html
+     и w_folder_tile.html.
      Подставляется в: body.html (блок module_html).
      ============================================================ -->
 <div class="page">
@@ -35,22 +47,79 @@
     <div class="toolbar">
         <a class="btn btn_small btn_gray" href="{back_link}">Назад</a>
         <!-- START BLOCK: upload_btn -->
-            <a class="btn"
-               onclick="ui.pushUiEvent('uploadShow')">Добавить фото</a>
+            <a class="btn btn_small"
+               title="Загрузить фото или видео в эту папку"
+               onclick="ui.uploadShow()">Добавить медиа</a>
         <!-- END BLOCK: upload_btn -->
         <!-- START BLOCK: edit_btn -->
             <a class="btn btn_small" href="{edit_link}">Редактировать папку</a>
         <!-- END BLOCK: edit_btn -->
-        <!-- START BLOCK: share_btn -->
+        <!-- START BLOCK: share_create -->
+            <label class="check_label">
+                <input type="checkbox" id="share_subfolders" checked>
+                с подпапками</label>
             <a class="btn btn_small btn_gray"
                onclick="ui.pushUiEvent('shareEnable')">Поделиться</a>
-        <!-- END BLOCK: share_btn -->
+        <!-- END BLOCK: share_create -->
     </div>
 
-    <!-- Заголовок папки: название, путь, описание, теги, счётчики -->
+    <!-- Архивы папки (14.2): пока архива нет — «Запаковать», когда
+         архив готов — «Скачать» и «✕» (удалить архив) -->
+    <div class="toolbar archive_toolbar">
+        <!-- START BLOCK: archive_photo_pack -->
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('downloadPhotos')">
+                Запаковать фото</a>
+        <!-- END BLOCK: archive_photo_pack -->
+        <!-- START BLOCK: archive_photo_ready -->
+            <div class="archive_chip">
+                <a class="archive_chip_link" href="{photo_archive_url}"
+                   title="Скачать архив фотографий">
+                    <span class="archive_chip_label">архив:</span>
+                    <span class="archive_chip_name">
+                        {photo_archive_name}</span>
+                    <span class="archive_chip_size">
+                        {photo_archive_size}</span>
+                </a>
+                <a class="archive_chip_del" title="Удалить архив"
+                   onclick="ui.pushUiEvent('archiveDelete',
+                       {kind: 'photos'})">&#10005;</a>
+            </div>
+        <!-- END BLOCK: archive_photo_ready -->
+        <!-- START BLOCK: archive_video_pack -->
+            <a class="btn btn_small"
+               onclick="ui.pushUiEvent('downloadVideos')">
+                Запаковать видео</a>
+        <!-- END BLOCK: archive_video_pack -->
+        <!-- START BLOCK: archive_video_ready -->
+            <div class="archive_chip">
+                <a class="archive_chip_link" href="{video_archive_url}"
+                   title="Скачать архив видео">
+                    <span class="archive_chip_label">архив:</span>
+                    <span class="archive_chip_name">
+                        {video_archive_name}</span>
+                    <span class="archive_chip_size">
+                        {video_archive_size}</span>
+                </a>
+                <a class="archive_chip_del" title="Удалить архив"
+                   onclick="ui.pushUiEvent('archiveDelete',
+                       {kind: 'videos'})">&#10005;</a>
+            </div>
+        <!-- END BLOCK: archive_video_ready -->
+        <!-- START BLOCK: download_subfolders -->
+            <label class="check_label">
+                <input type="checkbox" id="download_subfolders" checked>
+                с подпапками</label>
+        <!-- END BLOCK: download_subfolders -->
+    </div>
+    <div id="archive_status" style="display: none"></div>
+
+    <!-- Адресная строка (хлебные крошки): крупная для пальца -->
+    <div class="breadcrumbs" id="breadcrumbs">{breadcrumbs_html}</div>
+
+    <!-- Заголовок папки: название, описание, теги, счётчики -->
     <div class="folder_header">
         <h1>{name}</h1>
-        <div class="folder_path">{display_path}</div>
         <!-- START BLOCK: description -->
             <div class="folder_description">{description}</div>
         <!-- END BLOCK: description -->
@@ -74,30 +143,55 @@
     <!-- END BLOCK: hidden_warning -->
 
     <!-- Ссылка для просмотра папки без авторизации -->
+    <!-- Рамка ссылки: сама ссылка с кнопкой копирования и крестик
+         «закрыть доступ» внутри рамки -->
     <!-- START BLOCK: share_box -->
         <div class="share_box">
-            <div>Ссылка для просмотра (работает без авторизации):</div>
-            <div class="share_link" id="share_link">{share_link}</div>
-            <!-- Ссылка без ограничения срока действия -->
-            <!-- START BLOCK: share_unlimited -->
-                <div class="share_expired">Срок действия не ограничен</div>
-            <!-- END BLOCK: share_unlimited -->
-            <!-- Ссылка ограничена датой -->
-            <!-- START BLOCK: share_expired -->
-                <div class="share_expired">{share_expired_text}</div>
-            <!-- END BLOCK: share_expired -->
-            <!-- Срок действия ссылки истёк -->
-            <!-- START BLOCK: share_inactive -->
-                <div class="share_expired">Срок действия ссылки истёк</div>
-            <!-- END BLOCK: share_inactive -->
-            <!-- Кнопка закрытия доступа (для тех, кто может менять) -->
-            <!-- START BLOCK: share_close -->
-                <div class="toolbar" style="margin-top: 8px">
-                    <a class="btn btn_small btn_gray"
-                       onclick="ui.pushUiEvent('shareDisable')">
-                Закрыть доступ</a>
+            <div class="share_chip">
+                <div class="share_chip_body">
+                    <div class="share_chip_label">Ссылка для просмотра
+                        (работает без авторизации):</div>
+                    <div class="share_link_row">
+                        <div class="share_link" id="share_link">
+                            {share_link}</div>
+                        <a class="btn btn_small btn_gray share_copy_btn"
+                           title="Скопировать ссылку"
+                           onclick="ui.copyShareLink('share_link', this)">
+                            <svg class="copy_icon" viewBox="0 0 24 24"
+                                 width="16" height="16" fill="none"
+                                 stroke="currentColor"
+                                 stroke-width="2">
+                                <rect x="9" y="9" width="11"
+                                      height="11" rx="2"/>
+                                <path d="M5 15V5a2 2 0 0 1 2-2h10"/>
+                            </svg>
+                        </a>
+                    </div>
+                    <div class="share_expired">{share_mode}</div>
+                    <!-- Ссылка без ограничения срока действия -->
+                    <!-- START BLOCK: share_unlimited -->
+                        <div class="share_expired">Срок действия
+                            не ограничен</div>
+                    <!-- END BLOCK: share_unlimited -->
+                    <!-- Ссылка ограничена датой -->
+                    <!-- START BLOCK: share_expired -->
+                        <div class="share_expired">
+                            {share_expired_text}</div>
+                    <!-- END BLOCK: share_expired -->
+                    <!-- Срок действия ссылки истёк -->
+                    <!-- START BLOCK: share_inactive -->
+                        <div class="share_expired">Срок действия
+                            ссылки истёк</div>
+                    <!-- END BLOCK: share_inactive -->
                 </div>
-            <!-- END BLOCK: share_close -->
+                <!-- Кнопка закрытия доступа (для тех, кто может менять) -->
+                <!-- START BLOCK: share_close -->
+                    <a class="archive_chip_del share_chip_del"
+                       title="Закрыть доступ"
+                       onclick="ui.pushUiEvent('shareDisable')">
+                        &#10005;</a>
+                <!-- END BLOCK: share_close -->
+            </div>
         </div>
     <!-- END BLOCK: share_box -->
 
@@ -164,7 +258,7 @@
     <!-- START BLOCK: selection_toolbar -->
         <div class="toolbar selection_toolbar">
             <a class="btn btn_small btn_gray"
-               onclick="ui.pushUiEvent('selectAll')">Выбрать все</a>
+               onclick="ui.pushUiEvent('selectAll')">Выбрать файлы</a>
             <a class="btn btn_small btn_gray"
                onclick="ui.pushUiEvent('selectNone')">Снять выделение</a>
             <a class="btn btn_small"
@@ -178,68 +272,65 @@
         <div class="error_msg" id="selection_error"></div>
     <!-- END BLOCK: selection_toolbar -->
 
-    <!-- Форма метаданных фотографии (показывается по карандашу) -->
-    <!-- START BLOCK: photo_meta_box -->
-        <div id="photo_meta_box" style="display: none">
-            <h3>Фотография: <span id="photo_meta_name"></span></h3>
+    <!-- Отдельный раздел редактирования фотографии (photo=<hash>):
+         показывается вместо сетки плиток, как карточка пользователя -->
+    <!-- START BLOCK: photo_edit_section -->
+        <div class="section_title">Редактирование фотографии: {name}</div>
+        <div id="photo_meta_box">
             <div class="field">
                 <label>Описание</label>
                 <textarea id="photo_meta_description" placeholder=
-                          "Например: наш лагерь, вечер у костра"></textarea>
+                          "Например: наш лагерь, вечер у костра">{description}</textarea>
             </div>
             <div class="field">
                 <label>Теги (через запятую или пробел)</label>
-                <input type="text" class="input_text" id="photo_meta_tags">
+                <input type="text" class="input_text" id="photo_meta_tags"
+                       value="{tags_text}">
             </div>
-            <!-- Выбор приватности фото (только для администратора) -->
-            <div class="field" id="photo_meta_privacy_field"
-                 style="display: none">
-                <label>Приватность</label>
-                <select class="input_text" id="photo_meta_privacy">
-                    <option value="public">Видят все</option>
-                    <option value="private">Приватный</option>
-                    <option value="superPrivate">Суперприватный</option>
-                </select>
-            </div>
+            <!-- Выбор приватности (только для администратора) -->
+            <!-- START BLOCK: photo_privacy_field -->
+                <div class="field">
+                    <label>Приватность</label>
+                    <select class="input_text" id="photo_meta_privacy">
+                        <!-- START BLOCK: photo_privacy_option -->
+                            <option value="{value}"{selected}>{title}</option>
+                        <!-- END BLOCK: photo_privacy_option -->
+                    </select>
+                </div>
+            <!-- END BLOCK: photo_privacy_field -->
             <div class="field">
-                <label>Папки, в которых есть фото</label>
-                <div id="photo_meta_folders" class="photo_meta_folders"></div>
+                <label>Папки, в которых есть файл</label>
+                <div id="photo_meta_folders" class="photo_meta_folders">{folders_html}</div>
             </div>
             <div class="error_msg" id="photo_meta_error"></div>
             <div class="toolbar">
                 <a class="btn btn_small"
                    onclick="ui.pushUiEvent('photoMetaSave')">Сохранить</a>
-                <a class="btn btn_small btn_gray"
-                   onclick="ui.pushUiEvent('photoMetaHide')">Отмена</a>
+                <a class="btn btn_small btn_gray" href="{cancel_link}">
+                    Отмена</a>
             </div>
-            <hr style="border-color: #3c5872; margin: 16px 0px;">
         </div>
-    <!-- END BLOCK: photo_meta_box -->
-
-    <!-- Прогресс загрузки фотографий -->
-    <!-- START BLOCK: upload_box -->
-        <div id="upload_box" style="display: none">
-            <div class="progress_outer" id="upload_progress_outer">
-                <div class="progress_inner" id="upload_progress_inner"></div>
-            </div>
-            <div class="upload_status" id="upload_status"></div>
-            <div class="error_msg" id="upload_error"></div>
-            <div class="toolbar">
-                <a class="btn btn_small btn_gray"
-                   onclick="ui.pushUiEvent('uploadHide')">Скрыть</a>
-            </div>
-            <hr style="border-color: #3c5872; margin: 16px 0px;">
-        </div>
-    <!-- END BLOCK: upload_box -->
+    <!-- END BLOCK: photo_edit_section -->
 
     <!-- Сетка фотографий (режим просмотра) -->
     <!-- START BLOCK: photo_grid -->
+        <div class="section_title">Фотографии</div>
         <div class="photo_grid" id="photo_grid">
             <!-- START BLOCK: photo_row -->
                 {html}
             <!-- END BLOCK: photo_row -->
         </div>
     <!-- END BLOCK: photo_grid -->
+
+    <!-- Сетка видео (режим просмотра) -->
+    <!-- START BLOCK: video_grid -->
+        <div class="section_title">Видео</div>
+        <div class="photo_grid video_grid" id="video_grid">
+            <!-- START BLOCK: video_row -->
+                {html}
+            <!-- END BLOCK: video_row -->
+        </div>
+    <!-- END BLOCK: video_grid -->
 
     <!-- Сетка фотографий (режим правки): выбор, удаление, метаданные -->
     <!-- START BLOCK: photo_edit_grid -->
@@ -250,12 +341,19 @@
         </div>
     <!-- END BLOCK: photo_edit_grid -->
 
-    <!-- Заглушка: в папке нет фотографий -->
+    <!-- Сетка видео (режим правки): выбор, удаление, метаданные -->
+    <!-- START BLOCK: video_edit_grid -->
+        <div class="photo_grid video_grid" id="video_edit_grid">
+            <!-- START BLOCK: video_edit_row -->
+                {html}
+            <!-- END BLOCK: video_edit_row -->
+        </div>
+    <!-- END BLOCK: video_edit_grid -->
+
+    <!-- Заглушка: в папке нет фотографий и видео -->
     <!-- START BLOCK: no_photos -->
-        <div class="empty_note">В этой папке пока нет фотографий</div>
+        <div class="empty_note">В этой папке пока нет фотографий и видео</div>
     <!-- END BLOCK: no_photos -->
 
-    <input type="file" id="folder_upload_input" accept="image/*" multiple
-           style="display: none" onchange="ui.pushUiEvent('filesSelected')">
     <!-- END BLOCK: page_body -->
 </div>

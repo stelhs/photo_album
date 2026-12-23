@@ -4,6 +4,10 @@ export class StrontiumTpl {
     constructor(srcContent="", defMarks={}) {
         this.resultContent = '';
         this.defMarks = defMarks;
+        // Метки, заданные ранее в этом же шаблоне: они действуют и
+        // внутри блоков, назначаемых позже (иначе метка внутри блока
+        // молча осталась бы пустой, например data-path="{path}")
+        this.marks = {...defMarks};
         this.open(srcContent)
     }
 
@@ -29,9 +33,8 @@ export class StrontiumTpl {
         var matches;
         var content;
 
-        var marks = {...this.defMarks};
-        for (var i in data)
-            marks[i] = data[i];
+        var marks = {...this.marks, ...data};
+        this.marks = marks;
 
         if (assignBlock) {
             let reg = new RegExp("<!--\\s+START BLOCK\\s*:\\s*" + assignBlock + "\\s+-->([\\s\\S]*?)<!--\\s+END BLOCK\\s*:\\s*" + assignBlock + "\\s+-->", "gs");

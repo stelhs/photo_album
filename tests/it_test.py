@@ -1,0 +1,549 @@
+# -*- coding: utf-8 -*-
+# Интеграционная проверка API медиа-хранилища (todo3): видео, квота,
+# архивы, публичные ссылки, Range-запросы, безопасность.
+#
+# Запуск:  python3 tests/it_test.py
+# Тест поднимает собственный сервер в изолированной рабочей папке
+# (PA_TEST_WORK, по умолчанию /tmp/photoalbum_it_test) на порту
+# PA_TEST_PORT (18095) и не касается рабочего storage/.
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import zipfile
+import http.client
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+WORK = os.environ.get('PA_TEST_WORK') or os.path.join(
+    tempfile.gettempdir(), 'photoalbum_it_test')
+PORT = int(os.environ.get('PA_TEST_PORT', '18095'))
+
+
+def prepare():
+    # рабочая папка: симлинки на код проекта + своя конфигурация
+    os.makedirs(WORK, exist_ok=True)
+    for name in ('lib', 'src', 'www'):
+        dst = os.path.join(WORK, name)
+        if os.path.islink(dst) or os.path.isfile(dst):
+            os.remove(dst)
+        elif os.path.isdir(dst):
+            shutil.rmtree(dst)
+        os.symlink(os.path.join(ROOT, name), dst)
+    dst = os.path.join(WORK, 'photoalbum.py')
+    if os.path.islink(dst) or os.path.isfile(dst):
+        os.remove(dst)
+    os.symlink(os.path.join(ROOT, 'photoalbum.py'), dst)
+    with open(os.path.join(ROOT, 'configs', 'photoalbum.conf'),
+              encoding='utf-8') as f:
+        conf = f.read()
+    conf = re.sub(r'"web_host"\s*:\s*"[^"]*"', '"web_host": "127.0.0.1"',
+                  conf, count=1)
+    conf = re.sub(r'"web_port"\s*:\s*\d+', '"web_port": %d' % PORT,
+                  conf, count=1)
+    confDir = os.path.join(WORK, 'configs')
+    os.makedirs(confDir, exist_ok=True)
+    confPath = os.path.join(confDir, 'photoalbum.conf')
+    with open(confPath, 'w', encoding='utf-8') as f:
+        f.write(conf)
+    with open(os.path.join(WORK, '.configs_dir'), 'w',
+              encoding='utf-8') as f:
+        f.write(confDir + os.sep)
+    shutil.rmtree(os.path.join(WORK, 'storage'), ignore_errors=True)
+
+
+prepare()
+os.chdir(WORK)
+sys.path.insert(0, os.path.join(WORK, 'lib'))
+sys.path.insert(0, os.path.join(WORK, 'src'))
+
+from PhotoAlbum import PhotoAlbum
+
+pa = PhotoAlbum()
+PORT = int(pa.conf.photoalbum['web_port'])
+FAILED = []
+COUNTER = [0]
+with open(os.path.join(HERE, 'fixtures', 'clip.mp4'), 'rb') as f:
+    CLIP = f.read()
+with open(os.path.join(HERE, 'fixtures', 'test.png'), 'rb') as f:
+    PNG = f.read()
+
+
+def check(name, cond, extra=''):
+    COUNTER[0] += 1
+    if cond:
+        print('ok   %s' % name)
+    else:
+        FAILED.append(name)
+        print('FAIL %s %s' % (name, str(extra)[:400]))
+
+
+class Client:
+    def __init__(s):
+        s.cookie = ''
+
+    def req(s, method, path, body=None, headers=None, csrf=True):
+        conn = http.client.HTTPConnection('127.0.0.1', PORT,
+                                          timeout=60)
+        h = dict(headers or {})
+        if csrf:
+            h.setdefault('X-Requested-With', 'XMLHttpRequest')
+        if s.cookie:
+            h['Cookie'] = s.cookie
+        raw = None
+        if body is not None:
+            if isinstance(body, (dict, list)):
+                raw = json.dumps(body).encode('utf-8')
+                h.setdefault('Content-Type', 'application/json')
+            elif isinstance(body, bytes):
+                raw = body
+            else:
+                raw = str(body).encode('utf-8')
+        conn.request(method, path, body=raw, headers=h)
+        r = conn.getresponse()
+        data = r.read()
+        sc = r.getheader('Set-Cookie')
+        if sc:
+            s.cookie = sc.split(';')[0]
+        hdrs = {}
+        for k, v in r.getheaders():
+            hdrs[k.lower()] = v
+        conn.close()
+        return r.status, hdrs, data
+
+    def json(s, method, path, body=None, **kw):
+        st, hdrs, data = s.req(method, path, body, **kw)
+        try:
+            out = json.loads(data.decode('utf-8'))
+        except Exception:
+            out = {'_raw': data[:200]}
+        return st, out
+
+
+admin = Client()
+anon = Client()
+
+# ----- setup / login / csrf -----
+st, out = admin.json('GET', '/api/setup')
+check('setup', st == 200, (st, out))
+st, out = admin.json('POST', '/api/login',
+                     {'login': 'admin', 'password': 'admin'},
+                     csrf=False,
+                     headers={'Origin': 'http://127.0.0.1:%d' % PORT})
+check('login without csrf header (exempt)', st == 200 and
+      out.get('userInfo', {}).get('login') == 'admin', (st, out))
+st, out = anon.json('POST', '/api/folder', {'name': 'NoCsrf'}, csrf=False)
+check('csrf 403', st == 403 and out.get('errCode') == 'csrf', (st, out))
+st, out = anon.json('POST', '/api/folder', {'name': 'NoCsrf'},
+                    csrf=False,
+                    headers={'Origin': 'http://evil.example'})
+check('csrf cross origin 403', st == 403, (st, out))
+st, out = admin.json('GET', '/api/user')
+check('user admin', st == 200 and out.get('userInfo', {}).get('isAdmin'),
+      (st, out))
+
+# ----- folders -----
+st, out = admin.json('POST', '/api/folder', {'name': 'alb1'})
+check('folder create', st == 200 and out.get('path') == 'alb1',
+      (st, out))
+st, out = admin.json('POST', '/api/folder',
+                     {'name': 'Sub', 'parentPath': 'alb1'})
+check('subfolder create', st == 200 and
+      out.get('path') == 'alb1/sub',
+      (st, out))
+
+# ----- upload check (6.6) -----
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'clip.mp4', 'size': len(CLIP),
+                      'parentPath': 'alb1'})
+check('upload/check video ok', st == 200 and out.get('ok') and
+      out.get('kind') == 'video' and
+      out.get('maxSize') == pa.conf.photoalbum['maxVideoSize'],
+      (st, out))
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'clip.mp4', 'size': 20000000000,
+                      'parentPath': 'alb1'})
+check('upload/check too large', st == 200 and not out.get('ok') and
+      out.get('reason') == 'tooLarge', (st, out))
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'x.png', 'size': 100,
+                      'parentPath': 'alb1'})
+check('upload/check photo', st == 200 and out.get('ok') and
+      out.get('kind') == 'photo', (st, out))
+
+# ----- uploads -----
+st, out = admin.json('POST', '/api/folder/photo?name=clip.mp4&path=alb1',
+                     CLIP, headers={'Content-Type': 'video/mp4'})
+check('video upload', st == 200 and out.get('kind') == 'video' and
+      len(out.get('hash') or '') == 64, (st, out))
+videoHash = out.get('hash')
+check('video poster/duration present',
+      bool(out.get('poster')) and (out.get('duration') or 0) > 1.5,
+      out)
+st, out = admin.json('POST', '/api/folder/photo?name=img.png&path=alb1',
+                     PNG, headers={'Content-Type': 'image/png'})
+check('photo upload', st == 200 and out.get('kind') == 'photo' and
+      len(out.get('hash') or '') == 64, (st, out))
+photoHash = out.get('hash')
+# 4.4: размеры снимка считаются и при потоковой загрузке (без тела
+# в памяти) - иначе просмотрщик растягивает фото на квадрат
+photoMedia = out.get('photo') or {}
+check('photo size after streaming upload',
+      photoMedia.get('width') == 16 and photoMedia.get('height') == 16,
+      out)
+st, out = admin.json('POST', '/api/folder/photo?name=img2.png&path=alb1',
+                     PNG, headers={'Content-Type': 'image/png'})
+check('duplicate upload', st == 200 and out.get('hash') == photoHash and
+      out.get('duplicate'), (st, out))
+st, out = admin.json('POST', '/api/folder/photo?name=bad.txt&path=alb1',
+                     b'hello', headers={'Content-Type': 'text/plain'})
+check('unsupported type', st == 415 and
+      out.get('errCode') == 'unsupportedType', (st, out))
+
+# 22.12: приём большого файла не блокирует остальные запросы
+import socket
+import threading
+slow = socket.create_connection(('127.0.0.1', PORT), timeout=30)
+bodyLen = 400000
+slowHdr = ('POST /api/folder/photo?name=slow.png&path=alb1 HTTP/1.1\r\n'
+           'Host: x\r\nCookie: %s\r\n'
+           'X-Requested-With: XMLHttpRequest\r\n'
+           'Content-Type: image/png\r\n'
+           'Content-Length: %d\r\n'
+           'Connection: close\r\n\r\n' % (admin.cookie, bodyLen))
+slow.sendall(slowHdr.encode('latin-1') + PNG)
+
+
+def feedSlow():
+    left = bodyLen - len(PNG)
+    block = b'\x00' * 4096
+    border = time.time() + 3.0
+    try:
+        while left > 0 and time.time() < border:
+            take = min(left, len(block))
+            slow.sendall(block[:take])
+            left -= take
+            time.sleep(0.05)
+    except Exception:
+        pass
+
+
+threading.Thread(target=feedSlow, daemon=True).start()
+time.sleep(0.4)
+t0 = time.time()
+st, out = admin.json('GET', '/api/user')
+elapsed = time.time() - t0
+check('upload does not block other requests',
+      st == 200 and elapsed < 1.0, (st, round(elapsed, 3)))
+t0 = time.time()
+st, out = admin.json('GET', '/api/folder?path=alb1')
+elapsed = time.time() - t0
+check('folder is readable during upload',
+      st == 200 and elapsed < 1.0, (st, round(elapsed, 3)))
+try:
+    slow.close()
+except Exception:
+    pass
+time.sleep(0.3)
+
+# ----- folder content -----
+st, out = admin.json('GET', '/api/folder?path=alb1')
+folder = out.get('folder', {})
+check('folder videos/photos', st == 200 and len(folder.get('videos', []))
+      == 1 and len(folder.get('photos', [])) == 1 and
+      folder.get('videoCount') == 1, out)
+photoRow = (folder.get('photos') or [{}])[0]
+check('photo dims in folder row',
+      photoRow.get('width') == 16 and photoRow.get('height') == 16,
+      photoRow)
+row = (folder.get('videos') or [{}])[0]
+check('video row fields', row.get('kind') == 'video' and
+      row.get('url') == '/api/media/%s' % videoHash and
+      row.get('poster') == '/api/poster/%s' % videoHash and
+      row.get('duration'), row)
+
+# ----- media streaming / range -----
+st, hdrs, data = admin.req('GET', '/api/media/%s' % videoHash)
+check('media full', st == 200 and data == CLIP and
+      hdrs.get('accept-ranges') == 'bytes' and
+      hdrs.get('content-type') == 'video/mp4' and
+      hdrs.get('x-content-type-options') == 'nosniff', (st, hdrs))
+etag = hdrs.get('etag')
+st, hdrs, data = admin.req('GET', '/api/media/%s' % videoHash,
+                           headers={'Range': 'bytes=10-19'})
+check('media range 206', st == 206 and data == CLIP[10:20] and
+      hdrs.get('content-range') == 'bytes 10-19/%d' % len(CLIP) and
+      hdrs.get('content-length') == '10', (st, hdrs, data))
+st, hdrs, data = admin.req('GET', '/api/media/%s' % videoHash,
+                           headers={'Range': 'bytes=%d-' %
+                                    (len(CLIP) - 50)})
+check('media suffix-open range', st == 206 and
+      data == CLIP[len(CLIP) - 50:], (st, hdrs))
+st, hdrs, data = admin.req('GET', '/api/media/%s' % videoHash,
+                           headers={'Range': 'bytes=999999999-'})
+check('media range 416', st == 416 and
+      hdrs.get('content-range') == 'bytes */%d' % len(CLIP),
+      (st, hdrs))
+st, hdrs, data = admin.req('GET', '/api/media/%s' % videoHash,
+                           headers={'If-None-Match': etag or ''})
+check('media 304', st == 304 and data == b'', (st, hdrs))
+st, hdrs, data = admin.req('GET', '/api/media/%s?download=1&name=my%%20clip.mp4' % videoHash)
+check('download disposition', st == 200 and
+      'attachment' in (hdrs.get('content-disposition') or '') and
+      'my%20clip.mp4' in (hdrs.get('content-disposition') or ''),
+      (st, hdrs))
+st, hdrs, data = admin.req('GET', '/api/poster/%s' % videoHash)
+check('poster jpeg', st == 200 and
+      hdrs.get('content-type') == 'image/jpeg' and data[:2] == b'\xff\xd8',
+      (st, hdrs, data[:20]))
+st, hdrs, data = admin.req('GET', '/api/media/%s?size=thumb' % photoHash)
+check('photo thumb', st == 200 and
+      hdrs.get('content-type') in ('image/png', 'image/jpeg') and
+      len(data) > 30, (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/media/%s' % videoHash)
+check('media without auth 401', st == 401, (st, data[:100]))
+
+# ----- quota (6.3) -----
+limit = pa.conf.photoalbum['videoStorageLimit']
+pa.conf.photoalbum['videoStorageLimit'] = len(CLIP)
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'clip2.mp4', 'size': len(CLIP),
+                      'parentPath': 'alb1'})
+check('quota check exceeded', st == 200 and not out.get('ok') and
+      out.get('reason') == 'videoQuotaExceeded', (st, out))
+pa.conf.photoalbum['videoStorageLimit'] = 0
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'clip2.mp4', 'size': len(CLIP),
+                      'parentPath': 'alb1'})
+check('quota 0 means no limit', out.get('ok'), out)
+pa.conf.photoalbum['videoStorageLimit'] = limit
+reserve = pa.conf.photoalbum['minFreeDiskSpace']
+pa.conf.photoalbum['minFreeDiskSpace'] = 10 ** 18
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'clip2.mp4', 'size': len(CLIP),
+                      'parentPath': 'alb1'})
+check('disk reserve check', st == 200 and not out.get('ok') and
+      out.get('reason') in ('noFreeSpace', 'notEnoughDisk'), (st, out))
+pa.conf.photoalbum['minFreeDiskSpace'] = reserve
+
+# ----- archives (14.x) -----
+st, out = admin.json('POST', '/api/archive',
+                     {'kind': 'videos', 'path': 'alb1',
+                      'subfolders': True})
+check('archive create request', st == 200 and out.get('archive'), (st, out))
+archiveId = (out.get('archive') or {}).get('id')
+for i in range(100):
+    st, out = admin.json('GET', '/api/archives')
+    rows = out.get('archives', [])
+    row = [r for r in rows if r.get('id') == archiveId]
+    if row and row[0].get('state') in ('ready', 'error'):
+        break
+    time.sleep(0.1)
+row = [r for r in (out.get('archives') or []) if r.get('id') == archiveId]
+check('archive ready', bool(row) and row[0].get('state') == 'ready',
+      out)
+archRow = row[0] if row else {}
+check('archive name',
+      (archRow.get('name') or '').startswith('alb1-videos-') and
+      archRow.get('name', '').endswith('.zip') and
+      archRow.get('canDownload'), archRow)
+st, hdrs, data = admin.req('GET', '/api/archive/%s/download' % archiveId)
+check('archive download zip', st == 200 and data[:2] == b'PK' and
+      'attachment' in (hdrs.get('content-disposition') or '') and
+      len(data) > len(CLIP), (st, hdrs, len(data)))
+names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+check('archive content', any(n.endswith('clip.mp4') for n in names),
+      names)
+st, out = admin.json('POST', '/api/archive',
+                     {'kind': 'videos', 'path': 'alb1'})
+check('second archive of same kind reuses the first',
+      st == 200 and (out.get('archive') or {}).get('id') == archiveId
+      and (out.get('archive') or {}).get('state') == 'ready',
+      (st, out))
+st, out = admin.json('POST', '/api/archive',
+                     {'kind': 'photos', 'path': 'alb1'})
+check('second archive create', st == 200, (st, out))
+photoArchive = (out.get('archive') or {}).get('id')
+st, out = admin.json('DELETE', '/api/archive/%s' % photoArchive)
+check('archive delete', st == 200, (st, out))
+st, out = admin.json('GET', '/api/archive/%s/download' % photoArchive)
+check('deleted archive 404', st == 404, (st, out))
+st, out = admin.json('POST', '/api/archive', {'kind': 'videos',
+                                              'path': 'missing'})
+check('archive unknown folder 404', st == 404, (st, out))
+
+# ----- shares (20.x) -----
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': 'alb1', 'enable': True,
+                      'subfolders': False})
+check('share enable no subfolders', st == 200 and out.get('shareToken')
+      and out.get('shareSubfolders') is False and
+      out.get('shareActive'), (st, out))
+token = out.get('shareToken')
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': 'alb1', 'enable': True,
+                      'subfolders': True})
+check('share change subfolders rejected',
+      'stop the sharing' in json.dumps(out, ensure_ascii=False), (st, out))
+st, out = anon.json('GET', '/api/share/%s' % token)
+sfolder = out.get('folder', {})
+check('public share videos', st == 200 and
+      len(sfolder.get('videos', [])) == 1 and
+      sfolder.get('videos', [{}])[0].get('poster', '').startswith(
+          '/api/share/%s/poster/' % token), out)
+st, hdrs, data = anon.req('GET', '/api/share/%s/media/%s' %
+                          (token, videoHash),
+                          headers={'Range': 'bytes=0-99'})
+check('share media range', st == 206 and data == CLIP[:100], (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/share/%s/poster/%s' %
+                          (token, videoHash))
+check('share poster', st == 200 and data[:2] == b'\xff\xd8', (st, hdrs))
+st, out = anon.json('POST', '/api/share/%s/archive' % token,
+                    {'kind': 'videos'})
+check('share archive request', st == 200 and out.get('archive'),
+      (st, out))
+sid = (out.get('archive') or {}).get('id')
+row = []
+for i in range(100):
+    st, out = anon.json('GET', '/api/share/%s/archive/%s' % (token, sid))
+    row = [out.get('archive') or {}]
+    if row[0].get('state') in ('ready', 'error'):
+        break
+    time.sleep(0.1)
+check('share archive ready', row[0].get('state') == 'ready', out)
+st, hdrs, data = anon.req('GET',
+                          '/api/share/%s/archive/%s/download' %
+                          (token, sid))
+check('share archive download', st == 200 and data[:2] == b'PK',
+      (st, hdrs, len(data)))
+st, out = anon.json('POST', '/api/share/%s/archive' % token,
+                    {'kind': 'photos'})
+check('share archive photos request',
+      st == 200 and out.get('archive'), (st, out))
+shareArchive2 = (out.get('archive') or {}).get('id')
+st, out = anon.json('DELETE',
+                     '/api/share/%s/archive/%s' % (token, shareArchive2))
+check('share archive delete', st == 200, (st, out))
+st, hdrs, data = anon.req(
+    'GET', '/api/share/%s/archive/%s/download' % (token, shareArchive2))
+check('deleted share archive 404', st == 404, (st, hdrs))
+st, hdrs, data = anon.req('GET', '/s/%s' % token)
+check('share page html', st == 200 and b'<html' in data.lower()[:400],
+      (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/share/%s/../../etc/passwd' % token)
+check('share traversal rejected', st in (400, 403, 404), (st, data[:100]))
+# 20.3: истёкшая ссылка: страница открывается (HTML), API отдаёт
+# причину, а в папке снова доступна кнопка «Поделиться»
+shareFolder = pa.albums.folderByPath('alb1')
+shareFolder.setShareExpired(int(time.time()) - 10)
+shareFolder.saveMeta()
+st, out = anon.json('GET', '/api/share/%s' % token)
+check('expired share api reason',
+      st == 404 and out.get('errCode') == 'notFound' and
+      'expired' in (out.get('reason') or ''), (st, out))
+st, hdrs, data = anon.req('GET', '/s/%s' % token)
+check('expired share page is html',
+      st == 200 and b'<html' in data.lower()[:400], (st, hdrs))
+st, out = admin.json('GET', '/api/folder?path=alb1')
+check('expired share is not active',
+      st == 200 and not (out.get('folder') or {}).get('shareActive'),
+      out)
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': 'alb1', 'enable': True,
+                      'subfolders': False})
+check('reshare after expire gives new link',
+      st == 200 and out.get('shareToken') and
+      out.get('shareToken') != token, (st, out))
+token2 = out.get('shareToken')
+st, out = anon.json('GET', '/api/share/%s' % token)
+check('old link stays dead after reshare', st == 404, (st, out))
+st, out = admin.json('GET', '/api/shares')
+rows = out.get('shares', [])
+row = [r for r in rows if r.get('token') == token2]
+check('shares list', st == 200 and bool(row) and
+      row[0].get('link') == '/s/%s' % token2 and
+      row[0].get('shareSubfolders') is False, out)
+st, out = admin.json('POST', '/api/share/close', {'path': 'alb1'})
+check('share close', st == 200, (st, out))
+st, out = anon.json('GET', '/api/share/%s' % token2)
+check('share closed 404', st == 404, (st, out))
+st, out = admin.json('GET', '/api/archives')
+check('share archives removed on close',
+      not [r for r in out.get('archives', [])
+           if r.get('token') in (token, token2)], out)
+
+# ----- status (12.x) -----
+st, out = admin.json('GET', '/api/status')
+st_dict = out
+summary = st_dict.get('summary', {})
+check('status summary', st == 200 and
+      summary.get('videos', {}).get('count') == 1 and
+      summary.get('photos', {}).get('count') == 1 and
+      'freeSpace' in summary and
+      isinstance(summary.get('warnings'), list), out)
+check('status sections', 'videosTop' in st_dict and
+      'heavyFolders' in st_dict and 'archives' in st_dict and
+      'shares' in st_dict and 'disk' in st_dict and
+      'security' in st_dict, list(st_dict.keys()))
+st, out = admin.json('GET', '/api/status')
+st, out = admin.json('POST', '/api/status/integrity')
+check('integrity start', st == 200, (st, out))
+
+# ----- media delete (10.8.5) -----
+st, out = admin.json('DELETE', '/api/media/%s' % photoHash)
+check('media delete confirmRequired',
+      out.get('errCode') == 'confirmRequired' and
+      'alb1' in (out.get('reason') or ''), (st, out))
+st, out = admin.json('DELETE', '/api/media/%s?confirm=1' % photoHash)
+check('media delete confirmed', st == 200 and
+      out.get('status') == 'ok' and out.get('hash') == photoHash and
+      out.get('links') == 1, (st, out))
+st, out = admin.json('GET', '/api/folder?path=alb1')
+check('photo removed from folder',
+      len(out.get('folder', {}).get('photos', [])) == 0, out)
+
+# ----- несколько одновременных сессий (вход с разных устройств) -----
+mobile = Client()
+st, out = mobile.json('POST', '/api/login',
+                      {'login': 'admin', 'password': 'admin'})
+check('login second device', st == 200 and
+      out.get('userInfo', {}).get('login') == 'admin', (st, out))
+check('second device has own auth code',
+      bool(mobile.cookie) and bool(admin.cookie) and
+      mobile.cookie != admin.cookie, (admin.cookie, mobile.cookie))
+st, out = admin.json('GET', '/api/user')
+check('first device still logged in after second login', st == 200 and
+      out.get('userInfo', {}).get('login') == 'admin', (st, out))
+# загрузка видео со второго устройства не выкидывает первое
+st, out = mobile.json('POST', '/api/folder/photo?name=clip2.mp4&path=alb1',
+                      CLIP, headers={'Content-Type': 'video/mp4'})
+check('upload from second device', st == 200 and
+      out.get('kind') == 'video', (st, out))
+st, out = admin.json('GET', '/api/user')
+check('first device alive after upload from second', st == 200, (st, out))
+# выход на втором устройстве завершает только его сессию
+st, hdrs, data = mobile.req('GET', '/api/logout')
+check('logout second device', st == 200, (st, hdrs))
+st, out = mobile.json('GET', '/api/user')
+check('second device logged out', st == 401 and
+      out.get('errCode') == 'authErr', (st, out))
+st, out = admin.json('GET', '/api/user')
+check('first device alive after second logout', st == 200, (st, out))
+
+# ----- logout -----
+st, hdrs, data = admin.req('GET', '/api/logout')
+check('logout', st == 200, (st, hdrs))
+st, out = admin.json('GET', '/api/user')
+check('logged out device is unauthorized', st == 401 and
+      out.get('errCode') == 'authErr', (st, out))
+
+print()
+print('checks: %d, failed: %d' % (COUNTER[0], len(FAILED)))
+for name in FAILED:
+    print('  FAILED: %s' % name)
+sys.stdout.flush()
+os._exit(1 if FAILED else 0)

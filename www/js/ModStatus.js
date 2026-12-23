@@ -1,5 +1,7 @@
 import { ModuleBase } from './ModuleBase.js'
 import { Ui } from './Ui.js'
+import { fmtDuration, videoItemsFromRows, openVideoViewer }
+    from './PhotoViewer_Video.js'
 
 
 export class ModStatus extends ModuleBase {
@@ -14,12 +16,34 @@ export class ModStatus extends ModuleBase {
         this.stopPolling()
         const tpl = this.ui.tplOpen('mod_status.html')
         tpl.assign()
+        let isAdmin = false
+        try {
+            const user = this.ui.userInfo ?
+                this.ui.userInfo : await this.ui.obtainUserInfo()
+            isAdmin = !!user['isAdmin']
+        } catch (err) {
+            isAdmin = false
+        }
+        if (isAdmin)
+            tpl.assign('integrity_btn')
+        // 13.8: синхронизировать может только клиентская версия
+        // (на сервере синхронизировать не с чем)
+        if (this.syncIsClient())
+            tpl.assign('sync_btn')
+        if (this.syncIsClient())
+            tpl.assign('sync_section')
         const result = tpl.result()
         setTimeout(() => {
             this.refresh()
             this.startPolling()
         }, 0)
         return result
+    }
+
+    // Роль синхронизации из конфигурации (config.syncRole)
+    syncIsClient() {
+        const cfg = this.ui.config || {}
+        return cfg['syncRole'] == 'client'
     }
 
     startPolling() {
@@ -31,7 +55,7 @@ export class ModStatus extends ModuleBase {
                 return
             }
             this.refresh()
-        }, 1000)
+        }, 1500)
     }
 
     stopPolling() {
@@ -103,9 +127,12 @@ export class ModStatus extends ModuleBase {
         this.renderLastSync(state['lastSync'] || null)
         this.renderSummary(state['summary'] || {})
         this.renderWarnings(state['summary'] || {})
+        this.renderVideosTop(state['videosTop'] || [])
+        this.renderArchives(state['archives'] || [])
+        this.renderShares(state['shares'] || [])
         const busy = !!state['busy']
         for (let id of ['status_actualize', 'status_sync',
-                        'status_restore']) {
+                        'status_restore', 'status_integrity']) {
             const btn = $$(id)
             if (!btn)
                 continue
@@ -186,15 +213,20 @@ export class ModStatus extends ModuleBase {
             el.innerHTML = tpl.result()
             return
         }
-        let conflicts = lastSync['conflicts']
-        if (Array.isArray(conflicts))
-            conflicts = conflicts.length
+        const downloaded = sprintf('%d файлов (%s)',
+            lastSync['downloadedFiles'] || 0,
+            formatSize(lastSync['downloadedBytes'] || 0))
+        const uploaded = sprintf('%d файлов (%s)',
+            lastSync['uploadedFiles'] || 0,
+            formatSize(lastSync['uploadedBytes'] || 0))
         tpl.assign('sync', {
             'state': escapeHtml(this.stateText(lastSync['state'])),
             'started': escapeHtml(fmtDate(lastSync['started'])),
-            'copied': lastSync['copied'] || 0,
+            'downloaded': escapeHtml(downloaded),
+            'uploaded': escapeHtml(uploaded),
             'deleted': lastSync['deleted'] || 0,
-            'conflicts': conflicts || 0})
+            'copied': lastSync['copied'] || 0,
+            'conflicts': 0})
         if (lastSync['finished']) {
             tpl.assign('finished', {
                 'finished': escapeHtml(fmtDate(lastSync['finished']))})
@@ -208,20 +240,44 @@ export class ModStatus extends ModuleBase {
         el.innerHTML = tpl.result()
     }
 
+    // Сводка хранилища (13.1): фото, видео, квота, место, папки
     renderSummary(summary) {
         const el = $$('status_summary')
         if (!el)
             return
+        const photos = summary['photos'] || {}
+        const videos = summary['videos'] || {}
+        const photoSize = summary['blobPhotoSize'] || photos['size'] || 0
+        const videoSize = summary['blobVideoSize'] || videos['size'] || 0
+        const limit = videos['limit'] || 0
+        const percent = Math.min(Number(videos['percent'] || 0), 100)
         const html = this.ui.tplRender('w_status_summary.html', null, {
-            'blob_count': summary['blobCount'] || 0,
-            'blob_size': escapeHtml(fmtSize(summary['blobSize'] || 0)),
-            'free_space': escapeHtml(fmtSize(summary['freeSpace'] || 0)),
-            'folder_count': summary['folderCount'] || 0,
-            'album_count': summary['albumCount'] || 0,
+            'photos_count': photos['count'] || 0,
+            'photos_size': escapeHtml(formatSize(photoSize)),
+            'videos_count': videos['count'] || 0,
+            'videos_size': escapeHtml(formatSize(videoSize)),
+            'video_limit': limit ? escapeHtml(formatSize(limit)) :
+                                   'не ограничена',
+            'video_percent': percent,
+            'video_percent_bar': percent,
+            'blob_size': escapeHtml(
+                formatSize(summary['blobSize'] ||
+                           (photoSize + videoSize))),
+            'blob_photo_size': escapeHtml(formatSize(photoSize)),
+            'blob_video_size': escapeHtml(formatSize(videoSize)),
+            'free_space': escapeHtml(
+                formatSize(summary['freeSpace'] || 0)),
+            'free_space_text': escapeHtml(summary['freeSpaceText'] || ''),
+            'reserve': escapeHtml(formatSize(summary['reserve'] || 0)),
+            'disk_total': escapeHtml(formatSize(summary['diskTotal'] || 0)),
+            'folders_count': summary['foldersCount'] ||
+                             summary['folderCount'] || 0,
+            'albums_count': summary['albumCount'] || 0,
             'warnings_count': summary['warningsCount'] || 0})
         el.innerHTML = html
     }
 
+    // Предупреждения: [{level, text, code}] (13.1)
     renderWarnings(summary) {
         const el = $$('status_warnings')
         if (!el)
@@ -233,11 +289,239 @@ export class ModStatus extends ModuleBase {
             tpl.assign('warnings_empty')
         } else {
             tpl.assign('warnings')
-            for (let warning of warnings)
-                tpl.assign('warning',
-                           {'text': escapeHtml(warning)})
+            for (let warning of warnings) {
+                let level = 'warning'
+                let text = ''
+                let code = ''
+                if (typeof warning === 'string') {
+                    text = warning
+                } else {
+                    level = warning['level'] || 'warning'
+                    text = warning['text'] || ''
+                    code = warning['code'] || ''
+                }
+                tpl.assign('warning', {
+                    'level_class': 'status_warning_' +
+                                   escapeHtml(level),
+                    'code': escapeHtml(code),
+                    'text': escapeHtml(text)})
+            }
         }
         el.innerHTML = tpl.result()
+    }
+
+    // Топ-20 тяжёлых видеофайлов (13.2)
+    renderVideosTop(videosTop) {
+        const el = $$('status_videos_top')
+        if (!el)
+            return
+        const tpl = this.ui.tplOpen('w_status_videos_top.html')
+        const isAdmin = !!(this.ui.userInfo && this.ui.userInfo['isAdmin'])
+        tpl.assign(null)
+        if (!videosTop.length) {
+            tpl.assign('videos_empty')
+            el.innerHTML = tpl.result()
+            return
+        }
+        this.videosTop = videosTop
+        tpl.assign('videos')
+        for (let row of videosTop)
+            tpl.assign('video_row', {'html': this.videoRowHtml(row, isAdmin)})
+        el.innerHTML = tpl.result()
+    }
+
+    videoRowHtml(row, isAdmin) {
+        const tpl = this.ui.tplOpen('w_status_video_row.html')
+        const duration = Number(row['duration'] || 0)
+        tpl.assign(null, {
+            'hash': escapeHtml(row['hash']),
+            'name': escapeHtml(row['name']),
+            'size_text': escapeHtml(formatSize(row['size'] || 0)),
+            'duration_text': escapeHtml(duration ?
+                fmtDuration(duration) : 'неизвестно'),
+            'added_text': escapeHtml(fmtDate(row['added'])),
+            'folders_html': this.videoFoldersHtml(row)})
+        if (row['poster'])
+            tpl.assign('poster_img', {'poster_url': escapeHtml(row['poster'])})
+        else
+            tpl.assign('poster_placeholder')
+        if (isAdmin)
+            tpl.assign('delete_btn')
+        return tpl.result()
+    }
+
+    // Ссылки на папки, где используется видео (13.2.3): первые три и
+    // «и ещё N», либо «нет ссылок (сирота)»
+    videoFoldersHtml(row) {
+        const folders = row['folders'] || []
+        const count = row['folderCount'] || folders.length
+        if (!count)
+            return 'нет ссылок (сирота)'
+        const parts = []
+        for (let item of folders) {
+            let path = ''
+            let title = ''
+            if (typeof item === 'string') {
+                path = item
+                title = item
+            } else {
+                path = item['path'] || ''
+                title = item['displayPath'] || item['name'] || path
+            }
+            const link = path ? mklink('album_tree', {'path': path}) :
+                                mklink('album_tree')
+            parts.push(sprintf('<a href="%s">%s</a>',
+                               escapeHtml(link),
+                               escapeHtml(title || '/')))
+        }
+        let html = parts.join(', ')
+        const more = Number(row['foldersMore'] || 0)
+        if (more > 0)
+            html += sprintf(' и ещё %d', more)
+        return html
+    }
+
+    // Архивы сервера (13.3)
+    renderArchives(archives) {
+        const el = $$('status_archives')
+        if (!el)
+            return
+        const tpl = this.ui.tplOpen('w_status_archives.html')
+        tpl.assign(null)
+        if (!archives.length) {
+            tpl.assign('archives_empty')
+            el.innerHTML = tpl.result()
+            return
+        }
+        tpl.assign('archives')
+        for (let row of archives)
+            tpl.assign('archive_row', {'html': this.archiveRowHtml(row)})
+        el.innerHTML = tpl.result()
+    }
+
+    archiveStateText(state) {
+        switch (state) {
+        case 'building': return 'создаётся'
+        case 'ready': return 'готов'
+        case 'error': return 'ошибка'
+        case 'cancelled': return 'отменён'
+        default: return state || 'неизвестно'
+        }
+    }
+
+    remainingText(seconds) {
+        const total = Math.max(0, Math.floor(Number(seconds) || 0))
+        const h = Math.floor(total / 3600)
+        const m = Math.floor((total % 3600) / 60)
+        if (h > 0)
+            return sprintf('%d ч %d мин', h, m)
+        if (m > 0)
+            return sprintf('%d мин', m)
+        return sprintf('%d с', total)
+    }
+
+    archiveRowHtml(row) {
+        const tpl = this.ui.tplOpen('w_status_archive_row.html')
+        const kind = row['kind'] == 'videos' ? 'видео' : 'фото'
+        const subfolders = (row['subfolders'] === undefined ||
+                            row['subfolders'] === null) ?
+            true : !!row['subfolders']
+        const kindText = kind + (subfolders ? ', с подпапками' :
+                                            ', только папка')
+        let userText = row['userName'] || row['userLogin'] || ''
+        if (row['source'] == 'share')
+            userText = 'по ссылке'
+        if (!userText)
+            userText = 'система'
+        let pathText = row['path'] || row['rootName'] || '/'
+        const size = row['size'] || row['bytesTotal'] || 0
+        let expiresText = 'бессрочно'
+        if (row['expires']) {
+            expiresText = fmtDate(row['expires'])
+            const left = (row['expiresIn'] === null ||
+                          row['expiresIn'] === undefined) ? 0 :
+                         row['expiresIn']
+            expiresText += ' (осталось ' + this.remainingText(left) + ')'
+        }
+        const percent = Math.min(Math.round(row['percent'] || 0), 100)
+        tpl.assign(null, {
+            'id': escapeHtml(row['id']),
+            'name': escapeHtml(row['name'] || row['fileName'] || 'архив'),
+            'user_text': escapeHtml(userText),
+            'path_text': escapeHtml(pathText),
+            'kind_text': escapeHtml(kindText),
+            'state_text': escapeHtml(this.archiveStateText(row['state'])),
+            'percent': percent,
+            'percent_text': percent,
+            'size_text': escapeHtml(formatSize(size)),
+            'created_text': escapeHtml(fmtDate(row['created'])),
+            'expires_text': escapeHtml(expiresText),
+            'download_url': escapeHtml(row['downloadUrl'] || '')})
+        if (row['state'] == 'building')
+            tpl.assign('progress')
+        if (row['canDownload'])
+            tpl.assign('download_btn')
+        if (row['canCancel'])
+            tpl.assign('cancel_btn')
+        if (row['canDelete'] &&
+                (row['state'] == 'ready' || row['state'] == 'error' ||
+                 row['state'] == 'cancelled'))
+            tpl.assign('delete_btn')
+        if (row['state'] == 'error') {
+            tpl.assign('error', {
+                'error': escapeHtml(row['message'] || row['error'] ||
+                                    'ошибка сборки архива')})
+        }
+        return tpl.result()
+    }
+
+    // Расшаренные папки (13.4)
+    renderShares(shares) {
+        const el = $$('status_shares')
+        if (!el)
+            return
+        const tpl = this.ui.tplOpen('w_status_shares.html')
+        tpl.assign(null)
+        if (!shares.length) {
+            tpl.assign('shares_empty')
+            el.innerHTML = tpl.result()
+            return
+        }
+        tpl.assign('shares')
+        for (let row of shares)
+            tpl.assign('share_row', {'html': this.shareRowHtml(row)})
+        el.innerHTML = tpl.result()
+    }
+
+    shareRowHtml(row) {
+        const tpl = this.ui.tplOpen('w_status_share_row.html')
+        let expiredText = 'бессрочно'
+        if (row['shareExpired']) {
+            expiredText = 'до ' + fmtDate(row['shareExpired'])
+            if (row['shareRemaining'] !== null &&
+                    row['shareRemaining'] !== undefined) {
+                if (row['shareRemaining'] <= 0)
+                    expiredText += ' (срок истёк)'
+                else
+                    expiredText += ' (осталось ' +
+                                   this.remainingText(row['shareRemaining']) +
+                                   ')'
+            }
+        }
+        const author = row['shareCreatedByLogin'] || ''
+        tpl.assign(null, {
+            'path': escapeHtml(row['path']),
+            'path_text': escapeHtml(row['displayPath'] ?
+                '/ ' + row['displayPath'] : '/'),
+            'link': escapeHtml(row['link'] || ''),
+            'mode_text': escapeHtml(row['shareMode'] ||
+                (row['shareSubfolders'] ? 'с подпапками' : 'только папка')),
+            'expired_text': escapeHtml(expiredText),
+            'created_text': escapeHtml(fmtDate(row['shareCreated'])),
+            'author_text': escapeHtml(author || 'неизвестен')})
+        if (row['canClose'])
+            tpl.assign('close_btn')
+        return tpl.result()
     }
 
     async runOperation(url) {
@@ -266,6 +550,120 @@ export class ModStatus extends ModuleBase {
         return this.runOperation('/api/status/restore')
     }
 
+    onRunIntegrity() {
+        return this.runOperation('/api/status/integrity')
+    }
+
+    // 13.2: клик по видео в «Самых тяжёлых видеофайлах» открывает
+    // просмотрщик видео, как в альбоме
+    onVideoPlay(evData={}) {
+        const hash = evData['hash'] || ''
+        if (!hash)
+            return
+        const rows = this.videosTop || []
+        const items = videoItemsFromRows(rows)
+        let index = 0
+        for (let i = 0; i < items.length; i++) {
+            if (items[i]['hash'] == hash) {
+                index = i
+                break
+            }
+        }
+        const shareMaxSize =
+            (this.ui.config || {})['videoShareMaxSize'] || 0
+        openVideoViewer(items, index, this.ui,
+                        {'shareMaxSize': shareMaxSize})
+    }
+
+    // 13.2.4: удаление видеофайла с подтверждением и перечнем папок
+    async onVideoDelete(evData) {
+        const hash = evData['hash']
+        if (!hash)
+            return
+        this.errorShow('')
+        let url = '/api/media/' + encodeURIComponent(hash)
+        try {
+            await this.ui.requestDelete(url)
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            if (!(err instanceof Ui.NetworkError &&
+                    err.errCode == 'confirmRequired')) {
+                this.errorShow(err.message || err)
+                return
+            }
+            if (!confirm(err.message ||
+                         'Удалить видеофайл и все его ссылки?'))
+                return
+            try {
+                await this.ui.requestDelete(url, {'confirm': '1'})
+            } catch (err2) {
+                if (err2 instanceof Ui.AuthError)
+                    throw err2
+                this.errorShow(err2.message || err2)
+                return
+            }
+        }
+        await this.refresh()
+    }
+
+    // 13.3.2: удаление архива (13.3.4 - только автор или админ)
+    async onArchiveDelete(evData) {
+        const id = evData['id']
+        if (!id)
+            return
+        if (!confirm('Удалить архив и его файл на диске?'))
+            return
+        this.errorShow('')
+        try {
+            await this.ui.requestDelete('/api/archive/' +
+                                        encodeURIComponent(id))
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            this.errorShow(err.message || err)
+            return
+        }
+        await this.refresh()
+    }
+
+    // 13.3.2: отмена сборки архива (архив помечается и удаляется)
+    async onArchiveCancel(evData) {
+        const id = evData['id']
+        if (!id)
+            return
+        if (!confirm('Отменить сборку архива?'))
+            return
+        this.errorShow('')
+        try {
+            await this.ui.requestDelete('/api/archive/' +
+                                        encodeURIComponent(id))
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            this.errorShow(err.message || err)
+            return
+        }
+        await this.refresh()
+    }
+
+    // 13.4.2, 20.1.3: закрытие доступа по ссылке
+    async onShareClose(evData) {
+        const path = evData['path'] || ''
+        if (!confirm('Закрыть доступ по ссылке? Ссылка перестанет работать'))
+            return
+        this.errorShow('')
+        try {
+            await this.ui.requestPost('/api/share/close', {'path': path})
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            this.errorShow(err.message || err)
+            return
+        }
+        await this.refresh()
+    }
+
     uiEventHandler(evType, evData={}) {
         switch (evType) {
         case 'runActualize':
@@ -274,6 +672,18 @@ export class ModStatus extends ModuleBase {
             return this.onRunSync()
         case 'runRestore':
             return this.onRunRestore()
+        case 'runIntegrity':
+            return this.onRunIntegrity()
+        case 'videoPlay':
+            return this.onVideoPlay(evData)
+        case 'videoDelete':
+            return this.onVideoDelete(evData)
+        case 'archiveDelete':
+            return this.onArchiveDelete(evData)
+        case 'archiveCancel':
+            return this.onArchiveCancel(evData)
+        case 'shareClose':
+            return this.onShareClose(evData)
         }
     }
 

@@ -24,6 +24,15 @@ class PhotoAlbum():
         s.users = Users(s)
         s.albums = Albums(s)
         s.audit = Audit(s)
+        # 4.5.4: the blob directory migration is written to the log and
+        # to the audit journal
+        migration = getattr(s.albums, 'migration', None)
+        if isinstance(migration, dict) and (migration.get('blobFiles') or
+                                            migration.get('refs')):
+            s.audit.log(None, 'storageMigrate',
+                        str(migration.get('to', '')),
+                        details=migration)
+            s.log.info("storage migrated: %s" % migration)
         s.status = Status(s)
         s.ui = Ui(s) if startUi else None
 

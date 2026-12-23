@@ -20,7 +20,24 @@ class PhotoNotFound(PhotoError):
     pass
 
 
-class UploadError(AppError):
+class CodedError(AppError):
+    # Application error with a machine readable code (see 6.5/15.4)
+    def __init__(s, message='', code=''):
+        super().__init__(message)
+        s._code = code
+
+    def code(s):
+        return s._code
+
+
+class UploadError(CodedError):
+    pass
+
+
+class ArchiveError(CodedError):
+    pass
+class ArchiveNotFound(ArchiveError):
+    pass
     pass
 
 
@@ -29,6 +46,7 @@ class StorageError(AppError):
 
 
 class BlobError(AppError):
+    pass
     pass
 
 

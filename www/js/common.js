@@ -62,6 +62,26 @@ function fmtSize(bytes) {
     return (bytes / (1024 * 1024)).toFixed(1) + ' МБ';
 }
 
+// Размер в двоичных единицах (12.2): меньше 1 ГБ - «N МБ» (целое,
+// округление вниз), меньше 1 ТБ - «N.N ГБ» (или целое от 100 ГБ),
+// иначе - «N.NN ТБ».
+function formatSize(bytes) {
+    const num = Number(bytes);
+    if (bytes === null || bytes === undefined || isNaN(num))
+        return '';
+    const gb = 1024 * 1024 * 1024;
+    const tb = 1024 * gb;
+    if (num < gb)
+        return Math.floor(num / (1024 * 1024)) + ' МБ';
+    if (num < tb) {
+        const value = num / gb;
+        if (value >= 100)
+            return Math.floor(value) + ' ГБ';
+        return value.toFixed(1) + ' ГБ';
+    }
+    return (num / tb).toFixed(2) + ' ТБ';
+}
+
 // Значения приватности и их подписи для интерфейса
 const PRIVACY_VALUES = ['public', 'private', 'superPrivate'];
 
@@ -71,4 +91,60 @@ const PRIVACY_LABELS = {'public': 'Видят все',
 
 function privacyLabel(value) {
     return PRIVACY_LABELS[value] || PRIVACY_LABELS['public'];
+}
+
+
+// Цепочка пути к папке: «Альбомы / alb1 / Sub». Последний уровень без
+// ссылки, промежуточные ведут в раздел «Альбомы» этого уровня.
+// provider - тот, у кого есть tplRender (модуль страницы или ui).
+function breadcrumbsHtml(provider, folder) {
+    let crumbs = ((folder && folder['breadcrumbs']) || []).slice()
+    crumbs.unshift({'name': 'Альбомы', 'path': ''})
+    let html = ''
+    for (let i = 0; i < crumbs.length; i++) {
+        const crumb = crumbs[i]
+        if (i > 0)
+            html += provider.tplRender('w_breadcrumbs.html', 'crumb_sep')
+        const title = escapeHtml(crumb['name'])
+        if (i == crumbs.length - 1) {
+            html += provider.tplRender('w_breadcrumbs.html',
+                                       'crumb_current', {'title': title})
+        } else {
+            const link = crumb['path'] ?
+                mklink('album_tree', {'path': crumb['path']}) :
+                mklink('album_tree')
+            html += provider.tplRender('w_breadcrumbs.html', 'crumb_link',
+                                       {'link': escapeHtml(link),
+                                        'title': title})
+        }
+    }
+    return html
+}
+
+// Копирование текста в буфер обмена. На http в локальной сети
+// navigator.clipboard недоступен, поэтому есть запасной способ.
+function copyToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext)
+        return navigator.clipboard.writeText(text)
+    return new Promise((resolve, reject) => {
+        try {
+            const ta = document.createElement('textarea')
+            ta.value = text
+            ta.setAttribute('readonly', '')
+            ta.style.position = 'fixed'
+            ta.style.top = '-1000px'
+            ta.style.opacity = '0'
+            document.body.appendChild(ta)
+            ta.select()
+            ta.setSelectionRange(0, text.length)
+            const ok = document.execCommand('copy')
+            document.body.removeChild(ta)
+            if (ok)
+                resolve()
+            else
+                reject(new Error('copy failed'))
+        } catch (err) {
+            reject(err)
+        }
+    })
 }

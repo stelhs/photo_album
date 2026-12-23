@@ -15,8 +15,10 @@ class UsersUser():
         s._name = name
         s._login = login
         s._encPassword = encPassword
-        s._authCode = None
-        s._authCodeExpiredTime = None
+        # Сессии пользователя (может быть несколько одновременных
+        # входов: компьютер, телефон и т.д.). Список элементов
+        # {'code': str, 'expired': float}.
+        s._sessions = []
         s._isEnabled = isEnabled
         s._options = dict(UsersUser.DEFAULT_OPTIONS)
         s._options['folders'] = []
@@ -47,18 +49,47 @@ class UsersUser():
         return s._encPassword
 
 
+    def sessions(s):
+        return [{'code': item['code'], 'expired': item['expired']}
+                for item in s._sessions]
+
+
     def authCode(s):
-        return s._authCode
+        # последний выданный код (совместимость со старым форматом)
+        if not s._sessions:
+            return None
+        return s._sessions[-1]['code']
 
 
     def authCodeExpiredTime(s):
-        return s._authCodeExpiredTime
+        if not s._sessions:
+            return None
+        return s._sessions[-1]['expired']
 
 
-    def setSavedAuthCode(s, authCode, expiredTime):
+    def setSavedAuthCode(s, authCode, expiredTime, sessions=None):
         # authCode survives server restart so browser stays logged in
-        s._authCode = authCode
-        s._authCodeExpiredTime = expiredTime
+        s._sessions = []
+        if sessions:
+            for item in sessions:
+                if not isinstance(item, dict):
+                    continue
+                code = item.get('code')
+                if not code:
+                    continue
+                s._sessions.append({'code': str(code),
+                                    'expired': item.get('expired')})
+        elif authCode:
+            # старый формат users.json: один код
+            s._sessions.append({'code': authCode, 'expired': expiredTime})
+
+
+    def pruneSessions(s):
+        # удаляет истёкшие сессии, не сохраняя файл
+        timeNow = now()
+        s._sessions = [item for item in s._sessions
+                       if item.get('expired') and
+                       item['expired'] > timeNow]
 
 
     def setAuthCode(s, authCode):
@@ -67,20 +98,45 @@ class UsersUser():
             timeout = conf.get('adminSessionTimeout', 31536000)
         else:
             timeout = conf.get('sessionTimeout', 30 * 60)
-        s._authCode = authCode
-        s._authCodeExpiredTime = now() + timeout
+        s.pruneSessions()
+        s._sessions.append({'code': authCode,
+                            'expired': now() + timeout})
         s.users.save()
 
 
-    def isAuthCodeExpired(s):
-        if not s._authCodeExpiredTime:
-            return True
-        return now() > s._authCodeExpiredTime
+    def hasAuthCode(s, authCode):
+        if not authCode:
+            return False
+        for item in s._sessions:
+            if item.get('code') == authCode:
+                return True
+        return False
+
+
+    def isAuthCodeExpired(s, authCode=None):
+        if authCode is None:
+            if not s._sessions:
+                return True
+            authCode = s._sessions[-1]['code']
+        for item in s._sessions:
+            if item.get('code') != authCode:
+                continue
+            if not item.get('expired'):
+                return True
+            return now() > item['expired']
+        return True
+
+
+    def removeAuthCode(s, authCode):
+        # завершает только одну сессию (выход на одном устройстве)
+        s._sessions = [item for item in s._sessions
+                       if item.get('code') != authCode]
+        s.users.save()
 
 
     def clearAuthCode(s):
-        s._authCode = None
-        s._authCodeExpiredTime = None
+        # завершает все сессии пользователя
+        s._sessions = []
         s.users.save()
 
 
@@ -202,8 +258,7 @@ class UsersUser():
 
     def lock(s):
         s._isEnabled = False
-        s._authCode = None
-        s._authCodeExpiredTime = None
+        s._sessions = []
         s.users.save()
 
 
@@ -218,8 +273,7 @@ class UsersUser():
 
         s._encPassword = s.users.sha256(password)
         if not keepAuthCode:
-            s._authCode = None
-            s._authCodeExpiredTime = None
+            s._sessions = []
         s.users.save()
         print("Set new password: %s" % password)
 

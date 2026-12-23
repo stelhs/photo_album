@@ -1,0 +1,48 @@
+<!-- ============================================================
+     Строка списка «Архивы» страницы статуса (13.3.1, 13.3.2).
+     Метки: name, user_text, path_text, kind_text, state_text,
+            percent, percent_text, size_text, created_text,
+            expires_text, progress_class, id, download_url.
+     Блоки:
+       progress       - полоса прогресса и процент (идёт сборка)
+       download_btn   - кнопка «Скачать» (готовый архив)
+       delete_btn     - кнопка «Удалить» (готовый или ошибочный)
+       cancel_btn     - кнопка «Отменить» (идёт сборка)
+       error          - сообщение об ошибке
+     Подставляется в: w_status_archives.html (блок archive_row).
+     ============================================================ -->
+<div class="archive_row" data-id="{id}">
+    <div class="archive_row_name">{name}</div>
+    <div class="archive_row_meta">Запросил: {user_text}
+        &middot; папка: {path_text} &middot; вид: {kind_text}
+        &middot; состояние: {state_text}</div>
+    <!-- Прогресс сборки -->
+    <!-- START BLOCK: progress -->
+        <div class="progress_outer visible">
+            <div class="progress_inner" style="width: {percent}%"></div>
+        </div>
+        <div class="archive_row_meta">Прогресс: {percent_text}%</div>
+    <!-- END BLOCK: progress -->
+    <div class="archive_row_meta">Размер: {size_text}
+        &middot; создан: {created_text}
+        &middot; истекает: {expires_text}</div>
+    <!-- Ошибка сборки архива -->
+    <!-- START BLOCK: error -->
+        <div class="error_msg visible">{error}</div>
+    <!-- END BLOCK: error -->
+    <div class="archive_row_actions">
+        <!-- START BLOCK: download_btn -->
+            <a class="btn btn_small" href="{download_url}">Скачать</a>
+        <!-- END BLOCK: download_btn -->
+        <!-- START BLOCK: cancel_btn -->
+            <a class="btn btn_small btn_gray" data-id="{id}"
+               onclick="ui.pushUiEvent('archiveCancel', this.dataset)">
+            Отменить</a>
+        <!-- END BLOCK: cancel_btn -->
+        <!-- START BLOCK: delete_btn -->
+            <a class="btn btn_small btn_gray" data-id="{id}"
+               onclick="ui.pushUiEvent('archiveDelete', this.dataset)">
+            Удалить</a>
+        <!-- END BLOCK: delete_btn -->
+    </div>
+</div>

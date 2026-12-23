@@ -36,7 +36,8 @@ class Users():
             user = Users.User(s, row['id'], row['name'], row['login'],
                               row['password'], enabled)
             user.setSavedAuthCode(row.get('authCode'),
-                                  row.get('authCodeExpired'))
+                                  row.get('authCodeExpired'),
+                                  row.get('authCodes'))
             user.loadOptions(row.get('options'))
             s.list.append(user)
 
@@ -49,6 +50,7 @@ class Users():
                                   'login': user.login(),
                                   'password': user.encPassword(),
                                   'is_enabled': 1 if user.isEnabled() else 0,
+                                  'authCodes': user.sessions(),
                                   'authCode': user.authCode(),
                                   'authCodeExpired':
                                       user.authCodeExpiredTime(),
@@ -119,7 +121,7 @@ class Users():
             if not login:
                 raise UserNotRegistredError("login can't be empty")
             if s.userByLoginRc(login):
-                raise UserNotRegistredError("логин %s занят" % login)
+                raise UserNotRegistredError("login %s is already taken" % login)
 
             if not password:
                 password = s.randomPassword()
@@ -169,10 +171,14 @@ class Users():
 
 
     def userByAuthCode(s, authCode):
+        # у пользователя может быть несколько сессий (вход с разных
+        # устройств) - ищем код среди всех его сессий
+        if not authCode:
+            raise UserNotAuthorized("User authCode incorrect")
         for user in s.enabledUsers():
-            if user.authCode() != authCode:
+            if not user.hasAuthCode(authCode):
                 continue
-            if user.isAuthCodeExpired():
+            if user.isAuthCodeExpired(authCode):
                 raise UserNotAuthorized("User authCode is expired")
             if not user.isEnabled():
                 raise UserNotAuthorized("User blocked")
@@ -204,7 +210,7 @@ class Users():
     def updateUser(s, id, name=None, login=None, password=None,
                    isEnabled=None, options=None):
         # Change user record. Password change and deactivation clear
-        # authCode, so all sessions of the user are finished (D13).
+        # all sessions of the user (D13), so every device is logged out.
         with s.lock:
             user = s.userById(id)
             if name is not None:
@@ -217,14 +223,14 @@ class Users():
                     raise UserNotRegistredError("login can't be empty")
                 other = s.userByLoginRc(login)
                 if other is not None and other.id() != user.id():
-                    raise UserNotRegistredError("логин %s занят" % login)
+                    raise UserNotRegistredError("login %s is already taken" % login)
                 user.setLogin(login)
             if password:
                 user.changePassword(password)
             if isEnabled is not None:
                 user.setEnabled(bool(isEnabled))
                 if not user.isEnabled():
-                    user.setSavedAuthCode(None, None)
+                    user.clearAuthCode()
             if isinstance(options, dict):
                 current = user.options()
                 for key in ('is_admin', 'can_view_private', 'read_only',

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-# Synchronisation script: storage actualisation and one Unison over SSH
-# (two equal peers), see todo.txt section 10. Progress and result are
-# written to storage/.cache/status.json and visible on the status page.
+# Синхронизация хранилища клиента с сервером (13.7, 13.8): актуализация,
+# отправка на сервер, получение с сервера, актуализация. Работает только
+# при "role": "client" в секции "sync" конфигурации; прогресс и результат
+# пишутся в storage/.cache/status.json (и видны на странице «Статус»).
 import os
 import sys
 import time
@@ -20,18 +21,27 @@ def main():
     except Exception as e:
         print("Can't start sync: %s" % e)
         return 1
+    lastMessage = None
     while pa.status.isRunning():
+        task = pa.status.state().get('task') or {}
+        message = task.get('message') or ''
+        if message and message != lastMessage:
+            print(message)
+            lastMessage = message
         time.sleep(0.5)
     state = pa.status.state()
     task = state.get('task') or {}
-    print(task.get('message', ''))
     for warning in task.get('warnings', []):
         print("warning: %s" % warning)
     lastSync = state.get('lastSync') or {}
     if task.get('state') == 'done':
-        print("Sync finished: copied %d, deleted %d, conflicts %d" % (
-              lastSync.get('copied', 0), lastSync.get('deleted', 0),
-              len(lastSync.get('conflicts', []))))
+        print("Sync finished: downloaded %d files (%s), uploaded %d files "
+              "(%s), deleted %d" % (
+                  lastSync.get('downloadedFiles', 0),
+                  lastSync.get('downloadedBytes', 0),
+                  lastSync.get('uploadedFiles', 0),
+                  lastSync.get('uploadedBytes', 0),
+                  lastSync.get('deleted', 0)))
         return 0
     print("Sync error: %s" % (task.get('error') or 'unknown error'))
     return 1

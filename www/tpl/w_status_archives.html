@@ -1,0 +1,24 @@
+<!-- ============================================================
+     Блок «Архивы» страницы статуса (ModStatus), данные -
+     state.archives (13.3): имя, кто запросил, путь, вид, состояние,
+     прогресс, размер, сроки, кнопки «Скачать»/«Удалить»/«Отменить».
+     Блоки:
+       archives_empty - архивов нет
+       archives       - список; подблок archive_row повторяется
+                        (готовый HTML из w_status_archive_row.html)
+     Подставляется в: mod_status.html (элемент #status_archives).
+     ============================================================ -->
+
+<!-- Архивов нет -->
+<!-- START BLOCK: archives_empty -->
+    <div class="empty_note">Архивов нет</div>
+<!-- END BLOCK: archives_empty -->
+
+<!-- Список архивов -->
+<!-- START BLOCK: archives -->
+    <div class="archives_list">
+        <!-- START BLOCK: archive_row -->
+            {html}
+        <!-- END BLOCK: archive_row -->
+    </div>
+<!-- END BLOCK: archives -->

@@ -121,6 +121,11 @@ h3 { font-size: 16px; }
     margin-bottom: 12px;
 }
 
+/* нижний тулбар страницы альбома: отступ от содержимого выше */
+.bottom_toolbar {
+    margin-top: 20px;
+}
+
 .input_text, textarea {
     width: 100%;
     font-size: 16px;
@@ -515,6 +520,64 @@ textarea {
     -webkit-user-select: all;
 }
 
+/* ссылка + кнопка «скопировать в буфер» справа от поля */
+/* рамка ссылки: поле со ссылкой, кнопка копирования и крестик
+   закрытия доступа внутри, как у готового архива */
+.share_chip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+    border: 1px solid #4d6a86;
+    border-radius: 10px;
+    background-color: #101a24;
+    box-sizing: border-box;
+}
+
+.share_chip_body {
+    flex: 1 1 auto;
+    min-width: 0px;
+}
+
+.share_chip_label {
+    font-size: 13px;
+    opacity: 0.8;
+    margin-bottom: 6px;
+}
+
+.share_chip_del {
+    flex: 0 0 auto;
+    margin-top: 2px;
+}
+
+.share_link_row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.share_link_row .share_link {
+    flex: 1 1 auto;
+    min-width: 0px;
+    margin-top: 0px;
+}
+
+.share_copy_btn {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 9px 10px;
+}
+
+.share_copy_btn.copied {
+    background: linear-gradient(#3fb7a4, #2b7670);
+}
+
+.copy_icon {
+    display: block;
+}
+
 /* topbar navigation and search */
 .topbar_link {
     color: #dfeeff;
@@ -548,6 +611,31 @@ textarea {
 
 .topbar_search_btn {
     white-space: nowrap;
+}
+
+/* Глобальная панель загрузки медиафайлов (Uploader.js) */
+.upload_panel {
+    position: fixed;
+    left: 0px;
+    right: 0px;
+    bottom: 0px;
+    z-index: 9500;
+    padding: 10px 14px;
+    background-color: rgba(16,26,36,0.96);
+    border-top: 1px solid #4d6a86;
+    box-shadow: 0 -4px 12px rgba(0,0,0,0.5);
+}
+
+.upload_panel .upload_title {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.upload_panel .upload_status {
+    font-size: 14px;
+    margin-top: 6px;
+    word-break: break-word;
 }
 
 /* tree page */
@@ -1049,9 +1137,18 @@ textarea {
     flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    font-size: 14px;
-    margin-bottom: 10px;
+    font-size: 17px;
+    line-height: 1.5;
+    margin-bottom: 12px;
     word-break: break-word;
+}
+
+.breadcrumbs .breadcrumb,
+.breadcrumbs .breadcrumb_current {
+    display: inline-block;
+    padding: 6px 4px;
+    min-height: 30px;
+    box-sizing: border-box;
 }
 
 .breadcrumb {
@@ -1305,4 +1402,412 @@ textarea {
     max-width: 90%;
     text-align: center;
     pointer-events: none;
+}
+
+
+/* ---------- видео (раздел 9, 10) ---------- */
+
+.video_tile {
+    cursor: pointer;
+    border-radius: 6px;
+    overflow: hidden;
+    background-color: #1a2a38;
+    display: flex;
+    flex-direction: column;
+}
+
+.video_poster {
+    position: relative;
+    width: 100%;
+    padding-top: 75%;
+    background-color: #101a24;
+    overflow: hidden;
+}
+
+.video_poster img {
+    position: absolute;
+    top: 0px;
+    left: 0px;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.video_placeholder {
+    position: absolute;
+    top: 0px;
+    left: 0px;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 30px;
+    color: #6adcc8;
+    opacity: 0.8;
+}
+
+.video_play {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background-color: rgba(0,0,0,0.55);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    pointer-events: none;
+}
+
+.video_duration {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    background-color: rgba(0,0,0,0.65);
+    color: #ffffff;
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: 3px;
+}
+
+.video_name {
+    padding: 4px 6px 0px 6px;
+    font-size: 12px;
+    word-break: break-word;
+}
+
+.video_size {
+    padding: 0px 6px 4px 6px;
+    font-size: 11px;
+    opacity: 0.7;
+}
+
+.video_edit_tile .video_placeholder {
+    position: absolute;
+    top: 0px;
+    left: 0px;
+    width: 100%;
+    height: 100%;
+}
+
+.video_edit_meta {
+    position: absolute;
+    left: 0px;
+    right: 0px;
+    bottom: 0px;
+    padding: 2px 4px;
+    font-size: 10px;
+    background-color: rgba(0,0,0,0.55);
+    color: #ffffff;
+    word-break: break-word;
+}
+
+/* просмотрщик видео (10.3-10.10) */
+body.video_viewer_open {
+    overflow: hidden;
+}
+
+.video_viewer {
+    position: fixed;
+    top: 0px;
+    left: 0px;
+    width: 100%;
+    height: 100%;
+    z-index: 9000;
+    background-color: rgba(0,0,0,0.92);
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+}
+
+.video_viewer_close {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    z-index: 9010;
+    color: #ffffff;
+    font-size: 28px;
+    line-height: 30px;
+    text-decoration: none;
+    cursor: pointer;
+    padding: 4px;
+}
+
+.video_viewer_stage {
+    flex: 1 1 auto;
+    position: relative;
+    min-height: 0px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.video_viewer_player {
+    max-width: 100%;
+    max-height: 100%;
+    background-color: #000000;
+    outline: none;
+}
+
+.video_nav {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 9005;
+    color: #ffffff;
+    font-size: 40px;
+    line-height: 40px;
+    padding: 12px 14px;
+    cursor: pointer;
+    opacity: 0.75;
+    user-select: none;
+}
+
+.video_nav:hover {
+    opacity: 1.0;
+}
+
+.video_nav_left {
+    left: 6px;
+}
+
+.video_nav_right {
+    right: 6px;
+}
+
+.video_viewer_bar {
+    flex: 0 0 auto;
+    padding: 8px 12px 12px 12px;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+}
+
+.video_viewer_caption {
+    flex: 1 1 auto;
+    font-size: 14px;
+    word-break: break-word;
+}
+
+.video_viewer_duration {
+    font-size: 13px;
+    opacity: 0.8;
+}
+
+.video_viewer_buttons {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.video_viewer_btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background-color: rgba(255,255,255,0.12);
+    color: #ffffff;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.video_viewer_btn:hover {
+    background-color: rgba(255,255,255,0.24);
+}
+
+.video_viewer_note {
+    flex: 0 0 auto;
+    padding: 0px 12px 10px 12px;
+    font-size: 12px;
+    color: #ffd28a;
+}
+
+.video_viewer_error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    color: #ffffff;
+    padding: 20px;
+    text-align: center;
+}
+
+/* ---------- архивы, статус, шаринг (раздел 13, 14) ---------- */
+
+.archive_box {
+    margin: 8px 0px 12px 0px;
+}
+
+.archive_name {
+    font-size: 13px;
+    opacity: 0.85;
+}
+
+.archive_status {
+    font-size: 13px;
+    opacity: 0.85;
+    margin-top: 4px;
+}
+
+/* готовая упаковка: имя файла, размер и крестик удаления */
+.archive_chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    padding: 4px 4px 4px 10px;
+    border: 1px solid #4d6a86;
+    border-radius: 10px;
+    background-color: #101a24;
+    box-sizing: border-box;
+}
+
+.archive_chip_link {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    color: #cfe6f7;
+    text-decoration: none;
+    font-size: 14px;
+    min-width: 0px;
+}
+
+.archive_chip_label {
+    opacity: 0.75;
+}
+
+.archive_chip_name {
+    font-weight: 700;
+    word-break: break-all;
+}
+
+.archive_chip_size {
+    opacity: 0.85;
+    white-space: nowrap;
+}
+
+.archive_chip_del {
+    display: inline-block;
+    width: 28px;
+    height: 28px;
+    line-height: 26px;
+    text-align: center;
+    border-radius: 8px;
+    background: linear-gradient(#f96c43, #9b442f);
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.check_label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    opacity: 0.9;
+    cursor: pointer;
+    margin: 0px 6px;
+}
+
+.album_actions {
+    margin-top: 6px;
+}
+
+.videos_top_row,
+.archive_row,
+.share_row {
+    border-top: 1px solid #2c4257;
+    padding: 8px 0px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.archive_row,
+.share_row {
+    display: block;
+}
+
+.videos_top_poster {
+    position: relative;
+    width: 96px;
+    height: 72px;
+    flex: 0 0 auto;
+    border-radius: 5px;
+    overflow: hidden;
+    background-color: #101a24;
+}
+
+.videos_top_poster img {
+    position: absolute;
+    top: 0px;
+    left: 0px;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.videos_top_poster .video_placeholder {
+    font-size: 22px;
+}
+
+/* видео в «Самых тяжёлых»: клик открывает просмотрщик */
+.videos_top_play {
+    cursor: pointer;
+}
+
+.videos_top_play:hover .videos_top_name {
+    text-decoration: underline;
+}
+
+.videos_top_info {
+    flex: 1 1 200px;
+    min-width: 0px;
+}
+
+.videos_top_name,
+.archive_row_name,
+.share_row_path {
+    font-size: 14px;
+    word-break: break-word;
+}
+
+.videos_top_meta,
+.videos_top_folders,
+.archive_row_meta,
+.share_row_meta {
+    font-size: 12px;
+    opacity: 0.8;
+    word-break: break-word;
+}
+
+.videos_top_actions,
+.archive_row_actions,
+.share_row_actions {
+    flex: 0 0 auto;
+    margin-top: 6px;
+}
+
+.status_warning_error {
+    color: #ff9c8a;
+}
+
+.status_warning_warning {
+    color: #ffd28a;
 }

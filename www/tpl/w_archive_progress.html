@@ -1,0 +1,32 @@
+<!-- ============================================================
+     Блок прогресса сборки архива (Archives_UI.js). Показывается в
+     тулбаре «Альбомов», в шапке папки и на публичной странице.
+     Метки: name (имя архива), percent (0..100), status (текст),
+            error (текст ошибки), error_class (класс блока ошибки),
+            ready_url (ссылка на скачивание готового архива).
+     Блоки:
+       cancel_btn - кнопка «Отмена» (прерывает сборку архива)
+       ready_btn  - «Скачать» и «✕» (удалить архив) для публичной
+                    страницы, где нет тулбара
+     Подставляется в: mod_album_tree.html (#archive_status),
+     mod_folder.html (#archive_status), share_page.html (#archive_status).
+     ============================================================ -->
+<div class="archive_box">
+    <div class="archive_name">{name}</div>
+    <div class="progress_outer visible">
+        <div class="progress_inner" style="width: {percent}%"></div>
+    </div>
+    <div class="archive_status">{status}</div>
+    <div class="{error_class}">{error}</div>
+    <div class="toolbar">
+        <!-- START BLOCK: cancel_btn -->
+            <a class="btn btn_small btn_red" id="archive_cancel_btn">
+                Отмена</a>
+        <!-- END BLOCK: cancel_btn -->
+        <!-- START BLOCK: ready_btn -->
+            <a class="btn btn_small" href="{ready_url}">Скачать</a>
+            <a class="btn btn_small btn_red" id="archive_delete_btn"
+               title="Удалить архив">&#10005;</a>
+        <!-- END BLOCK: ready_btn -->
+    </div>
+</div>

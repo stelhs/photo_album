@@ -1,5 +1,8 @@
 import { StrontiumTpl } from './StrontiumTpl.js'
 import { lightboxOpen, registerViewerUi } from './PhotoViewer.js'
+import { bindVideoTiles, videoItemsFromRows, videoTileHtml }
+    from './PhotoViewer_Video.js'
+import { ArchiveBox } from './Archives_UI.js'
 
 // Public folder page (share link /s/TOKEN/relpath, see shareUrl).
 // Works without login; navigation stays inside the shared folder (12.2).
@@ -58,6 +61,8 @@ class SharePage {
         this.templates = null
         this.folder = null
         this.lightbox = null
+        this.videoBinder = null
+        this.archiveBox = null
         window.addEventListener('popstate', () => {
             const cur = parseLocation()
             this.token = cur.token
@@ -85,6 +90,50 @@ class SharePage {
         return new StrontiumTpl(this.templates[fName], marks)
     }
 
+    async checkJson(url, opts={}) {
+        const resp = await fetch(url, opts)
+        let data = null
+        try {
+            data = await resp.json()
+        } catch (err) {
+            throw new Error('ошибка ответа сервера')
+        }
+        if (data['status'] != 'ok')
+            throw new Error(data['reason'] || 'ошибка запроса')
+        return data
+    }
+
+    async getJson(url) {
+        return await this.checkJson(url, {credentials: 'same-origin'})
+    }
+
+    async postJson(url, params={}) {
+        return await this.checkJson(url, {
+            'method': 'POST', 'credentials': 'same-origin',
+            'headers': {'Content-Type': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest'},
+            'body': JSON.stringify(params)})
+    }
+
+    // 20.5: архив по ссылке (с ограничениями shareArchiveMaxSize)
+    downloadArchive(kind) {
+        const subEl = document.getElementById('download_subfolders')
+        const subfolders = subEl ? !!subEl.checked : true
+        const boxEl = document.getElementById('archive_status')
+        if (!this.archiveBox)
+            this.archiveBox = new ArchiveBox(boxEl, {
+                'provider': this, 'mode': 'share',
+                'shareToken': this.token,
+                'onFinish': () => this.onArchiveFinished()})
+        return this.archiveBox.start(kind, this.rel || '', subfolders)
+    }
+
+    // Архив по ссылке готов, отменён или удалён - перечитать
+    // страницу (кнопки блока прогресса живут до перерисовки)
+    async onArchiveFinished() {
+        await this.load()
+    }
+
     tplRender(fName, block=null, data={}) {
         const tpl = this.tplOpen(fName)
         tpl.assign(null)
@@ -99,6 +148,10 @@ class SharePage {
         if (this.lightbox) {
             try { this.lightbox.destroy() } catch (err) {}
             this.lightbox = null
+        }
+        if (this.videoBinder) {
+            try { this.videoBinder.destroy() } catch (err) {}
+            this.videoBinder = null
         }
     }
 
@@ -180,6 +233,8 @@ class SharePage {
     folderCardHtml(row) {
         const tpl = this.tplOpen('w_folder_card_share.html')
         let meta = sprintf('%d фото', row.photoCount)
+        if (row.videoCount)
+            meta += sprintf(' \u00b7 %d видео', row.videoCount)
         if (row.childCount) {
             meta += sprintf(' \u00b7 %d %s', row.childCount,
                             pluralRu(row.childCount, 'подпапка',
@@ -213,8 +268,8 @@ class SharePage {
         tpl.assign(null, {
             'url': escapeHtml(photo.url),
             'thumb': escapeHtml(photo.thumb),
-            'width': photo.width ? photo.width : 1200,
-            'height': photo.height ? photo.height : 1200,
+            'width': photo.width ? photo.width : 0,
+            'height': photo.height ? photo.height : 0,
             'name': escapeHtml(photo.name),
             'origName': escapeHtml(photo.origName || ''),
             'description': escapeHtml(desc),
@@ -232,13 +287,17 @@ class SharePage {
         const rel = folder['path'] || ''
         const folders = folder.folders || []
         const photos = folder.photos || []
+        const videos = folder.videos || []
+        let counts = sprintf('%d фото', photos.length)
+        if (videos.length)
+            counts += sprintf(' \u00b7 %d видео', videos.length)
 
         const tpl = this.tplOpen('share_page.html')
         tpl.assign(null)
         tpl.assign('page', {
             'breadcrumbs_html': this.breadcrumbsHtml(),
             'name': escapeHtml(folder.name),
-            'photos_count': photos.length})
+            'photos_count': escapeHtml(counts)})
         if (folder.description) {
             tpl.assign('description', {
                 'description': escapeHtml(folder.description)})
@@ -270,7 +329,14 @@ class SharePage {
                            {'html': this.photoTileHtml(photo)})
             }
         }
-        if (!folders.length && !photos.length)
+        if (videos.length) {
+            tpl.assign('videos_section')
+            for (let video of videos) {
+                tpl.assign('video_row',
+                           {'html': videoTileHtml(this, video)})
+            }
+        }
+        if (!folders.length && !photos.length && !videos.length)
             tpl.assign('empty')
         this.div.innerHTML = tpl.result()
 
@@ -279,6 +345,11 @@ class SharePage {
             this.lightbox = lightboxOpen(
                 grid, (lightbox, pswp) =>
                     registerViewerUi(lightbox, pswp, this))
+        }
+        const videoGrid = document.getElementById('video_grid')
+        if (videoGrid && videos.length) {
+            this.videoBinder = bindVideoTiles(
+                videoGrid, videoItemsFromRows(videos), this)
         }
     }
 }

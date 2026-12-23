@@ -1,13 +1,24 @@
 <!-- ============================================================
-     Элементы просмотрщика фотографий (PhotoViewer.js):
-     иконки кнопок панели и подпись под фотографией.
+     Элементы просмотрщика медиафайлов (PhotoViewer.js и
+     PhotoViewer_Video.js): иконки кнопок панели, подпись под
+     файлом и разметка просмотрщика видео.
      Блоки:
        download_icon - иконка кнопки «Скачать»
        share_icon    - иконка кнопки «Поделиться»
        caption       - подпись под фото; подблоки:
          caption_text - «Имя — описание» (переносы строк сохраняются)
          caption_tags - теги фотографии
-     Подставляется в: PhotoViewer.js (панель и подпись PhotoSwipe).
+       video_viewer  - разметка просмотрщика видео (10.10):
+         video      - элемент <video controls playsinline>
+         error_text - текст ошибки воспроизведения (10.9)
+         error_download_btn - кнопка «Скачать» в сообщении об ошибке
+         download_btn - кнопка «Скачать» на панели
+         share_btn  - кнопка «Поделиться» на панели
+         nav_left   - стрелка «предыдущее видео»
+         nav_right  - стрелка «следующее видео»
+         duration   - длительность видео в подписи
+     Подставляется в: PhotoViewer.js (панель и подпись PhotoSwipe),
+     PhotoViewer_Video.js (просмотрщик видео).
      ============================================================ -->
 
 <!-- Иконка кнопки «Скачать» -->
@@ -42,3 +53,62 @@
         <span class="pswp__tags">{tags}</span>
     <!-- END BLOCK: caption_tags -->
 <!-- END BLOCK: caption -->
+
+<!-- Просмотрщик видео (10.3-10.10): затемнение, плеер, подпись,
+     стрелки листания, кнопки «Скачать» и «Поделиться» -->
+<!-- START BLOCK: video_viewer -->
+<div class="video_viewer" id="video_viewer">
+    <a class="video_viewer_close" id="video_viewer_close"
+       title="Закрыть" aria-label="Закрыть">&#10005;</a>
+    <div class="video_viewer_stage" id="video_viewer_stage">
+        <!-- START BLOCK: nav_left -->
+            <a class="video_nav video_nav_left" id="video_nav_left"
+               title="Предыдущее видео"
+               aria-label="Предыдущее видео">&#8249;</a>
+        <!-- END BLOCK: nav_left -->
+        <!-- START BLOCK: video -->
+            <video class="video_viewer_player" id="video_viewer_player"
+                   controls playsinline preload="metadata"></video>
+        <!-- END BLOCK: video -->
+        <!-- START BLOCK: error_text -->
+            <div class="video_viewer_error" id="video_viewer_error"
+                 style="display: none">
+                <div id="video_viewer_error_text">
+                    Браузер не может воспроизвести это видео</div>
+                <!-- START BLOCK: error_download_btn -->
+                    <a class="btn" id="video_viewer_error_download"
+                       href="#">Скачать файл</a>
+                <!-- END BLOCK: error_download_btn -->
+            </div>
+        <!-- END BLOCK: error_text -->
+        <!-- START BLOCK: nav_right -->
+            <a class="video_nav video_nav_right" id="video_nav_right"
+               title="Следующее видео"
+               aria-label="Следующее видео">&#8250;</a>
+        <!-- END BLOCK: nav_right -->
+    </div>
+    <div class="video_viewer_bar">
+        <div class="video_viewer_caption" id="video_viewer_caption"></div>
+        <!-- START BLOCK: duration -->
+            <span class="video_viewer_duration"
+                  id="video_viewer_duration"></span>
+        <!-- END BLOCK: duration -->
+        <div class="video_viewer_buttons">
+            <!-- START BLOCK: download_btn -->
+                <a class="video_viewer_btn" id="video_viewer_download"
+                   title="Скачать" aria-label="Скачать">{download_icon}</a>
+            <!-- END BLOCK: download_btn -->
+            <!-- START BLOCK: share_btn -->
+                <a class="video_viewer_btn" id="video_viewer_share"
+                   title="Поделиться" aria-label="Поделиться">
+                    {share_icon}</a>
+            <!-- END BLOCK: share_btn -->
+        </div>
+    </div>
+    <!-- Подсказка для большого файла (10.7.3) -->
+    <div class="video_viewer_note" id="video_viewer_note"
+         style="display: none">
+        Файл слишком большой для отправки через меню «Поделиться» -
+        скачайте его</div>
+</div>
+<!-- END BLOCK: video_viewer -->

@@ -20,6 +20,32 @@ class Ui():
         s.httpHandlers = Ui.HttpHandlers(s)
         s.shareHandlers = Ui.ShareHandlers(s)
 
+        # 21.3.1: CSRF protection for changing requests; a login form
+        # without JS is checked by Origin/Referer only
+        s.httpServer.setCsrfProtect(True, exempt=['/api/login'])
+        s.httpServer.setSecurityCb(s.securityEvent)
+
+        # 21.3.2, D36: Secure cookie flag behind a TLS proxy
+        secure = str(conf.get('secureCookies', 'auto')).strip().lower()
+        if secure in ('1', 'true', 'yes', 'on'):
+            HttpServer.secureCookies = True
+        elif secure in ('0', 'false', 'no', 'off'):
+            HttpServer.secureCookies = False
+
+
+    def securityEvent(s, kind, detail=''):
+        # 21.6.1: security events are written to audit and shown in
+        # the status page
+        handlers = getattr(s, 'httpHandlers', None)
+        if handlers is not None:
+            handlers.securityEvent(kind, detail)
+        try:
+            s.pa.audit.log(None, 'securityEvent', str(kind),
+                           details={'kind': str(kind),
+                                    'detail': str(detail)[:200]})
+        except Exception as e:
+            s.log.err("can't audit security event: %s" % e)
+
 
     def __repr__(s):
         text = "Ui\n"

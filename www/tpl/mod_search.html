@@ -1,17 +1,19 @@
 <!-- ============================================================
-     Страница результатов поиска (ModSearch).
+     Страница результатов поиска (ModSearch). Поиск ищет и видео
+     (11.1); результаты: папки, фотографии, видео (11.2).
      Блоки:
        results          - есть результаты
        folders_results  - секция найденных папок (folder_row повторяется)
        photos_results   - секция найденных фотографий (photo_row повторяется)
+       videos_results   - секция найденных видео (video_row повторяется)
        empty            - ничего не найдено (текст в {empty_text})
      Строки списков получают готовый HTML из шаблонов
-     w_folder_card.html и w_photo_result.html.
+     w_folder_card.html, w_photo_result.html и w_video_result.html.
      Подставляется в: body.html (блок module_html).
      ============================================================ -->
 <div class="page">
     <div class="section_title">Результаты поиска</div>
-    <!-- Результаты поиска: папки и/или фотографии -->
+    <!-- Результаты поиска: папки, фотографии и видео -->
     <!-- START BLOCK: results -->
         <!-- Найденные папки -->
         <!-- START BLOCK: folders_results -->
@@ -31,6 +33,15 @@
                 <!-- END BLOCK: photo_row -->
             </div>
         <!-- END BLOCK: photos_results -->
+        <!-- Найденные видео -->
+        <!-- START BLOCK: videos_results -->
+            <div class="section_title">Найденные видео</div>
+            <div class="photo_grid video_grid">
+                <!-- START BLOCK: video_row -->
+                    {html}
+                <!-- END BLOCK: video_row -->
+            </div>
+        <!-- END BLOCK: videos_results -->
     <!-- END BLOCK: results -->
     <!-- Ничего не найдено -->
     <!-- START BLOCK: empty -->

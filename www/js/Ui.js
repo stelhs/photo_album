@@ -6,6 +6,7 @@ import { ModFolder } from './ModFolder.js'
 import { ModSearch } from './ModSearch.js'
 import { ModStatus } from './ModStatus.js'
 import { ModUsers } from './ModUsers.js'
+import { Uploader } from './Uploader.js'
 
 export class Ui {
     static Error = class extends Error {}
@@ -22,9 +23,11 @@ export class Ui {
         this.templates = {}
         this.divMainContent = $$('mainContent')
         this.userInfo = null
+        this.config = {}
         this.modules = [new ModLogin(this), new ModAlbumTree(this),
                         new ModFolder(this), new ModSearch(this),
                         new ModStatus(this), new ModUsers(this)]
+        this.uploader = new Uploader(this)
     }
 
     async init() {
@@ -69,6 +72,52 @@ export class Ui {
         }
 
         return [mod, args]
+    }
+
+    // Кнопка «+Медиа» в шапке работает из любого раздела: в папке -
+    // в текущую папку, в «Альбомах» и остальных разделах - в папку
+    // текущей даты (6.5)
+    uploadTarget() {
+        const [module, args] = this.urlParse()
+        if (module && module.name() == 'folder') {
+            return {'path': args['path'] || '',
+                    'createDateFolder': false}
+        }
+        if (module && module.name() == 'album_tree') {
+            return {'path': args['path'] || '',
+                    'createDateFolder': true}
+        }
+        return {'path': '', 'createDateFolder': true}
+    }
+
+    uploadShow() {
+        this.uploader.open(this.uploadTarget())
+    }
+
+    // Кнопка с пиктограммой рядом со ссылкой шаринга: копирует текст
+    // поля в буфер обмена и на секунду подсвечивает кнопку
+    async copyShareLink(elId, btn=null) {
+        const el = $$(elId)
+        if (!el)
+            return
+        const text = (el.textContent || '').trim()
+        if (!text)
+            return
+        let ok = true
+        try {
+            await copyToClipboard(text)
+        } catch (err) {
+            ok = false
+        }
+        if (!btn)
+            return
+        btn.classList.remove('copied', 'copy_failed')
+        btn.classList.add(ok ? 'copied' : 'copy_failed')
+        if (btn.copyTimer)
+            clearTimeout(btn.copyTimer)
+        btn.copyTimer = setTimeout(() => {
+            btn.classList.remove('copied', 'copy_failed')
+        }, 1500)
     }
 
     async render() {
@@ -181,24 +230,41 @@ export class Ui {
     async requestPost(url, params={}) {
         return this.request(url, {method: 'POST',
                                   credentials: 'same-origin',
-                                  headers: {'Content-Type': 'application/json'},
+                                  headers: {'Content-Type': 'application/json',
+                                            'X-Requested-With':
+                                                'XMLHttpRequest'},
                                   body: JSON.stringify(params)})
     }
 
     async requestDelete(url, params={}) {
-        return this.request(url, {method: 'DELETE',
-                                  credentials: 'same-origin'})
+        let query = ''
+        if (Object.keys(params).length) {
+            const urlParams = new URLSearchParams(params)
+            query = sprintf("?%s", urlParams)
+        }
+        return this.request(url + query,
+                            {method: 'DELETE', credentials: 'same-origin',
+                             headers: {'X-Requested-With':
+                                           'XMLHttpRequest'}})
     }
 
     // upload photo by raw body (not multipart). Progress is available
     // because fetch doesn't report upload progress, XMLHttpRequest does.
-    uploadPhoto(url, file, onProgress) {
+    // control - необязательный объект: в него кладётся abort(),
+    // которым загрузку можно прервать (кнопка «Отмена»)
+    uploadPhoto(url, file, onProgress, control=null) {
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest()
             xhr.open('POST', url, true)
             xhr.withCredentials = true
+            if (control) {
+                control.abort = () => {
+                    try { xhr.abort() } catch (err) {}
+                }
+            }
             xhr.setRequestHeader('Content-Type',
                                  file.type || 'application/octet-stream')
+            xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
             if (xhr.upload && onProgress) {
                 xhr.upload.onprogress = (e) => {
                     if (e.lengthComputable)
@@ -210,8 +276,13 @@ export class Ui {
                 try {
                     data = JSON.parse(xhr.responseText)
                 } catch (err) {
-                    reject(new Ui.NetworkError(
-                        sprintf('upload error: %s', xhr.statusText)))
+                    let text = ''
+                    try {
+                        text = String(xhr.responseText || '').slice(0, 200)
+                    } catch (e) {}
+                    reject(new Ui.NetworkError(sprintf(
+                        'ошибка загрузки: %s %s', xhr.status,
+                        text || xhr.statusText)))
                     return
                 }
                 if (data['status'] == 'ok') {
@@ -226,7 +297,12 @@ export class Ui {
                     reject(new Ui.NetworkError(reason, errCode))
             }
             xhr.onerror = () => {
-                reject(new Ui.NetworkError('upload network error'))
+                reject(new Ui.NetworkError(
+                    'ошибка сети при загрузке (сервер закрыл соединение)'))
+            }
+            xhr.onabort = () => {
+                reject(new Ui.NetworkError('загрузка отменена',
+                                            'aborted'))
             }
             xhr.send(file)
         })
@@ -237,6 +313,7 @@ export class Ui {
             try {
                 const resp = await this.requestGet('/api/setup')
                 this.templates = resp['templates']
+                this.config = resp['config'] || {}
                 return
             } catch (err) {
                 switch(true) {
@@ -298,6 +375,11 @@ export class Ui {
 
     // Render a template or one of its blocks straight away (for small
     // fragments, e.g. one table row or one card)
+    // Размер в двоичных единицах (12.2) - см. formatSize в common.js
+    formatSize(bytes) {
+        return formatSize(bytes)
+    }
+
     tplRender(fName, block=null, data={}) {
         const tpl = this.tplOpen(fName)
         tpl.assign(null)

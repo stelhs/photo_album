@@ -40,6 +40,9 @@
                    placeholder="Поиск..." autocomplete="off">
             <a class="btn btn_small btn_gray topbar_search_btn"
                onclick="ui.searchSubmit()">Найти</a>
+            <a class="btn btn_small topbar_search_btn" id="topbar_media_btn"
+               title="Загрузить фото или видео"
+               onclick="ui.uploadShow()">+Медиа</a>
             <div class="topbar_user">{user_name}</div>
             <a class="btn btn_small btn_gray"
                onclick="ui.pushUiEvent('logout', {}, 'login')">Выход</a>

@@ -1,0 +1,43 @@
+<!-- ============================================================
+     Строка списка «Самые тяжёлые видеофайлы (топ-20)» (13.2.3):
+     постер или значок, имя, размер, длительность, дата добавления,
+     папки и кнопка «Удалить видео» (только администратору).
+     Клик по постеру или описанию открывает просмотрщик видео
+     (событие videoPlay).
+     Метки: hash, name, size_text, duration_text, added_text,
+            folders_html.
+     Блоки:
+       poster_img         - постер видео (если есть)
+       poster_placeholder - заглушка со значком ▶
+       delete_btn         - кнопка «Удалить видео» (администратор)
+     Подставляется в: w_status_videos_top.html (блок video_row).
+     ============================================================ -->
+<div class="videos_top_row">
+    <div class="videos_top_poster videos_top_play" data-hash="{hash}"
+         title="Смотреть видео"
+         onclick="ui.pushUiEvent('videoPlay', this.dataset)">
+        <!-- START BLOCK: poster_img -->
+            <img src="{poster_url}" loading="lazy" alt="{name}">
+        <!-- END BLOCK: poster_img -->
+        <!-- START BLOCK: poster_placeholder -->
+            <div class="video_placeholder">&#9654;</div>
+        <!-- END BLOCK: poster_placeholder -->
+    </div>
+    <div class="videos_top_info videos_top_play" data-hash="{hash}"
+         title="Смотреть видео"
+         onclick="ui.pushUiEvent('videoPlay', this.dataset)">
+        <div class="videos_top_name">{name}</div>
+        <div class="videos_top_meta">Размер: {size_text}
+            &middot; длительность: {duration_text}
+            &middot; добавлено: {added_text}</div>
+        <div class="videos_top_folders">{folders_html}</div>
+    </div>
+    <!-- Кнопка удаления видео (только администратор) -->
+    <!-- START BLOCK: delete_btn -->
+        <div class="videos_top_actions">
+            <a class="btn btn_small" data-hash="{hash}" data-name="{name}"
+               onclick="ui.pushUiEvent('videoDelete', this.dataset)">
+            Удалить видео</a>
+        </div>
+    <!-- END BLOCK: delete_btn -->
+</div>

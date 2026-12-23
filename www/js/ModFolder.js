@@ -2,6 +2,10 @@ import { ModuleBase } from './ModuleBase.js'
 import { Ui } from './Ui.js'
 import { FolderPicker } from './FolderPicker.js'
 import { lightboxOpen, registerViewerUi } from './PhotoViewer.js'
+import { bindVideoTiles, videoItemsFromRows, videoTileHtml,
+         openVideoViewer, fmtDuration } from './PhotoViewer_Video.js'
+import { ArchiveBox, assignArchiveButtons, buildingArchive }
+    from './Archives_UI.js'
 
 
 export class ModFolder extends ModuleBase {
@@ -16,15 +20,18 @@ export class ModFolder extends ModuleBase {
         this.selected = new Set()
         this.pathPick = ''
         this.pathPickDisplay = '/'
-        this.uploading = false
         this.lightbox = null
-        this.photoMetaHash = null
+        this.videoBinder = null
+        this.archiveBox = null
+        this.photoEditHash = ''
+        this.archives = {'photos': null, 'videos': null}
     }
 
     async html(args) {
         this.path = args['path'] || ''
         if (!this.path) {
             this.stopLightbox()
+            this.stopVideos()
             const tpl = this.ui.tplOpen('mod_folder.html')
             tpl.assign(null)
             tpl.assign('no_folder')
@@ -32,14 +39,16 @@ export class ModFolder extends ModuleBase {
         }
         this.editMode = false
         this.selected = new Set()
-        this.photoMetaHash = null
-        this.uploading = false
+        this.photoEditHash = ''
+        this.stopVideos()
 
         const resp = await this.ui.requestGet('/api/folder',
                                               {'path': this.path})
         const folder = resp['folder']
         this.folder = folder
         this.editMode = args['edit'] == '1' && !!folder['canModify']
+        // Отдельный раздел редактирования фотографии: photo=<hash>
+        this.photoEditHash = this.editMode ? (args['photo'] || '') : ''
         this.pathPick = folder['parentPath'] || ''
         const displayNames = (folder['displayPath'] || '').split(' / ')
         if (!folder['parentPath'])
@@ -56,27 +65,41 @@ export class ModFolder extends ModuleBase {
         const cancelLink = mklink('folder', {'path': this.path})
 
         let meta = sprintf('%d фото', folder['photoCount'])
+        if (folder['videoCount'])
+            meta += sprintf(' \u00b7 %d видео', folder['videoCount'])
         if (folder['childCount']) {
             meta += sprintf(' \u00b7 %d %s', folder['childCount'],
                             pluralRu(folder['childCount'],
                                      'подпапка', 'подпапки', 'подпапок'))
         }
+        if (folder['videoSize'])
+            meta += sprintf(' \u00b7 видео %s',
+                            formatSize(folder['videoSize']))
 
         tpl.assign(null)
         tpl.assign('page_body', {
             'back_link': escapeHtml(backLink),
             'name': escapeHtml(folder['name']),
-            'display_path': escapeHtml(folder['displayPath'] || ''),
+            'breadcrumbs_html': breadcrumbsHtml(this.ui, folder),
             'meta': escapeHtml(meta)})
 
-        if (folder['canUpload'])
-            tpl.assign('upload_btn')
+        // Карточка фотографии открывается отдельным разделом вместо
+        // сетки плиток (как карточка пользователя в ModUsers)
+        if (this.photoEditHash && await this.assignPhotoEdit(tpl))
+            return tpl.result()
+
         if (!this.editMode && folder['canModify']) {
             tpl.assign('edit_btn', {'edit_link': escapeHtml(editLink)})
-            if (!folder['shareToken'] &&
+            // 20.3: истёкшую ссылку тоже можно включить заново -
+            // кнопка «Поделиться» есть, пока нет действующей ссылки
+            if (!folder['shareActive'] &&
                     folder['privacy'] != 'superPrivate')
-                tpl.assign('share_btn')
+                tpl.assign('share_create')
         }
+        // Кнопка «Добавить медиа» - правее «Назад», только в режиме
+        // редактирования папки (в просмотре есть «+Медиа» в шапке)
+        if (this.editMode && folder['canUpload'])
+            tpl.assign('upload_btn')
         if (folder['description']) {
             tpl.assign('description',
                        {'description': escapeHtml(folder['description'])})
@@ -116,8 +139,15 @@ export class ModFolder extends ModuleBase {
                         'title': escapeHtml(privacyLabel(value))})
                 }
             }
-            tpl.assign('photo_meta_box')
         }
+
+        // 14.2.4: архивы папки - «Запаковать» или «Скачать» + «✕»
+        const archives = await this.loadArchives()
+        this.archives = assignArchiveButtons(
+            tpl, archives, this.path,
+            {'photos': folder['photoCount'] || 0,
+             'videos': folder['videoCount'] || 0})
+        const inProgress = buildingArchive(archives, this.path)
 
         const children = folder['folders'] || []
         if (children.length) {
@@ -132,6 +162,7 @@ export class ModFolder extends ModuleBase {
         }
 
         const photos = folder['photos'] || []
+        const videos = folder['videos'] || []
         if (photos.length) {
             if (this.editMode) {
                 tpl.assign('photo_edit_grid')
@@ -146,36 +177,52 @@ export class ModFolder extends ModuleBase {
                                {'html': this.photoTileHtml(photo)})
                 }
             }
-        } else {
-            tpl.assign('no_photos')
         }
+        if (videos.length) {
+            if (this.editMode) {
+                tpl.assign('video_edit_grid')
+                for (let video of videos) {
+                    tpl.assign('video_edit_row',
+                               {'html': this.videoEditTileHtml(video)})
+                }
+            } else {
+                tpl.assign('video_grid')
+                for (let video of videos) {
+                    tpl.assign('video_row',
+                               {'html': videoTileHtml(this.ui, video)})
+                }
+            }
+        }
+        if (!photos.length && !videos.length)
+            tpl.assign('no_photos')
 
         const result = tpl.result()
-        const uploadAuto = args['upload'] == '1'
         const openPhotoHash = args['photo'] || null
+        const openVideoHash = args['video'] || null
+        const shareMaxSize =
+            (this.ui.config || {})['videoShareMaxSize'] || 0
         const editMode = this.editMode
-        const path = this.path
         setTimeout(() => {
-            if (!editMode)
+            if (!editMode) {
                 this.initLightbox(openPhotoHash)
-            if (uploadAuto) {
-                const linkArgs = {'path': path}
-                if (editMode)
-                    linkArgs['edit'] = '1'
-                try {
-                    history.replaceState(null, '',
-                                         mklink('folder', linkArgs))
-                } catch (err) {}
-                this.onUploadShow()
+                this.initVideos(videos, openVideoHash, shareMaxSize)
+            }
+            if (inProgress) {
+                const boxEl = $$('archive_status')
+                if (boxEl)
+                    this.attachArchive(boxEl, inProgress)
             }
         }, 0)
         return result
     }
 
     assignShareBox(tpl, folder) {
+        const mode = (folder['shareSubfolders'] === false) ?
+            'Режим: только эта папка' : 'Режим: с подпапками'
         tpl.assign('share_box', {
             'share_link': escapeHtml(window.location.origin + '/s/' +
-                                     folder['shareToken'])})
+                                     folder['shareToken']),
+            'share_mode': escapeHtml(mode)})
         if (folder['shareActive'] && !folder['shareExpired']) {
             tpl.assign('share_unlimited')
         } else if (folder['shareExpired']) {
@@ -212,8 +259,8 @@ export class ModFolder extends ModuleBase {
         tpl.assign(null, {
             'url': escapeHtml(photo['url']),
             'thumb': escapeHtml(photo['thumb']),
-            'width': photo['width'] ? photo['width'] : 1200,
-            'height': photo['height'] ? photo['height'] : 1200,
+            'width': photo['width'] ? photo['width'] : 0,
+            'height': photo['height'] ? photo['height'] : 0,
             'name': escapeHtml(photo['name']),
             'origName': escapeHtml(photo['origName'] || ''),
             'description': escapeHtml(desc),
@@ -240,6 +287,128 @@ export class ModFolder extends ModuleBase {
         if (tagsText)
             tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
         return tpl.result()
+    }
+
+    // Плитка видео в режиме правки (9.2.2): сведения о файле
+    videoEditTileHtml(video) {
+        const desc = video['description'] ? video['description'] : ''
+        const tagsText = (video['tags'] || []).map(t => '#' + t).join(' ')
+        const meta = []
+        if (video['duration'])
+            meta.push('длительность ' + fmtDuration(video['duration']))
+        meta.push('размер ' + formatSize(video['size'] || 0))
+        if (video['width'] && video['height'])
+            meta.push(video['width'] + 'x' + video['height'])
+        const tpl = this.ui.tplOpen('w_video_edit_tile.html')
+        tpl.assign(null, {
+            'name': escapeHtml(video['name']),
+            'hash': escapeHtml(video['hash']),
+            'meta_text': escapeHtml(meta.join(' \u00b7 ')),
+            'description': escapeHtml(desc),
+            'tags_text': escapeHtml(tagsText)})
+        if (video['poster'])
+            tpl.assign('poster_img',
+                       {'poster_url': escapeHtml(video['poster'])})
+        else
+            tpl.assign('poster_placeholder')
+        if (desc)
+            tpl.assign('description', {'description': escapeHtml(desc)})
+        if (tagsText)
+            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+        return tpl.result()
+    }
+
+    stopVideos() {
+        if (this.videoBinder) {
+            try { this.videoBinder.destroy() } catch (err) {}
+            this.videoBinder = null
+        }
+        if (this.archiveBox) {
+            this.archiveBox.stop()
+            this.archiveBox = null
+        }
+    }
+
+    // Плитки видео и клик по ним (раздел 10)
+    initVideos(videos, openVideoHash=null, shareMaxSize=0) {
+        this.stopVideos()
+        const grid = $$('video_grid')
+        if (!grid || !videos.length)
+            return
+        const items = videoItemsFromRows(videos)
+        this.videoBinder = bindVideoTiles(grid, items, this.ui,
+                                          {'shareMaxSize': shareMaxSize})
+        if (openVideoHash) {
+            const index = items.findIndex(v => v['hash'] == openVideoHash)
+            if (index >= 0)
+                openVideoViewer(items, index, this.ui,
+                                {'shareMaxSize': shareMaxSize})
+        }
+    }
+
+    // 14.2.4: архивы текущей папки (один фото- и один видео-архив)
+    async loadArchives() {
+        try {
+            const resp = await this.ui.requestGet('/api/archives')
+            return resp['archives'] || []
+        } catch (err) {
+            return []
+        }
+    }
+
+    // Прогресс уже собирающегося архива после перерисовки страницы
+    attachArchive(boxEl, row) {
+        if (!this.archiveBox)
+            this.archiveBox = new ArchiveBox(boxEl, {
+                'provider': this.ui,
+                'onFinish': () => this.onArchiveFinished()})
+        this.archiveBox.attach(row['id'], row['name'], row['kind'])
+    }
+
+    // 14.2: экспорт папки в ZIP через /api/archive
+    downloadArchive(kind) {
+        const subfoldersEl = $$('download_subfolders')
+        const subfolders = subfoldersEl ? !!subfoldersEl.checked : true
+        const boxEl = $$('archive_status')
+        if (!this.archiveBox)
+            this.archiveBox = new ArchiveBox(boxEl, {
+                'provider': this.ui,
+                'onFinish': () => this.onArchiveFinished()})
+        return this.archiveBox.start(kind, this.path, subfolders)
+    }
+
+    onDownloadPhotos() {
+        return this.downloadArchive('photos')
+    }
+
+    onDownloadVideos() {
+        return this.downloadArchive('videos')
+    }
+
+    // Архив готов, отменён или удалён - перерисовать страницу
+    async onArchiveFinished() {
+        await this.ui.render()
+    }
+
+    // Крестик рядом с «Скачать»: удалить готовый архив
+    async onArchiveDelete(evData={}) {
+        const kind = evData['kind'] || 'photos'
+        const row = (this.archives || {})[kind]
+        if (!row)
+            return
+        if (!confirm('Удалить архив?'))
+            return
+        try {
+            await this.ui.requestDelete('/api/archive/' +
+                                         encodeURIComponent(row['id']))
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            alert(err.message || err)
+            return
+        }
+        this.archives[kind] = null
+        await this.ui.render()
     }
 
     stopLightbox() {
@@ -284,101 +453,6 @@ export class ModFolder extends ModuleBase {
             errDiv.innerHTML = msg ? escapeHtml(msg) : ''
             errDiv.className = msg ? 'error_msg visible' : 'error_msg'
         }
-    }
-
-    onUploadShow() {
-        const input = $$('folder_upload_input')
-        if (input)
-            input.click()
-    }
-
-    onUploadHide() {
-        const box = $$('upload_box')
-        if (box)
-            box.style.display = 'none'
-        const err = $$('upload_error')
-        if (err)
-            err.className = 'error_msg'
-        const input = $$('folder_upload_input')
-        if (input)
-            input.value = ''
-    }
-
-    uploadErrorShow(msg) {
-        const errDiv = $$('upload_error')
-        if (errDiv) {
-            errDiv.innerHTML = escapeHtml(msg)
-            errDiv.className = 'error_msg visible'
-        }
-    }
-
-    async onFilesSelected() {
-        const input = $$('folder_upload_input')
-        if (!input || !input.files || !input.files.length)
-            return
-        if (this.uploading)
-            return
-        const files = []
-        for (let i = 0; i < input.files.length; i++)
-            files.push(input.files[i])
-        input.value = ''
-
-        const box = $$('upload_box')
-        const progressOuter = $$('upload_progress_outer')
-        const progressInner = $$('upload_progress_inner')
-        const statusDiv = $$('upload_status')
-        const errDiv = $$('upload_error')
-        if (errDiv) {
-            errDiv.className = 'error_msg'
-            errDiv.innerHTML = ''
-        }
-        if (box)
-            box.style.display = 'block'
-        if (box)
-            box.scrollIntoView({behavior: 'smooth'})
-        progressOuter.className = 'progress_outer visible'
-        progressInner.style.width = '0%'
-        statusDiv.innerHTML = 'Загрузка...'
-        this.uploading = true
-
-        let uploaded = 0
-        try {
-            for (let i = 0; i < files.length; i++) {
-                const file = files[i]
-                statusDiv.innerHTML =
-                    sprintf('Загрузка %d из %d: %s', i + 1, files.length,
-                            escapeHtml(file.name))
-                const url = '/api/folder/photo?path=' +
-                            encodeURIComponent(this.path) +
-                            '&name=' + encodeURIComponent(file.name)
-                try {
-                    await this.ui.uploadPhoto(url, file, (fraction) => {
-                        const total = ((i + fraction) / files.length) * 100
-                        progressInner.style.width = total.toFixed(1) + '%'
-                    })
-                } catch (err) {
-                    if (err instanceof Ui.AuthError)
-                        throw err
-                    throw new Ui.NetworkError(
-                        sprintf('Файл %s: %s', file.name,
-                                err.message || err))
-                }
-                uploaded++
-            }
-            progressInner.style.width = '100%'
-            statusDiv.innerHTML = sprintf('Загружено: %d', uploaded)
-        } catch (err) {
-            this.uploading = false
-            if (err instanceof Ui.AuthError)
-                throw err
-            this.uploadErrorShow(sprintf(
-                'Ошибка загрузки (загружено %d из %d): %s',
-                uploaded, files.length, err.message || err))
-            statusDiv.innerHTML = ''
-            return
-        }
-        this.uploading = false
-        await this.ui.render()
     }
 
     async onSave() {
@@ -498,9 +572,13 @@ export class ModFolder extends ModuleBase {
     }
 
     async onShareEnable() {
+        const subEl = $$('share_subfolders')
+        const subfolders = subEl ? !!subEl.checked : true
         try {
             const resp = await this.ui.requestPost('/api/folder/share', {
-                'path': this.path, 'enable': true})
+                'path': this.path, 'enable': true,
+                'subfolders': subfolders})
+            this.folder['shareSubfolders'] = resp['shareSubfolders']
             this.folder['shareToken'] = resp['shareToken']
             this.folder['shareExpired'] = resp['shareExpired']
             this.folder['shareActive'] = resp['shareActive']
@@ -513,6 +591,9 @@ export class ModFolder extends ModuleBase {
     }
 
     async onShareDisable() {
+        if (!confirm('Закрыть доступ по ссылке?\n\n'
+                     + 'Ссылка перестанет работать'))
+            return
         try {
             await this.ui.requestPost('/api/folder/share', {
                 'path': this.path, 'enable': false})
@@ -656,48 +737,51 @@ export class ModFolder extends ModuleBase {
         }
     }
 
-    async onPhotoMetaShow(evData) {
-        const hash = evData['hash']
-        const photo = (this.folder['photos'] || []).find(p => p['hash'] == hash)
-        if (!photo)
+    // Карандаш на плитке в режиме правки: открывает отдельный раздел
+    // редактирования фотографии
+    onPhotoMetaShow(evData) {
+        const hash = evData['hash'] || ''
+        if (!hash)
             return
-        this.photoMetaHash = hash
-        const nameEl = $$('photo_meta_name')
-        if (nameEl)
-            nameEl.textContent = photo['name']
-        const descEl = $$('photo_meta_description')
-        if (descEl)
-            descEl.value = photo['description'] ? photo['description'] : ''
-        const tagsEl = $$('photo_meta_tags')
-        if (tagsEl)
-            tagsEl.value = (photo['tags'] || []).join(', ')
-        const privField = $$('photo_meta_privacy_field')
-        const privSel = $$('photo_meta_privacy')
-        if (privField && privSel) {
-            if (this.folder && this.folder['isAdmin']) {
-                privField.style.display = ''
-                privSel.value = photo['privacy'] || 'public'
-            } else {
-                privField.style.display = 'none'
-            }
-        }
-        const errEl = $$('photo_meta_error')
-        if (errEl) {
-            errEl.className = 'error_msg'
-            errEl.innerHTML = ''
-        }
-        const box = $$('photo_meta_box')
-        if (box) {
-            box.style.display = 'block'
-            box.scrollIntoView({behavior: 'smooth'})
-        }
-        await this.loadPhotoFolders(hash)
+        const link = mklink('folder', {'path': this.path, 'edit': '1',
+                                       'photo': hash})
+        if (window.location.hash == link)
+            return this.ui.render()
+        window.location.hash = link
     }
 
-    async loadPhotoFolders(hash) {
-        const listDiv = $$('photo_meta_folders')
-        if (!listDiv)
-            return
+    // Карточка фотографии: разметка формы вместо сетки плиток
+    async assignPhotoEdit(tpl) {
+        const photos = this.folder ? (this.folder['photos'] || []) : []
+        const photo = photos.find(p => p['hash'] == this.photoEditHash)
+        if (!photo) {
+            this.photoEditHash = ''
+            return false
+        }
+        const cancelLink = mklink('folder', {'path': this.path,
+                                             'edit': '1'})
+        const foldersHtml = await this.photoFoldersHtml(photo['hash'])
+        tpl.assign('photo_edit_section', {
+            'name': escapeHtml(photo['name']),
+            'description': escapeHtml(photo['description'] || ''),
+            'tags_text': escapeHtml((photo['tags'] || []).join(', ')),
+            'folders_html': foldersHtml,
+            'cancel_link': escapeHtml(cancelLink)})
+        if (this.folder['isAdmin']) {
+            tpl.assign('photo_privacy_field')
+            for (let value of PRIVACY_VALUES) {
+                tpl.assign('photo_privacy_option', {
+                    'value': escapeHtml(value),
+                    'selected': value == (photo['privacy'] || 'public') ?
+                        ' selected' : '',
+                    'title': escapeHtml(privacyLabel(value))})
+            }
+        }
+        return true
+    }
+
+    // HTML списка папок, в которых встречается фотография
+    async photoFoldersHtml(hash) {
         const tpl = this.ui.tplOpen('w_photo_folders.html')
         tpl.assign(null)
         try {
@@ -712,8 +796,7 @@ export class ModFolder extends ModuleBase {
                 for (let row of rows) {
                     const display = row['displayPath'] ?
                         '/ ' + row['displayPath'] : '/'
-                    tpl.assign('folder',
-                               {'display': escapeHtml(display)})
+                    tpl.assign('folder', {'display': escapeHtml(display)})
                 }
             }
         } catch (err) {
@@ -722,18 +805,24 @@ export class ModFolder extends ModuleBase {
             tpl.assign('folders_error',
                        {'message': escapeHtml(err.message || err)})
         }
-        listDiv.innerHTML = tpl.result()
+        return tpl.result()
+    }
+
+    // Возврат из карточки фотографии к списку плиток
+    photoEditBack() {
+        const link = mklink('folder', {'path': this.path, 'edit': '1'})
+        this.photoEditHash = ''
+        if (window.location.hash == link)
+            return this.ui.render()
+        window.location.hash = link
     }
 
     onPhotoMetaHide() {
-        this.photoMetaHash = null
-        const box = $$('photo_meta_box')
-        if (box)
-            box.style.display = 'none'
+        return this.photoEditBack()
     }
 
     async onPhotoMetaSave() {
-        if (!this.photoMetaHash)
+        if (!this.photoEditHash)
             return
         const descEl = $$('photo_meta_description')
         const tagsEl = $$('photo_meta_tags')
@@ -744,7 +833,7 @@ export class ModFolder extends ModuleBase {
             errEl.className = 'error_msg'
             errEl.innerHTML = ''
         }
-        const payload = {'hash': this.photoMetaHash,
+        const payload = {'hash': this.photoEditHash,
                          'description': description,
                          'tags': tags}
         const privSel = $$('photo_meta_privacy')
@@ -761,18 +850,14 @@ export class ModFolder extends ModuleBase {
             }
             return
         }
-        this.onPhotoMetaHide()
-        await this.ui.render()
+        // После сохранения - обратно к списку плиток фотографий
+        this.photoEditBack()
     }
 
     uiEventHandler(evType, evData={}) {
         switch (evType) {
-        case 'uploadShow':
-            return this.onUploadShow()
-        case 'uploadHide':
-            return this.onUploadHide()
-        case 'filesSelected':
-            return this.onFilesSelected()
+        case 'archiveDelete':
+            return this.onArchiveDelete(evData)
         case 'save':
             return this.onSave()
         case 'pathPick':
@@ -783,6 +868,10 @@ export class ModFolder extends ModuleBase {
             return this.onShareEnable()
         case 'shareDisable':
             return this.onShareDisable()
+        case 'downloadPhotos':
+            return this.onDownloadPhotos()
+        case 'downloadVideos':
+            return this.onDownloadVideos()
         case 'photoSelect':
             return this.onPhotoSelect(evData)
         case 'selectAll':

@@ -1,0 +1,43 @@
+<!-- ============================================================
+     Плитка видеофайла (раздел «Альбомы», страница папки, публичная
+     страница по ссылке).
+     Клик по плитке открывает просмотрщик видео (PhotoViewer_Video.js
+     ловит клик по .video_tile по data-атрибутам).
+     Метки: hash, url, poster, poster_url, duration, duration_text,
+            name, size_text, description, tags_text.
+     Блоки:
+       poster_img         - постер видео (если есть)
+       poster_placeholder - заглушка со значком ▶ (постера нет)
+       duration           - длительность видео
+       description        - описание видео (если задано)
+       tags               - теги видео (если заданы)
+     Подставляется в: mod_album_tree.html (блок video_tile),
+     mod_folder.html (блок video_row), share_page.html (video_tile).
+     ============================================================ -->
+<div class="video_tile" data-hash="{hash}" data-url="{url}"
+     data-poster="{poster}" data-duration="{duration}"
+     data-name="{name}" data-size="{size_text}"
+     data-pswp-caption="{description}" data-pswp-tags="{tags_text}">
+    <div class="video_poster">
+        <!-- START BLOCK: poster_img -->
+            <img src="{poster_url}" loading="lazy" alt="{name}">
+        <!-- END BLOCK: poster_img -->
+        <!-- START BLOCK: poster_placeholder -->
+            <div class="video_placeholder">&#9654;</div>
+        <!-- END BLOCK: poster_placeholder -->
+        <div class="video_play">&#9654;</div>
+        <!-- START BLOCK: duration -->
+            <span class="video_duration">{duration_text}</span>
+        <!-- END BLOCK: duration -->
+    </div>
+    <div class="video_name">{name}</div>
+    <div class="video_size">{size_text}</div>
+    <!-- Описание видео (если задано) -->
+    <!-- START BLOCK: description -->
+        <div class="photo_desc">{description}</div>
+    <!-- END BLOCK: description -->
+    <!-- Теги видео (если заданы) -->
+    <!-- START BLOCK: tags -->
+        <div class="photo_tags">{tags_text}</div>
+    <!-- END BLOCK: tags -->
+</div>

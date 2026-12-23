@@ -1,18 +1,29 @@
+import json
 import os
+import re
+import shutil
 import subprocess
 from Exceptions import *
 from common import *
 
 
 class Sync():
-    # Storage synchronisation by one Unison over SSH (two equal peers),
-    # according to the order: local actualize, Unison, local actualize,
-    # Unison. Excludes local derivative files from synchronisation.
-    # 13.7, 13.8: users.json is synchronised now, audit.log is local
-    LOCAL_EXCLUDES = ['Path tree.json',
-                      'Path blob/metadata.json',
-                      'Path .cache',
-                      'Path audit.log']
+    # 13.7, 13.8: синхронизация хранилища по rsync через SSH.
+    # Роль задаётся в configs/photoalbum.conf, секция "sync":
+    #   "role": "server" (по умолчанию) - сервер: синхронизировать не с
+    #           чем, кнопки «Синхронизировать» нет;
+    #   "role": "client" - клиент: забирает хранилище с сервера и
+    #           отправляет на сервер то, чего там ещё нет.
+    # Сервер - источник правды: при получении локальные файлы
+    # приводятся к серверу (лишние удаляются), при отправке на сервер
+    # попадают только отсутствующие там файлы.
+    ROLES = ('server', 'client')
+    # Не синхронизируются: локальные производные и служебные файлы
+    COMMON_EXCLUDES = ['.cache', '.tmp', 'archives', 'audit.log',
+                       'tree.json', 'blob_photo/metadata.json',
+                       'blob_video/metadata.json']
+    # Постеры видео делает сервер: клиенту они нужны, обратно не шлём
+    PUSH_EXCLUDES = ['posters']
 
     def __init__(s, pa):
         s.pa = pa
@@ -26,102 +37,354 @@ class Sync():
             conf = {}
         return conf
 
-    def buildCommand(s, conf=None):
+    def role(s, conf=None):
         if conf is None:
             conf = s.syncConf()
-        host = str(conf.get('host', '')).strip()
-        user = str(conf.get('user', '')).strip()
-        remotePath = str(conf.get('storagePath', '')).strip()
-        sshKey = str(conf.get('sshKey', '')).strip()
-        if not host or not remotePath:
-            raise SyncError("Синхронизация не настроена: укажите sync.host и "
-                            "sync.storagePath в configs/photoalbum.conf")
-        authority = "%s@%s" % (user, host) if user else host
-        if remotePath.startswith('/'):
-            remote = "ssh://%s//%s" % (authority, remotePath.strip('/'))
-        else:
-            remote = "ssh://%s/%s" % (authority, remotePath)
-        local = s.albums.storageDir()
-        cmd = ['unison', local, remote, '-batch', '-auto', '-times']
-        excludes = list(Sync.LOCAL_EXCLUDES)
-        for item in (conf.get('excludes') or []):
-            item = str(item).strip()
-            if item and item not in excludes:
-                excludes.append(item)
-        for item in excludes:
-            cmd += ['-ignore', item]
-        if sshKey:
-            cmd += ['-sshcmd', 'ssh -i %s' % sshKey]
-        return cmd
+        role = str(conf.get('role', 'server') or 'server').strip().lower()
+        if role not in Sync.ROLES:
+            return 'server'
+        return role
 
-    def checkConfig(s):
-        conf = s.syncConf()
-        host = str(conf.get('host', '')).strip()
-        remotePath = str(conf.get('storagePath', '')).strip()
-        if not host or not remotePath:
-            raise SyncError("Синхронизация не настроена: укажите sync.host и "
-                            "sync.storagePath в configs/photoalbum.conf")
+    def isClient(s):
+        return s.role() == 'client'
+
+    def includeVideo(s, conf=None):
+        if conf is None:
+            conf = s.syncConf()
+        value = conf.get('includeVideo', True)
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in ('1', 'true', 'yes', 'on',
+                                              'да')
+
+    def localPath(s, conf=None):
+        if conf is None:
+            conf = s.syncConf()
+        value = str(conf.get('localPath', '') or '').strip()
+        if not value:
+            return s.albums.storageDir()
+        if not os.path.isabs(value):
+            value = os.path.join(s.albums.storageDir(), value)
+        return os.path.abspath(value)
+
+    def remoteAuthority(s, conf):
+        host = str(conf.get('host', '') or '').strip()
+        user = str(conf.get('user', '') or '').strip()
+        return "%s@%s" % (user, host) if user else host
+
+    def checkConfig(s, conf=None):
+        if conf is None:
+            conf = s.syncConf()
+        host = str(conf.get('host', '') or '').strip()
+        remotePath = str(conf.get('storagePath', '') or '').strip()
+        missing = []
+        if not host:
+            missing.append('sync.host')
+        if not remotePath:
+            missing.append('sync.storagePath')
+        if missing:
+            raise SyncError(
+                "sync is not configured: set %s in configs/photoalbum.conf"
+                % ', '.join(missing))
         return conf
 
+    def configured(s):
+        try:
+            s.checkConfig()
+            return True
+        except SyncError:
+            return False
+
+    def statePath(s):
+        return os.path.join(s.albums.cacheDirPath(), 'sync.json')
+
+    def readState(s):
+        try:
+            with open(s.statePath(), 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def writeState(s, lastSync):
+        try:
+            os.makedirs(s.albums.cacheDirPath(), exist_ok=True)
+            with open(s.statePath(), 'w', encoding='utf-8') as f:
+                json.dump({'lastSync': lastSync}, f)
+        except OSError as e:
+            s.log.err("can't write sync state: %s" % e)
+
+
+    def info(s):
+        conf = s.syncConf()
+        return {'role': s.role(conf),
+                'configured': s.configured(),
+                'host': str(conf.get('host', '') or '').strip(),
+                'user': str(conf.get('user', '') or '').strip(),
+                'storagePath': str(conf.get('storagePath', '') or '').strip(),
+                'localPath': s.localPath(conf),
+                'includeVideo': s.includeVideo(conf)}
+
+    def excludes(s, conf, push=False):
+        items = list(Sync.COMMON_EXCLUDES)
+        if push:
+            items += Sync.PUSH_EXCLUDES
+        if not s.includeVideo(conf):
+            items.append('blob_video')
+        for item in (conf.get('excludes') or []):
+            item = str(item).strip()
+            if item and item not in items:
+                items.append(item)
+        return items
+
+    def sshArgs(s, conf):
+        args = ['ssh', '-o', 'BatchMode=yes',
+                '-o', 'StrictHostKeyChecking=accept-new']
+        port = str(conf.get('port', '') or '').strip()
+        if port:
+            args += ['-p', port]
+        key = str(conf.get('sshKey', '') or '').strip()
+        if key:
+            args += ['-i', os.path.expanduser(key)]
+        return args
+
+    def rsyncBinary(s):
+        found = shutil.which('rsync')
+        if not found:
+            raise SyncError("rsync is not installed (needed for sync)")
+        return found
+
+    def buildCommand(s, conf, push=False):
+        # push=True: локальное -> сервер (только новые локальные файлы,
+        #   список передаётся в --files-from); push=False: сервер ->
+        #   локальное (лишнее локально удаляется)
+        rsync = s.rsyncBinary()
+        remote = "%s:%s/" % (s.remoteAuthority(conf),
+                             str(conf.get('storagePath', '')).rstrip('/'))
+        local = s.localPath(conf).rstrip('/') + '/'
+        if push:
+            src, dst = local, remote
+        else:
+            src, dst = remote, local
+        cmd = [rsync, '-a', '--no-inc-recursive', '--info=progress2',
+               '--stats', '-e', ' '.join(s.sshArgs(conf))]
+        if push:
+            cmd += ['--ignore-existing']
+        else:
+            cmd += ['--delete']
+        for item in s.excludes(conf, push=push):
+            cmd += ['--exclude=%s' % item]
+        cmd += [src, dst]
+        return cmd
+
+    def excludedRel(s, rel, excludes):
+        # rel - путь внутри хранилища через '/'
+        parts = rel.split('/')
+        for item in excludes:
+            item = item.strip('/')
+            if rel == item or rel.startswith(item + '/'):
+                return True
+            if len(parts) > 1 and parts[0] == item:
+                return True
+        return False
+
+    def pushList(s, conf, since):
+        # 13.7: на сервер уходит только то, что появилось или
+        # изменилось на клиенте после прошлой синхронизации
+        local = s.localPath(conf)
+        excludes = s.excludes(conf, push=True)
+        rows = []
+        if not os.path.isdir(local):
+            return rows
+        for root, dirs, files in os.walk(local):
+            dirs[:] = [d for d in dirs if d != '.git']
+            for name in files:
+                path = os.path.join(root, name)
+                rel = os.path.relpath(path, local).replace(os.sep, '/')
+                if s.excludedRel(rel, excludes):
+                    continue
+                try:
+                    mtime = os.lstat(path).st_mtime
+                except OSError:
+                    continue
+                if mtime <= since:
+                    continue
+                rows.append(rel)
+        rows.sort()
+        return rows
+
     def run(s, progress=None):
-        conf = s.checkConfig()
-        cmd = s.buildCommand(conf)
+        conf = s.syncConf()
+        if s.role(conf) != 'client':
+            raise SyncError(
+                "sync is disabled for the server role: set "
+                "\"role\": \"client\" in the \"sync\" section of "
+                "configs/photoalbum.conf")
+        conf = s.checkConfig(conf)
+        local = s.localPath(conf)
+        os.makedirs(local, exist_ok=True)
         if progress:
+            progress.reset()
             progress.setMessage("Актуализация перед синхронизацией")
         s.albums.actualize(progress)
-        run1 = s.runUnison(cmd, progress)
+        state = s.readState()
+        since = state.get('lastSync')
+        push = {'files': 0, 'bytes': 0, 'deleted': 0}
+        if since:
+            # 13.7: сервер - источник правды; наверх отправляем только
+            # то, что на клиенте появилось после прошлой синхронизации
+            filesFrom = s.pushList(conf, since)
+            if filesFrom:
+                push = s.runPhase("Отправка на сервер", conf,
+                                  push=True, progress=progress,
+                                  filesFrom=filesFrom)
+            elif progress:
+                progress.setMessage("Отправка на сервер: нечего "
+                                    "отправлять")
+        elif progress:
+            progress.setMessage("Первая синхронизация: только "
+                                "получение с сервера")
+        pull = s.runPhase("Получение с сервера", conf, push=False,
+                          progress=progress)
+        s.writeState(now())
         if progress:
+            progress.reset()
             progress.setMessage("Актуализация после синхронизации")
         s.albums.actualize(progress)
-        run2 = s.runUnison(cmd, progress)
-        result = {'copied': run1['copied'] + run2['copied'],
-                  'deleted': run1['deleted'] + run2['deleted'],
-                  'conflicts': run1['conflicts'] + run2['conflicts'],
-                  'runs': 2}
+        result = {
+            'downloadedFiles': pull['files'],
+            'downloadedBytes': pull['bytes'],
+            'uploadedFiles': push['files'],
+            'uploadedBytes': push['bytes'],
+            'deleted': pull['deleted'],
+            'copied': pull['files'] + push['files'],
+            'runs': 2,
+            'host': str(conf.get('host', '')),
+            'localPath': local,
+            'storagePath': str(conf.get('storagePath', ''))}
         if progress:
             progress.setMessage(
-                "Синхронизация завершена: перенесено %d, удалено %d, "
-                "конфликтов %d" % (result['copied'], result['deleted'],
-                                   len(result['conflicts'])))
+                "Синхронизация завершена: получено %d файлов (%s), "
+                "отправлено %d файлов (%s), удалено локально %d" % (
+                    result['downloadedFiles'],
+                    humanSize(result['downloadedBytes']),
+                    result['uploadedFiles'],
+                    humanSize(result['uploadedBytes']),
+                    result['deleted']))
         return result
 
-    def runUnison(s, cmd, progress=None):
-        result = {'copied': 0, 'deleted': 0, 'conflicts': [], 'lines': 0}
+    def runPhase(s, label, conf, push=False, progress=None,
+                 filesFrom=None):
+        # Одна фаза rsync: разбираем --info=progress2 и --stats
+        cmd = s.buildCommand(conf, push=push)
+        if filesFrom is not None:
+            cmd.append('--files-from=-')
+        s.log.info("sync %s: %s" % (label, ' '.join(cmd)))
         if progress:
-            progress.setMessage("Unison")
+            progress.reset()
+            progress.setMessage("%s: подготовка..." % label)
+        state = {'percent': 0, 'total': 0, 'done': 0, 'files': 0,
+                 'speed': '', 'eta': ''}
+        stats = {'files': 0, 'bytes': 0, 'deleted': 0, 'total': 0,
+                 'lines': [], 'rc': 0}
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True,
-                                    errors='replace')
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                stdin=(subprocess.PIPE if filesFrom is not None
+                       else subprocess.DEVNULL),
+                text=True, errors='replace')
         except OSError as e:
-            raise SyncError("не удалось запустить unison: %s" % e)
-        for line in proc.stdout:
-            line = line.rstrip()
+            raise SyncError("can't start rsync: %s" % e)
+        if filesFrom is not None:
+            try:
+                proc.stdin.write('\n'.join(filesFrom) + '\n')
+                proc.stdin.close()
+            except OSError as e:
+                s.log.err("can't send file list to rsync: %s" % e)
+        for raw in proc.stdout:
+            line = raw.rstrip('\r\n')
             if not line.strip():
                 continue
-            result['lines'] += 1
-            if progress:
-                progress.step()
-            low = line.strip().lower()
-            if 'conflict' in low:
-                result['conflicts'].append(line.strip())
-            if (low.startswith('deleted') or low.startswith('deleting') or
-                    low.startswith('removed')):
-                result['deleted'] += 1
-            elif low.startswith(('copied', 'new file', 'new dir', 'renamed',
-                                 'updated', 'props changed')):
-                result['copied'] += 1
-            elif '---->' in line or '<----' in line:
-                result['copied'] += 1
-            if progress and ('---->' in line or '<----' in line or
-                             'conflict' in low):
-                progress.setMessage(line.strip()[:200])
+            stats['lines'].append(line)
+            if len(stats['lines']) > 200:
+                del stats['lines'][:100]
+            if s.parseProgress(line, state):
+                s.updateProgress(label, state, progress)
+                continue
+            s.parseStat(line, stats)
+            if progress and ('Number of' in line or 'Total' in line):
+                progress.setMessage("%s: %s" % (label, line.strip()))
         rc = proc.wait()
-        s.log.info("unison finished: code %d, lines %d, copied %d, "
-                   "deleted %d, conflicts %d" % (
-                       rc, result['lines'], result['copied'],
-                       result['deleted'],
-                   len(result['conflicts'])))
+        stats['rc'] = rc
         if rc != 0:
-            raise SyncError("Unison завершился с кодом %d" % rc)
-        return result
+            tail = '; '.join(stats['lines'][-3:])
+            raise SyncError("rsync (%s) exited with code %d: %s" % (
+                label, rc, tail))
+        if progress:
+            progress.setMessage(
+                "%s: готово — файлов %d (%s), удалено %d" % (
+                    label, stats['files'], humanSize(stats['bytes']),
+                    stats['deleted']))
+        s.log.info("sync %s done: files %d, bytes %d, deleted %d" % (
+            label, stats['files'], stats['bytes'], stats['deleted']))
+        return stats
+
+    def parseProgress(s, line, state):
+        # Строка rsync --info=progress2:
+        # "  1,234,567  42%   12.34MB/s    0:01:23 (xfr#12, to-chk=34/128)"
+        if '%' not in line or 'B/s' not in line:
+            return False
+        m = re.search(r'(\d+)%', line)
+        if not m:
+            return False
+        state['percent'] = int(m.group(1))
+        m = re.search(r'to-chk=(\d+)/(\d+)', line)
+        if m:
+            left = int(m.group(1))
+            total = int(m.group(2))
+            state['total'] = total
+            state['done'] = max(0, total - left)
+        m = re.search(r'\(xfr#(\d+)', line)
+        if m:
+            state['files'] = int(m.group(1))
+        m = re.search(r'([\d.]+[kMG]?B/s)', line)
+        state['speed'] = m.group(1) if m else ''
+        m = re.search(r'(\d+:\d+:\d+)\s*\(', line)
+        state['eta'] = m.group(1) if m else ''
+        return True
+
+    def updateProgress(s, label, state, progress):
+        if not progress:
+            return
+        if state['total']:
+            progress.setTotal(state['total'])
+        if state['done']:
+            progress.setCurrent(state['done'])
+        parts = ["%s: %d%%" % (label, state['percent'])]
+        if state['total']:
+            parts.append("файлов %d из %d" % (state['done'], state['total']))
+        if state['files']:
+            parts.append("передано %d" % state['files'])
+        if state['speed']:
+            parts.append(state['speed'])
+        if state['eta']:
+            parts.append("осталось %s" % state['eta'])
+        progress.setMessage(', '.join(parts))
+
+    def parseStat(s, line, stats):
+        # Итоги rsync --stats: числа могут быть с разделителями тысяч
+        # ("59,171 bytes")
+        text = line.strip()
+        try:
+            raw = text.split(':', 1)[1].strip().split()[0]
+            value = int(raw.replace(',', '').replace('.', ''))
+        except (ValueError, IndexError):
+            return
+        if text.startswith('Number of regular files transferred:'):
+            stats['files'] = value
+        elif text.startswith('Number of deleted files:'):
+            stats['deleted'] = value
+        elif text.startswith('Total transferred file size:'):
+            stats['bytes'] = value
+        elif text.startswith('Number of files:'):
+            stats['total'] = value

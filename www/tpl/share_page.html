@@ -8,9 +8,10 @@
        parent_nav       - переход на родительский уровень
        folders_section  - подпапки (folder_row повторяется)
        photos_section   - фотографии (photo_row повторяется)
-       empty            - в папке нет ни фото, ни подпапок
-     Строки списков приходят из w_folder_card_share.html и
-     w_photo_tile.html.
+       videos_section   - видео (video_row повторяется)
+       empty            - в папке нет ни фото, ни видео, ни подпапок
+     Строки списков приходят из w_folder_card_share.html,
+     w_photo_tile.html и w_video_tile.html.
      Подставляется в: www/share.html (элемент #shareContent, Share.js).
      ============================================================ -->
 
@@ -41,8 +42,22 @@
                     <!-- END BLOCK: tag -->
                 </div>
             <!-- END BLOCK: tags -->
-            <div class="folder_meta">{photos_count} фото</div>
+            <div class="folder_meta">{photos_count}</div>
         </div>
+        <!-- Кнопки экспорта по ссылке (20.5.1) и галочка
+             «с подпапками» (по умолчанию включена) -->
+        <div class="toolbar archive_toolbar">
+            <a class="btn btn_small"
+               onclick="sharePage.downloadArchive('photos')">
+            Скачать фото</a>
+            <a class="btn btn_small"
+               onclick="sharePage.downloadArchive('videos')">
+            Скачать видео</a>
+            <label class="check_label">
+                <input type="checkbox" id="download_subfolders" checked>
+                с подпапками</label>
+        </div>
+        <div id="archive_status" style="display: none"></div>
         <!-- Ссылка «Наверх» (если это не корень расшаренной папки) -->
         <!-- START BLOCK: parent_nav -->
             <div class="album_list">
@@ -58,7 +73,7 @@
         <!-- END BLOCK: parent_nav -->
         <!-- Подпапки -->
         <!-- START BLOCK: folders_section -->
-            <div class="section_title">Подпапки</div>
+            <div class="section_title">Папки</div>
             <div class="album_list">
                 <!-- START BLOCK: folder_row -->
                     {html}
@@ -74,9 +89,19 @@
                 <!-- END BLOCK: photo_row -->
             </div>
         <!-- END BLOCK: photos_section -->
+        <!-- Видео (20.4.1) -->
+        <!-- START BLOCK: videos_section -->
+            <div class="section_title">Видео</div>
+            <div class="photo_grid video_grid" id="video_grid">
+                <!-- START BLOCK: video_row -->
+                    {html}
+                <!-- END BLOCK: video_row -->
+            </div>
+        <!-- END BLOCK: videos_section -->
         <!-- Пустая папка -->
         <!-- START BLOCK: empty -->
-            <div class="empty_note">В этой папке нет фотографий и подпапок</div>
+            <div class="empty_note">В этой папке нет фотографий, видео
+                и подпапок</div>
         <!-- END BLOCK: empty -->
     </div>
 <!-- END BLOCK: page -->

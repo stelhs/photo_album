@@ -1,0 +1,27 @@
+<!-- ============================================================
+     Панель загрузки медиафайлов (Uploader.js): заголовок, полоса
+     прогресса, статус, ошибка и одна кнопка - «Отмена» во время
+     загрузки (прерывает её) либо «Закрыть» после окончания.
+     Метки: title, percent, status, error, error_class.
+     Блоки: cancel_btn, close_btn.
+     Подставляется в: www/js/Uploader.js (элемент #upload_panel в body).
+     ============================================================ -->
+<div class="upload_box">
+    <div class="upload_title">{title}</div>
+    <div class="progress_outer visible" id="upload_progress_outer">
+        <div class="progress_inner" id="upload_progress_inner"
+             style="width: {percent}%"></div>
+    </div>
+    <div class="upload_status" id="upload_status">{status}</div>
+    <div class="{error_class}" id="upload_error">{error}</div>
+    <div class="toolbar">
+        <!-- START BLOCK: cancel_btn -->
+            <a class="btn btn_small btn_red" id="upload_cancel_btn"
+               onclick="ui.uploader.cancel()">Отмена</a>
+        <!-- END BLOCK: cancel_btn -->
+        <!-- START BLOCK: close_btn -->
+            <a class="btn btn_small btn_gray" id="upload_close_btn"
+               onclick="ui.uploader.closePanel()">Закрыть</a>
+        <!-- END BLOCK: close_btn -->
+    </div>
+</div>

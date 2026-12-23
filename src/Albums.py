@@ -1,5 +1,6 @@
 import os
 import re
+import hmac
 import shutil
 import uuid
 import json
@@ -35,8 +36,11 @@ class Albums():
         s.warnings = []
         s.blobs = Albums.Blobs(s)
         s.tree = Albums.Tree(s)
+        s.migration = s.migrateBlobDir()
         s.ensureDirs()
+        s.cleanupTmp()
         s.actualize()
+        s.saveStatsSnapshot()
 
     # ----- paths -----
 
@@ -47,8 +51,53 @@ class Albums():
         # albums tree
         return "%s/albums" % s.storageDir()
 
-    def blobDirPath(s):
+    def _storageSubPath(s, key, default):
+        # Relative paths are counted from storageDir, an absolute path is
+        # allowed too and is reported to the log (4.2.3)
+        value = confStr(s.conf.photoalbum, key, default) or default
+        if os.path.isabs(value):
+            absPath = os.path.abspath(value)
+            if not absPath.startswith(s.storageDir() + os.sep):
+                logged = getattr(s, '_loggedPaths', None)
+                if logged is None:
+                    logged = set()
+                    s._loggedPaths = logged
+                if key not in logged:
+                    logged.add(key)
+                    s.log.info("конфигурация %s вне storage: %s" % (
+                        key, absPath))
+            return absPath
+        norm = os.path.normpath(value).lstrip('/')
+        if norm == '..' or norm.startswith('../'):
+            norm = default
+        return "%s/%s" % (s.storageDir(), norm)
+
+    def blobPhotoDirPath(s):
+        return s._storageSubPath('photoBlobDir', 'blob_photo')
+
+    def blobVideoDirPath(s):
+        return s._storageSubPath('videoBlobDir', 'blob_video')
+
+    def blobDirPath(s, kind='photo'):
+        # 4.2.4: blobDirPath() without arguments is the photo directory
+        if str(kind) == 'video':
+            return s.blobVideoDirPath()
+        return s.blobPhotoDirPath()
+
+    def blobPath(s, hash, ext, kind='photo'):
+        return "%s/%s.%s" % (s.blobDirPath(kind), hash, ext)
+
+    def archivesDirPath(s):
+        return s._storageSubPath('archivesDir', 'archives')
+
+    def postersDirPath(s):
+        return s._storageSubPath('postersDir', 'posters')
+
+    def legacyBlobDirPath(s):
         return "%s/blob" % s.storageDir()
+
+    def tmpDirPath(s):
+        return "%s/.tmp" % s.storageDir()
 
     def cacheDirPath(s):
         return "%s/.cache" % s.storageDir()
@@ -59,21 +108,30 @@ class Albums():
     def conflictsDirPath(s):
         return "%s/conflicts" % s.cacheDirPath()
 
+    def quarantineDirPath(s):
+        return "%s/quarantine" % s.cacheDirPath()
+
+    def linkMapPath(s):
+        return "%s/linkmap.json" % s.cacheDirPath()
+
+    def statsPath(s):
+        return "%s/stats.json" % s.cacheDirPath()
+
     def treeFilePath(s):
         return "%s/tree.json" % s.storageDir()
 
     def ensureDirs(s):
-        paths = [s.dirPath(), s.blobDirPath(), s.thumbsDirPath(),
-                 s.conflictsDirPath()]
+        paths = [s.dirPath(), s.blobPhotoDirPath(), s.blobVideoDirPath(),
+                 s.archivesDirPath(), s.postersDirPath(), s.tmpDirPath(),
+                 s.thumbsDirPath(), s.conflictsDirPath(),
+                 s.quarantineDirPath()]
         for path in paths:
             os.makedirs(path, exist_ok=True)
 
     @staticmethod
     def writeJson(path, data):
         content = json.dumps(data, indent=4, ensure_ascii=False)
-        tmpName = "%s.tmp.%d" % (path, os.getpid())
-        filePutContent(tmpName, content)
-        os.replace(tmpName, path)
+        filePutAtomic(path, content)
 
     def _readJson(s, path, renameBroken=True):
         if not os.path.isfile(path):
@@ -88,6 +146,94 @@ class Albums():
                 except OSError:
                     pass
             return None
+
+    # ----- storage migration and temporary files -----
+
+    def migrateBlobDir(s):
+        # 4.5: automatic blob/ -> blob_photo/ migration, idempotent
+        legacy = s.legacyBlobDirPath()
+        target = s.blobPhotoDirPath()
+        result = {'blobFiles': 0, 'refs': 0, 'from': legacy, 'to': target,
+                  'performed': False}
+        if not os.path.isdir(legacy):
+            return result
+        moved = 0
+        if not os.path.exists(target):
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                os.rename(legacy, target)
+                moved = len([n for n in os.listdir(target)
+                             if not n.endswith('.json')])
+            except OSError as e:
+                s.log.info("can't rename %s -> %s: %s" % (
+                    legacy, target, e))
+                os.makedirs(target, exist_ok=True)
+                moved = s._moveLegacyFiles(legacy, target)
+        else:
+            moved = s._moveLegacyFiles(legacy, target)
+        try:
+            if os.path.isdir(legacy) and not os.listdir(legacy):
+                os.rmdir(legacy)
+        except OSError as e:
+            s.log.info("can't remove legacy dir %s: %s" % (legacy, e))
+        if moved:
+            s.log.info("migrated %d blob files: %s -> %s" % (
+                moved, legacy, target))
+        result['blobFiles'] = moved
+        result['performed'] = True
+        return result
+
+    def _moveLegacyFiles(s, legacy, target):
+        moved = 0
+        try:
+            names = sorted(os.listdir(legacy))
+        except OSError:
+            return 0
+        for name in names:
+            src = "%s/%s" % (legacy, name)
+            dest = "%s/%s" % (target, name)
+            try:
+                if not os.path.isfile(src) or os.path.islink(src):
+                    continue
+            except OSError:
+                continue
+            if os.path.exists(dest):
+                # duplicate: blob_photo/ copy is kept (4.5.2)
+                try:
+                    os.remove(src)
+                except OSError as e:
+                    s.log.info("can't remove duplicate %s: %s" % (src, e))
+                continue
+            try:
+                shutil.move(src, dest)
+                moved += 1
+            except Exception as e:
+                s.log.err("can't move %s -> %s: %s" % (src, dest, e))
+        return moved
+
+    def cleanupTmp(s, maxAge=0):
+        # 22.6.1: temporary upload files are removed on start and
+        # during actualization (only stale ones there)
+        directory = s.tmpDirPath()
+        removed = 0
+        if not os.path.isdir(directory):
+            return 0
+        border = now() - maxAge
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            return 0
+        for entry in entries:
+            try:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                if maxAge and entry.stat().st_mtime > border:
+                    continue
+                os.remove(entry.path)
+                removed += 1
+            except OSError as e:
+                s.log.info("can't remove tmp %s: %s" % (entry.path, e))
+        return removed
 
     # ----- naming helpers -----
 
@@ -243,9 +389,13 @@ class Albums():
         # 8.5: first visible photo; if there is no visible photo in the
         # folder, the cover of the first visible subfolder (by name),
         # recursively to the first visible photo.
-        for linkName in sorted(folder.links.keys()):
-            if access.photoVisible(folder, linkName):
-                return s.photoDict(folder, linkName)['thumb']
+        for kind in ('photo', 'video'):
+            for linkName in sorted(folder.links.keys()):
+                blobName = folder.links.get(linkName) or ''
+                if s.blobs.kindOfBlob(blobName) != kind:
+                    continue
+                if access.photoVisible(folder, linkName):
+                    return s.photoDict(folder, linkName)['thumb']
         for child in s.childFolders(folder.path()):
             if access.visible(child):
                 cover = s.folderCover(child, access)
@@ -296,26 +446,42 @@ class Albums():
         warnings = []
         with s.lock:
             s.ensureDirs()
+            s._keepHashes = {'photo': set(), 'video': set()}
             if progress:
                 progress.setMessage("Сканирование albums")
-            s.blobs.scanPhysical()
+            s.blobs.scanPhysical('photo')
+            s.blobs.scanPhysical('video')
             folders = {}
             s._scanDir(s.dirPath(), None, progress, warnings, folders)
             s.folders = folders
             s.blobs.resolveConflicts(warnCb=warnings.append)
-            used = set()
+            used = {'photo': set(), 'video': set()}
             for folder in folders.values():
                 for blobName in folder.links.values():
-                    used.add(blobName.split('.')[0])
-            s.blobs.cleanupOrphans(used, warnCb=warnings.append)
-            s.blobs.recalcMetadataFile()
+                    kind = s.blobs.kindOfBlob(blobName)
+                    used[kind].add(blobName.split('.')[0])
+            # 22.11: блобы, на которые ссылаются даже повреждённые
+            # симлинки, сиротами не считаются
+            for kind in ('photo', 'video'):
+                used[kind] |= s._keepHashes.get(kind, set())
+            s.blobs.cleanupOrphans(used['photo'], used['video'],
+                                   warnCb=warnings.append)
+            s.blobs.recalcMetadataFile('photo')
+            s.blobs.recalcMetadataFile('video')
             s.tree.load()
             s.tree.rebuild(folders)
+            s.cleanupTmp(3600)
+            s.saveLinkMap()
+            s.saveStatsSnapshot()
             s.warnings = warnings
             for warning in warnings:
                 s.log.info("actualize: %s" % warning)
             s.log.info("actualize: %d folders, %d blobs, %d warnings" % (
-                       len(folders), len(s.blobs.physical), len(warnings)))
+                       len(folders),
+                       len(s.blobs.physical) + len(s.blobs.physicalVideo),
+                       len(warnings)))
+            if s.migration and s.migration.get('performed'):
+                s.log.info("storage migration: %s" % s.migration)
             if progress:
                 progress.setMessage("Актуализация завершена: папок %d, "
                                     "предупреждений %d" % (
@@ -323,8 +489,10 @@ class Albums():
         return warnings
 
     def _linkTargetBlobName(s, dirAbs, linkPath):
-        # A link belongs to storage only if its target is a blob file
-        # inside blob/ with a valid blob name (hash + allowed extension).
+        # 4.3.3: ссылка относится к хранилищу, если её цель - файл блоба
+        # с допустимым именем. Путь к каталогу блобов может быть устаревшим
+        # (старая папка blob/ после миграции или перенос папки на другой
+        # уровень вложенности): такие ссылки чинятся при актуализации.
         try:
             target = os.readlink(linkPath)
         except OSError:
@@ -333,13 +501,24 @@ class Albums():
             absTarget = os.path.normpath(target)
         else:
             absTarget = os.path.normpath(os.path.join(dirAbs, target))
-        if os.path.dirname(absTarget) != os.path.normpath(s.blobDirPath()):
-            return None
         blobName = os.path.basename(absTarget)
         row = Albums.Blobs.BLOB_RE.match(blobName)
-        if not row or row.group(2) not in Albums.Blobs.IMAGE_EXTS:
+        if not row:
             return None
-        return blobName
+        exts = Albums.Blobs.IMAGE_EXTS | Albums.Blobs.VIDEO_EXTS
+        if row.group(2) not in exts:
+            return None
+        kind = s.blobs.kindOfBlob(blobName)
+        targetDir = os.path.dirname(absTarget)
+        place = 'broken'
+        if targetDir == os.path.normpath(s.blobDirPath(kind)):
+            place = 'ok'
+        elif targetDir == os.path.normpath(s.legacyBlobDirPath()):
+            place = 'legacy'
+        return {'blobName': blobName, 'kind': kind,
+                'legacy': place == 'legacy', 'place': place,
+                'target': target}
+
 
     def _createSymlink(s, folderAbs, linkName, blobName, warnings=None):
         linkPath = "%s/%s" % (folderAbs, linkName)
@@ -347,71 +526,162 @@ class Albums():
             if warnings is not None:
                 warnings.append("файл %s уже существует" % linkPath)
             return False
-        target = os.path.relpath(s.blobs.blobPath(blobName), folderAbs)
+        return s._replaceSymlink(folderAbs, linkName, blobName, warnings)
+
+    def _replaceSymlink(s, folderAbs, linkName, blobName, warnings=None):
+        # 22.4.1: the link is created atomically: a temporary symlink is
+        # made and renamed over the final name
+        linkPath = "%s/%s" % (folderAbs, linkName)
+        kind = s.blobs.kindOfBlob(blobName)
+        target = os.path.relpath(s.blobs.blobPath(blobName, kind=kind),
+                                 folderAbs)
+        tmpPath = "%s/.%s.link.%d_%d" % (folderAbs, linkName, os.getpid(),
+                                         threading.get_ident())
         try:
-            os.symlink(target, linkPath)
+            os.symlink(target, tmpPath)
+            os.replace(tmpPath, linkPath)
         except OSError as e:
+            try:
+                if os.path.lexists(tmpPath):
+                    os.remove(tmpPath)
+            except OSError:
+                pass
             if warnings is not None:
-                warnings.append("не удалось создать ссылку %s: %s" % (
+                warnings.append("can't create link %s: %s" % (
                                 linkPath, e))
             return False
         return True
+
+    def _keepHash(s, kind, hash):
+        # 22.11: блобы, на которые ссылаются даже повреждённые симлинки,
+        # не считаются сиротами и не удаляются
+        keep = getattr(s, '_keepHashes', None)
+        if keep is None:
+            keep = {'photo': set(), 'video': set()}
+            s._keepHashes = keep
+        if kind in keep:
+            keep[kind].add(hash)
+
 
     def _scanDir(s, currentAbs, parentNewRel, progress, warnings, folders):
         isRoot = parentNewRel is None
         if isRoot:
             parentNewRel = ''
+        # 4.5.4: метаданные читаются и папка переименовывается до обхода
+        # содержимого, чтобы предупреждения показывали её итоговый путь
+        meta = None
+        name = os.path.basename(currentAbs)
+        if not isRoot:
+            metaPath = "%s/metadata.json" % currentAbs
+            meta = s._readJson(metaPath)
+            if not isinstance(meta, dict):
+                meta = None
+            if meta is not None:
+                dirName = os.path.basename(currentAbs)
+                if meta.get('name') is not None:
+                    name = str(meta.get('name'))
+                else:
+                    name = dirName
+                name = name.strip() or dirName
+                desired = Albums.titleToDirName(name)
+                if desired != dirName:
+                    newName = s.uniqueDirName(os.path.dirname(currentAbs),
+                                              name)
+                    newAbs = "%s/%s" % (os.path.dirname(currentAbs),
+                                        newName)
+                    try:
+                        os.replace(currentAbs, newAbs)
+                        currentAbs = newAbs
+                    except OSError as e:
+                        warnings.append("не удалось переименовать папку "
+                                        "%s в %s: %s" % (
+                                            dirName, newName, e))
+        newDirName = os.path.basename(currentAbs)
+        if isRoot:
+            newRel = ''
+            relPath = '/'
+        else:
+            newRel = ("%s/%s" % (parentNewRel, newDirName)
+                      if parentNewRel else newDirName)
+            relPath = newRel
         if progress:
-            progress.setMessage("Сканирование /%s" % parentNewRel)
+            progress.setMessage("Сканирование /%s" % relPath)
         try:
             entries = sorted(os.scandir(currentAbs), key=lambda e: e.name)
         except OSError as e:
-            warnings.append("не удалось прочитать папку %s: %s" % (
-                            currentAbs, e))
+            warnings.append("не удалось прочитать папку /%s: %s" % (
+                            relPath, e))
             return
         links = {}
         subdirs = []
         for entry in entries:
-            name = entry.name
-            if name == 'metadata.json':
+            entryName = entry.name
+            if entryName == 'metadata.json':
                 continue
-            if name.startswith('metadata.json.conflict'):
+            if entryName.startswith('metadata.json.conflict'):
                 warnings.append("конфликт метаданных папки /%s: %s "
                                 "(требуется ручное решение)" % (
-                                    parentNewRel or '/', name))
+                                    relPath, entryName))
                 continue
-            path = "%s/%s" % (currentAbs, name)
+            path = "%s/%s" % (currentAbs, entryName)
             if entry.is_symlink():
-                blobName = s._linkTargetBlobName(currentAbs, path)
-                if blobName is None:
-                    warnings.append("ссылка %s в папке /%s: цель вне "
-                                    "blob/ или недопустимое имя блоба" % (
-                                        name, parentNewRel or '/'))
+                target = s._linkTargetBlobName(currentAbs, path)
+                if target is None:
+                    try:
+                        rawTarget = os.readlink(path)
+                    except OSError:
+                        rawTarget = ''
+                    warnings.append(
+                        "симлинк %s в папке /%s повреждён: цель «%s» "
+                        "не является файлом блоба" % (
+                            entryName, relPath, rawTarget))
                     continue
-                if not s.blobs.exists(blobName.split('.')[0]):
-                    warnings.append("ссылка %s в папке /%s: блоб %s "
-                                    "отсутствует, ожидает синхронизации" % (
-                                        name, parentNewRel or '/', blobName))
-                links[name] = blobName
+                blobName = target['blobName']
+                hash = blobName.split('.')[0]
+                s._keepHash(target['kind'], hash)
+                exists = s.blobs.exists(hash, kind=target['kind'])
+                if target['place'] == 'ok':
+                    if not exists:
+                        warnings.append(
+                            "симлинк %s в папке /%s: файл блоба %s "
+                            "отсутствует, ожидает синхронизации" % (
+                                entryName, relPath, blobName))
+                elif exists:
+                    # 4.5.3: ссылка смотрит в старое место (blob/ или
+                    # каталог неверного уровня) - привязываем к блобу
+                    if s._replaceSymlink(currentAbs, entryName, blobName,
+                                         warnings):
+                        s.migration['refs'] = (
+                            s.migration.get('refs', 0) + 1)
+                else:
+                    warnings.append(
+                        "симлинк %s в папке /%s повреждён: файл блоба %s "
+                        "не найден" % (entryName, relPath, blobName))
+                    continue
+                links[entryName] = blobName
                 if progress:
                     progress.step()
             elif entry.is_dir(follow_symlinks=False):
-                subdirs.append(name)
+                subdirs.append(entryName)
             elif entry.is_file(follow_symlinks=False):
-                if s.blobs.isImageFile(path):
+                if s.blobs.isMediaFile(path):
                     if progress:
-                        progress.setMessage("Импорт %s" % name)
-                    result = s.blobs.importFile(path, origName=name,
-                                                warnCb=warnings.append)
+                        progress.setMessage("Импорт %s" % entryName)
+                    result = s.blobs.importFile(path, origName=entryName,
+                                                warnCb=warnings.append,
+                                                checkLimit=True)
                     if result:
                         hash, blobName = result
-                        linkName = Albums.uniqueLinkName(name, links)
+                        linkName = Albums.uniqueLinkName(entryName, links)
                         if s._createSymlink(currentAbs, linkName, blobName,
                                             warnings):
                             links[linkName] = blobName
                     else:
-                        warnings.append("не удалось импортировать файл %s" % (
-                                        path))
+                        warnings.append("не удалось импортировать файл %s "
+                                        "в папке /%s" % (entryName, relPath))
+                elif not entryName.startswith('.'):
+                    warnings.append("файл %s в папке /%s не является фото "
+                                    "или видео" % (entryName, relPath))
                 if progress:
                     progress.step()
             if progress:
@@ -423,53 +693,29 @@ class Albums():
                            warnings, folders)
             return
 
-        metaPath = "%s/metadata.json" % currentAbs
-        meta = s._readJson(metaPath)
-        if not isinstance(meta, dict):
-            meta = None
-        dirName = os.path.basename(currentAbs)
-        if meta is not None:
-            if meta.get('name') is not None:
-                name = str(meta.get('name'))
-            else:
-                name = dirName
-            name = name.strip() or dirName
-        else:
-            name = dirName
         needMeta = False
         if meta is None and (links or subdirs):
             # manual folder with photos or subfolders got minimal metadata
-            meta = {'name': dirName, 'description': '', 'tags': [],
-                    'shareToken': None}
+            meta = {'name': newDirName, 'description': '', 'tags': [],
+                    'shareToken': None, 'shareExpired': None,
+                    'shareSubfolders': True}
             needMeta = True
-        if meta is not None:
-            desired = Albums.titleToDirName(name)
-            if desired != dirName:
-                newName = s.uniqueDirName(os.path.dirname(currentAbs), name)
-                newAbs = "%s/%s" % (os.path.dirname(currentAbs), newName)
-                try:
-                    os.replace(currentAbs, newAbs)
-                    currentAbs = newAbs
-                    dirName = newName
-                except OSError as e:
-                    warnings.append("не удалось переименовать папку %s "
-                                    "в %s: %s" % (dirName, newName, e))
-        newDirName = os.path.basename(currentAbs)
-        newRel = ("%s/%s" % (parentNewRel, newDirName) if parentNewRel
-                  else newDirName)
         if needMeta:
             try:
                 s.writeJson("%s/metadata.json" % currentAbs,
-                            {'name': meta.get('name', dirName),
+                            {'name': meta.get('name', newDirName),
                              'description': meta.get('description', ''),
-                             'tags': Albums.normalizeTags(meta.get('tags', [])),
+                             'tags': Albums.normalizeTags(
+                                 meta.get('tags', [])),
                              'shareToken': meta.get('shareToken'),
                              'shareExpired': meta.get('shareExpired'),
+                             'shareSubfolders': meta.get(
+                                 'shareSubfolders', True),
                              'createdBy': meta.get('createdBy'),
                              'privacy': meta.get('privacy', 'public')})
             except Exception as e:
                 warnings.append("не удалось записать metadata.json в "
-                                "/%s: %s" % (newRel, e))
+                                "/%s: %s" % (relPath, e))
         folder = Albums.Folder(s, newRel, meta)
         folder.links = links
         folders[newRel] = folder
@@ -486,7 +732,7 @@ class Albums():
         parentPath = s.normalizePath(parentPath)
         name = str(name or '').strip()
         if not name:
-            raise AlbumError("название папки не может быть пустым")
+            raise AlbumError("folder name cannot be empty")
         with s.lock:
             parentAbs = s.dirPath()
             if parentPath:
@@ -496,7 +742,7 @@ class Albums():
             try:
                 os.makedirs(folderAbs, exist_ok=False)
             except OSError as e:
-                raise AlbumError("не удалось создать папку %s: %s" % (
+                raise AlbumError("can't create folder %s: %s" % (
                                  folderAbs, e))
             path = "%s/%s" % (parentPath, dirName) if parentPath else dirName
             meta = {'name': name,
@@ -504,6 +750,7 @@ class Albums():
                     'tags': Albums.normalizeTags(tags),
                     'shareToken': None,
                     'shareExpired': None,
+                    'shareSubfolders': True,
                     'createdBy': createdBy,
                     'privacy': 'public'}
             folder = Albums.Folder(s, path, meta)
@@ -530,7 +777,7 @@ class Albums():
             oldAbs = folder.absPath()
             newName = folder.name() if name is None else str(name).strip()
             if not newName:
-                raise AlbumError("название папки не может быть пустым")
+                raise AlbumError("folder name cannot be empty")
             if description is not None:
                 folder.setDescription(str(description).strip())
             if tags is not None:
@@ -544,8 +791,8 @@ class Albums():
             if targetParent:
                 if (targetParent == oldPath or
                         targetParent.startswith(oldPath + '/')):
-                    raise AlbumError("нельзя переместить папку внутрь "
-                                     "себя или своей подпапки")
+                    raise AlbumError("can't move a folder into "
+                                     "itself or its own subfolder")
                 targetParentFolder = s.folderByPath(targetParent)
                 targetParentAbs = targetParentFolder.absPath()
             else:
@@ -563,7 +810,10 @@ class Albums():
                     try:
                         os.replace(oldAbs, newAbs)
                     except OSError as e:
-                        raise AlbumError("не удалось переместить папку: %s" % e)
+                        raise AlbumError("can't move folder: %s" % e)
+                    # ссылки на блобы относительные: после смены уровня
+                    # вложенности их цель съезжает - пересоздаём
+                    s._relinkTree(newAbs)
             folder.setName(newName)
             dirName = os.path.basename(newAbs)
             newPath = ("%s/%s" % (targetParent, dirName) if targetParent
@@ -573,6 +823,33 @@ class Albums():
             folder.saveMeta()
             s.tree.rebuild()
             return folder
+
+    def _relinkTree(s, folderAbs):
+        # 4.3.4: заново привязать симлинки папки и всех её подпапок к
+        # блобам (после переноса папки на другой уровень)
+        fixed = 0
+        for root, dirs, files in os.walk(folderAbs):
+            for name in files + dirs:
+                path = "%s/%s" % (root, name)
+                if not os.path.islink(path):
+                    continue
+                try:
+                    target = os.readlink(path)
+                except OSError:
+                    continue
+                blobName = os.path.basename(os.path.normpath(target))
+                if not Albums.Blobs.BLOB_RE.match(blobName):
+                    continue
+                kind = s.blobs.kindOfBlob(blobName)
+                if not s.blobs.exists(blobName.split('.')[0],
+                                      kind=kind):
+                    continue
+                if s._replaceSymlink(root, name, blobName):
+                    fixed += 1
+        if fixed:
+            s.log.info("relinked %d symlinks in %s" % (fixed, folderAbs))
+        return fixed
+
 
     def deleteFolder(s, path):
         with s.lock:
@@ -585,7 +862,7 @@ class Albums():
                 shutil.rmtree(folder.absPath())
             except OSError as e:
                 s.log.err("can't remove folder %s: %s" % (folder.absPath(), e))
-                raise AlbumError("не удалось удалить папку: %s" % e)
+                raise AlbumError("can't delete folder: %s" % e)
             s.tree.rebuild()
 
     def folderCanDelete(s, path):
@@ -593,6 +870,70 @@ class Albums():
         return not folder.links and not s.childFolders(folder.path())
 
     # ----- photo operations -----
+
+    def uploadMedia(s, path, origName, readChunk, contentLength=0,
+                    mime='', createdBy=None):
+        # 7.4/7.5: streaming upload of one media file into the folder.
+        # Returns the media dict plus link and duplicate flags.
+        linkNameOrig = Albums.cleanLinkName(origName or 'media')
+        # 22.12: приём файла (сеть + запись в .tmp) идёт БЕЗ общей
+        # блокировки: иначе на время загрузки большого видео
+        # повисают все остальные запросы к альбомам
+        s.folderByPath(path)
+        result = s.blobs.importStream(readChunk, contentLength,
+                                      linkNameOrig, mime, createdBy)
+        blobName = result['blobName']
+        with s.lock:
+            folder = s.folderByPath(path)
+            row = None
+            for linkName, linkedBlob in folder.links.items():
+                if linkedBlob == blobName:
+                    row = s.photoDict(folder, linkName)
+                    break
+            if row is None:
+                linkName = Albums.uniqueLinkName(linkNameOrig,
+                                                 folder.links)
+                if not s._createSymlink(folder.absPath(), linkName,
+                                        blobName):
+                    raise PhotoError("can't create link %s" % (
+                        linkName))
+                folder.links[linkName] = blobName
+                row = s.photoDict(folder, linkName)
+            s.tree.rebuild()
+            s.saveLinkMap()
+            s.blobs.recalcMetadataFile(result['kind'])
+            row['duplicate'] = bool(result['duplicate'])
+            row['link'] = row['name']
+            return row
+
+    def uploadDateMedia(s, parentPath, origName, readChunk,
+                        contentLength=0, mime='', createdBy=None):
+        # D1: the date folder is created only after a successful import
+        parentPath = s.normalizePath(parentPath)
+        linkNameOrig = Albums.cleanLinkName(origName or 'media')
+        # 22.12: приём файла без общей блокировки (см. uploadMedia)
+        if parentPath:
+            s.folderByPath(parentPath)
+        result = s.blobs.importStream(readChunk, contentLength,
+                                      linkNameOrig, mime, createdBy)
+        blobName = result['blobName']
+        with s.lock:
+            title = s.uniqueTitle(Albums.defaultTitle(), parentPath)
+            folder = s.createFolder(parentPath, title,
+                                    createdBy=createdBy)
+            linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
+            if not s._createSymlink(folder.absPath(), linkName, blobName):
+                raise PhotoError("can't create link %s" % linkName)
+            folder.links[linkName] = blobName
+            s.tree.rebuild()
+            s.saveLinkMap()
+            s.blobs.recalcMetadataFile(result['kind'])
+            row = s.photoDict(folder, linkName)
+            row['duplicate'] = bool(result['duplicate'])
+            row['link'] = row['name']
+            return {'photo': row, 'media': row,
+                    'folder': s.folderBrief(folder),
+                    'path': folder.path()}
 
     def uploadPhoto(s, path, origName, body, mime='', createdBy=None):
         linkNameOrig = Albums.cleanLinkName(origName or 'photo')
@@ -606,7 +947,7 @@ class Albums():
                     return s.photoDict(folder, linkName)
             linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
             if not s._createSymlink(folder.absPath(), linkName, blobName):
-                raise PhotoError("не удалось создать ссылку %s" % linkName)
+                raise PhotoError("can't create link %s" % linkName)
             folder.links[linkName] = blobName
             s.tree.rebuild()
             return s.photoDict(folder, linkName)
@@ -627,7 +968,7 @@ class Albums():
                                     createdBy=createdBy)
             linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
             if not s._createSymlink(folder.absPath(), linkName, blobName):
-                raise PhotoError("не удалось создать ссылку %s" % linkName)
+                raise PhotoError("can't create link %s" % linkName)
             folder.links[linkName] = blobName
             s.tree.rebuild()
             return {'photo': s.photoDict(folder, linkName),
@@ -637,10 +978,17 @@ class Albums():
     def _removeLinkFile(s, folder, linkName):
         linkPath = "%s/%s" % (folder.absPath(), linkName)
         try:
+            # 22.4.2: only our own link (target inside blob_*) is removed
+            if os.path.islink(linkPath):
+                if s._linkTargetBlobName(folder.absPath(), linkPath) is None:
+                    raise PhotoError(
+                        "link %s does not belong to the storage" % linkName)
             if os.path.lexists(linkPath):
                 os.remove(linkPath)
+        except PhotoError:
+            raise
         except OSError as e:
-            raise PhotoError("не удалось удалить ссылку %s: %s" % (linkName, e))
+            raise PhotoError("can't delete link %s: %s" % (linkName, e))
         folder.links.pop(linkName, None)
 
     def deleteLink(s, path, linkName):
@@ -668,7 +1016,7 @@ class Albums():
         # the blob is idempotent; move just removes source link.
         linkNames = [str(name) for name in (linkNames or [])]
         if not linkNames:
-            raise PhotoError("не выбрано ни одной фотографии")
+            raise PhotoError("no photos selected")
         with s.lock:
             src = s.folderByPath(srcPath)
             target = s.folderByPath(targetPath)
@@ -690,7 +1038,7 @@ class Albums():
                     if not s._createSymlink(target.absPath(), newName,
                                             blobName):
                         raise PhotoError(
-                            "не удалось создать ссылку %s" % newName)
+                            "can't create link %s" % newName)
                     target.links[newName] = blobName
                     created.append(newName)
                     if move:
@@ -758,32 +1106,75 @@ class Albums():
             raise PhotoNotFound("photo %s is not found in folder /%s" % (
                                 linkName, folder.path()))
         hash = blobName.split('.')[0]
-        meta = s.blobs.meta(hash)
+        kind = s.blobs.kindOfBlob(blobName)
+        meta = s.blobs.meta(hash, kind=kind)
+        if kind == 'photo' and (not meta.get('width') or
+                                 not meta.get('height')):
+            # 4.4: photos uploaded before the fix have no size -
+            # restore it once so the viewer keeps the aspect ratio
+            meta = s.blobs.fillPhotoSize(hash, meta, kind=kind)
         ext = os.path.splitext(blobName)[1].lstrip('.')
-        return {'hash': hash,
-                'blob': blobName,
-                'name': linkName,
-                'origName': meta.get('origName') or linkName,
-                'mime': meta.get('mime') or Albums.Blobs.mimeByExt(ext),
-                'size': meta.get('size', 0),
-                'width': meta.get('width'),
-                'height': meta.get('height'),
-                'added': meta.get('added'),
-                'updated': meta.get('updated'),
-                'description': meta.get('description', ''),
-                'tags': meta.get('tags', []),
-                'privacy': meta.get('privacy', 'public'),
-                'createdBy': meta.get('createdBy'),
-                'url': '/api/photo/%s' % hash,
-                'thumb': '/api/photo/%s?size=thumb' % hash}
+        poster = None
+        if kind == 'video':
+            poster = ('/api/poster/%s' % hash) if meta.get('poster') else None
+            thumb = poster
+        else:
+            thumb = '/api/media/%s?size=thumb' % hash
+        row = {'hash': hash,
+               'blob': blobName,
+               'kind': kind,
+               'name': linkName,
+               'origName': meta.get('origName') or linkName,
+               'mime': meta.get('mime') or Albums.Blobs.mimeByExt(ext),
+               'size': meta.get('size', 0),
+               'width': meta.get('width'),
+               'height': meta.get('height'),
+               'added': meta.get('added'),
+               'updated': meta.get('updated'),
+               'description': meta.get('description', ''),
+               'tags': meta.get('tags', []),
+               'privacy': meta.get('privacy', 'public'),
+               'createdBy': meta.get('createdBy'),
+               'url': '/api/media/%s' % hash,
+               'thumb': thumb}
+        if kind == 'video':
+            row['poster'] = poster
+            row['duration'] = meta.get('duration')
+            row['codec'] = meta.get('codec')
+            row['unknownContainer'] = bool(meta.get('unknownContainer'))
+        return row
+
+    def folderVideoSize(s, folder, access=None):
+        # Total size of the folder videos including subfolders (6.7.2)
+        access = s.accessFor(access)
+        total = 0
+        for linkName, blobName in folder.links.items():
+            if s.blobs.kindOfBlob(blobName) != 'video':
+                continue
+            if not access.photoVisible(folder, linkName):
+                continue
+            try:
+                total += os.path.getsize(
+                    s.blobs.blobPath(blobName, kind='video'))
+            except OSError:
+                pass
+        for child in s.childFolders(folder.path()):
+            if access.visible(child):
+                total += s.folderVideoSize(child, access)
+        return total
 
     def folderBrief(s, folder, access=None):
         access = s.accessFor(access)
         children = [child for child in s.childFolders(folder.path())
                     if access.visible(child)]
         photoCount = 0
-        for linkName in folder.links:
-            if access.photoVisible(folder, linkName):
+        videoCount = 0
+        for linkName, blobName in folder.links.items():
+            if not access.photoVisible(folder, linkName):
+                continue
+            if s.blobs.kindOfBlob(blobName) == 'video':
+                videoCount += 1
+            else:
                 photoCount += 1
         return {'path': folder.path(),
                 'parentPath': folder.parentPath(),
@@ -795,6 +1186,9 @@ class Albums():
                 'privacy': folder.privacy(),
                 'createdBy': folder.createdBy(),
                 'photoCount': photoCount,
+                'videoCount': videoCount,
+                'mediaCount': photoCount + videoCount,
+                'videoSize': s.folderVideoSize(folder, access),
                 'childCount': len(children),
                 'cover': s.folderCover(folder, access)}
 
@@ -803,15 +1197,27 @@ class Albums():
         data = s.folderBrief(folder, access)
         data['shareToken'] = folder.shareToken()
         data['shareExpired'] = folder.shareExpired()
+        data['shareSubfolders'] = folder.shareSubfolders()
         data['shareActive'] = s.shareActive(folder)
         data['breadcrumbs'] = s.breadcrumbs(folder)
         data['folders'] = [s.folderBrief(child, access)
                            for child in s.childFolders(folder.path())
                            if access.visible(child)]
         if photos:
-            data['photos'] = [s.photoDict(folder, linkName)
-                              for linkName in sorted(folder.links.keys())
-                              if access.photoVisible(folder, linkName)]
+            photoRows = []
+            videoRows = []
+            for linkName in sorted(folder.links.keys()):
+                if not access.photoVisible(folder, linkName):
+                    continue
+                row = s.photoDict(folder, linkName)
+                if row['kind'] == 'video':
+                    videoRows.append(row)
+                else:
+                    photoRows.append(row)
+            data['photos'] = photoRows
+            data['videos'] = videoRows
+            data['media'] = sorted(photoRows + videoRows,
+                                   key=lambda row: row['name'].lower())
         hidden = access.hiddenCounts(folder)
         data['hiddenContent'] = bool(hidden['photos'] or hidden['folders'])
         data['hiddenPhotos'] = hidden['photos'] if access.isAdmin() else None
@@ -834,13 +1240,16 @@ class Albums():
                 'description': '', 'tags': [],
                 'privacy': 'public', 'createdBy': None,
                 'shareToken': None, 'shareExpired': None,
+                'shareSubfolders': True,
                 'shareActive': False,
                 'breadcrumbs': [{'name': '/', 'path': ''}],
-                'photoCount': 0, 'childCount': len(children),
+                'photoCount': 0, 'videoCount': 0, 'mediaCount': 0,
+                'videoSize': 0,
+                'childCount': len(children),
                 'cover': None,
                 'folders': [s.folderBrief(child, access)
                             for child in children],
-                'photos': [],
+                'photos': [], 'videos': [], 'media': [],
                 'hiddenContent': False, 'hiddenPhotos': 0,
                 'hiddenFolders': 0,
                 'canModify': False, 'canCreate': canCreate,
@@ -888,6 +1297,7 @@ class Albums():
         foldersTotal = len(folderRows)
 
         photoRows = []
+        videoRows = []
         with s.lock:
             for folder in folders:
                 if not access.folderVisible(folder):
@@ -895,49 +1305,144 @@ class Albums():
                 for linkName in sorted(folder.links.keys()):
                     if not access.photoVisible(folder, linkName):
                         continue
-                    photo = s.photoDict(folder, linkName)
-                    words = [linkName, photo.get('origName', ''),
-                             photo.get('description', '')]
-                    words.extend(photo.get('tags', []))
+                    row = s.photoDict(folder, linkName)
+                    words = [linkName, row.get('origName', ''),
+                             row.get('description', '')]
+                    words.extend(row.get('tags', []))
                     if not matches(words):
                         continue
-                    photo['folderPath'] = folder.path()
-                    photo['folderName'] = folder.name()
-                    photo['folderDisplayPath'] = s.displayPath(folder.path())
-                    photoRows.append(photo)
-        photoRows.sort(key=lambda r: (r.get('folderDisplayPath', '').lower(),
-                                      r['name']))
+                    row['folderPath'] = folder.path()
+                    row['folderName'] = folder.name()
+                    row['folderDisplayPath'] = s.displayPath(folder.path())
+                    if row['kind'] == 'video':
+                        videoRows.append(row)
+                    else:
+                        photoRows.append(row)
+        sorter = (lambda r: (r.get('folderDisplayPath', '').lower(),
+                             r['name']))
+        photoRows.sort(key=sorter)
+        videoRows.sort(key=sorter)
         photosTotal = len(photoRows)
+        videosTotal = len(videoRows)
+        mediaRows = photoRows + videoRows
 
         return {'folders': folderRows[offset:offset + limit],
                 'photos': photoRows[offset:offset + limit],
+                'videos': videoRows[offset:offset + limit],
+                'media': mediaRows[offset:offset + limit],
                 'foldersTotal': foldersTotal,
                 'photosTotal': photosTotal,
-                'total': foldersTotal + photosTotal,
+                'videosTotal': videosTotal,
+                'total': foldersTotal + photosTotal + videosTotal,
                 'query': query}
 
-    def shareEnable(s, path):
-        # 12.1: every enable gives a new token and a new lifetime
+    def shareEnable(s, path, subfolders=True, userId=None):
+        # 12.1: every enable gives a new token and a new lifetime; the
+        # subfolders mode is fixed until the share is closed (20.3.7)
         with s.lock:
             folder = s.folderByPath(path)
             folder.setShareToken(uuid.uuid4().hex)
             lifetime = s.shareLifetime()
             folder.setShareExpired(0 if lifetime <= 0 else now() + lifetime)
+            folder.setShareSubfolders(bool(subfolders))
+            folder.setShareCreatedBy(userId)
+            folder.setShareCreated(now())
             folder.saveMeta()
             return folder.shareToken()
 
     def shareDisable(s, path):
+        # Returns the old share token (or None)
         with s.lock:
             folder = s.folderByPath(path)
+            token = folder.shareToken()
             folder.setShareToken(None)
             folder.setShareExpired(None)
+            folder.setShareCreatedBy(None)
+            folder.setShareCreated(None)
             folder.saveMeta()
+            return token
+
+    def sharesList(s, access=None):
+        # 13.4: all folders with an active share. The administrator sees
+        # every share, a user - the shares he created (D8)
+        access = s.accessFor(access)
+        userId = access.userId()
+        isAdmin = access.isAdmin()
+        rows = []
+        with s.lock:
+            folders = list(s.folders.values())
+        for folder in folders:
+            token = folder.shareToken()
+            if not token:
+                continue
+            if not s.shareActive(folder):
+                continue
+            author = folder.shareCreatedBy()
+            if not isAdmin and author != userId:
+                continue
+            expired = folder.shareExpired()
+            rows.append({
+                'path': folder.path(),
+                'name': folder.name(),
+                'displayPath': s.displayPath(folder.path()),
+                'token': token,
+                'link': '/s/%s' % token,
+                'shareEnabled': True,
+                'shareSubfolders': folder.shareSubfolders(),
+                'shareMode': ('с подпапками' if folder.shareSubfolders()
+                              else 'только папка'),
+                'shareCreated': folder.shareCreated(),
+                'shareCreatedBy': author,
+                'shareCreatedByLogin': s._loginById(author),
+                'shareExpired': expired,
+                'shareRemaining': (None if not expired
+                                   else max(expired - now(), 0)),
+                'canClose': bool(isAdmin or author == userId)})
+        rows.sort(key=lambda row: row['shareCreated'] or 0, reverse=True)
+        return rows
+
+    def _loginById(s, userId):
+        if userId is None:
+            return ''
+        users = getattr(s.pa, 'users', None)
+        if users is None:
+            return ''
+        try:
+            user = users.userById(userId)
+        except Exception:
+            return ''
+        if user is None:
+            return ''
+        try:
+            return user.login()
+        except Exception:
+            return ''
+
+    def subtreeFolders(s, path):
+        path = s.normalizePath(path)
+        with s.lock:
+            return [f for f in s.folders.values()
+                    if f.path() == path or
+                    f.path().startswith(path + '/')]
+
+    def folderHasForeignMedia(s, path, userId):
+        # 20.1.1: a folder with foreign media can't be shared by user
+        for folder in s.subtreeFolders(path):
+            for linkName, blobName in folder.links.items():
+                meta = s.blobs.meta(blobName.split('.')[0])
+                own = meta.get('createdBy')
+                if own is not None and own != userId:
+                    return True
+        return False
 
     def folderByShareToken(s, token):
+        # 21.1.4: the token is compared in constant time
         token = str(token or '')
         with s.lock:
             for folder in s.folders.values():
-                if folder.shareToken() and folder.shareToken() == token:
+                stored = folder.shareToken()
+                if (stored and len(stored) == len(token) and
+                        hmac.compare_digest(stored, token)):
                     if not s.shareActive(folder):
                         raise FolderNotFound("share link is expired")
                     if folder.privacy() == 'superPrivate':
@@ -963,6 +1468,9 @@ class Albums():
         path = folder.path()
         if path != rootPath and not path.startswith(rootPath + '/'):
             return False
+        if not root.shareSubfolders() and path != rootPath:
+            # 20.3.3: subfolders are not visible in the share link
+            return False
         rel = path[len(rootPath):].lstrip('/')
         parts = rel.split('/') if rel else []
         current = rootPath
@@ -982,7 +1490,14 @@ class Albums():
         if not s.shareFolderVisible(root, folder):
             return False
         meta = s.blobs.meta(blobName.split('.')[0])
-        return s.shareCanSeePrivacy(root, meta.get('privacy'))
+        if not s.shareCanSeePrivacy(root, meta.get('privacy')):
+            return False
+        # 20.4.4 / D32: foreign media is never shown in the share link
+        author = root.shareCreatedBy()
+        owner = meta.get('createdBy')
+        if author and owner is not None and owner != author:
+            return False
+        return True
 
     def shareVisible(s, root, folder):
         # the same rule as 6.8, applied to what is shown in the share
@@ -1016,6 +1531,12 @@ class Albums():
         for linkName in folder.links:
             if s.sharePhotoVisible(root, folder, linkName):
                 photoCount += 1
+        videoCount = 0
+        for linkName, blobName in folder.links.items():
+            if s.blobs.kindOfBlob(blobName) != 'video':
+                continue
+            if s.sharePhotoVisible(root, folder, linkName):
+                videoCount += 1
         return {'path': folder.path(),
                 'parentPath': folder.parentPath(),
                 'dirName': folder.dirName(),
@@ -1024,6 +1545,7 @@ class Albums():
                 'description': folder.description(),
                 'tags': folder.tags(),
                 'photoCount': photoCount,
+                'videoCount': videoCount,
                 'childCount': len(children),
                 'cover': s.shareCover(root, folder)}
 
@@ -1041,6 +1563,7 @@ class Albums():
 
         photoPath = urllib.parse.quote(relPath, safe='')
         photos = []
+        videos = []
         for linkName in sorted(current.links.keys()):
             if not s.sharePhotoVisible(root, current, linkName):
                 continue
@@ -1048,10 +1571,18 @@ class Albums():
             hash = row['hash']
             suffix = ('?path=%s' % photoPath) if photoPath else ''
             sep = '&' if suffix else '?'
-            row['url'] = '/api/share/%s/photo/%s%s' % (token, hash, suffix)
-            row['thumb'] = '/api/share/%s/photo/%s%s%ssize=thumb' % (
-                token, hash, suffix, sep)
-            photos.append(row)
+            row['url'] = ('/api/share/%s/photo/%s%s' % (
+                token, hash, suffix))
+            if row.get('kind') == 'video':
+                if row.get('poster'):
+                    row['poster'] = ('/api/share/%s/poster/%s%s' % (
+                        token, hash, suffix))
+                row['thumb'] = row.get('poster')
+                videos.append(row)
+            else:
+                row['thumb'] = ('/api/share/%s/photo/%s%s%ssize=thumb' % (
+                    token, hash, suffix, sep))
+                photos.append(row)
 
         breadcrumbs = [{'name': root.name(), 'path': ''}]
         if relPath:
@@ -1075,10 +1606,16 @@ class Albums():
                 'parentPath': parentRel,
                 'breadcrumbs': breadcrumbs,
                 'photos': photos,
+                'videos': videos,
+                'media': sorted(photos + videos,
+                                key=lambda row: row['name'].lower()),
                 'photoCount': len(photos),
-                'folders': [s.shareFolderBrief(root, child)
-                            for child in s.childFolders(current.path())
-                            if s.shareVisible(root, child)]}
+                'videoCount': len(videos),
+                'shareSubfolders': root.shareSubfolders(),
+                'folders': ([s.shareFolderBrief(root, child)
+                             for child in s.childFolders(current.path())
+                             if s.shareVisible(root, child)]
+                            if root.shareSubfolders() else [])}
 
     # ----- restore links from tree.json -----
 
@@ -1089,10 +1626,10 @@ class Albums():
         with s.lock:
             data = s.tree.load()
             if not data:
-                raise TreeError("tree.json не найден или повреждён")
+                raise TreeError("tree.json is missing or corrupted")
             foldersData = data.get('folders', {})
             if not isinstance(foldersData, dict):
-                raise TreeError("tree.json имеет неверный формат")
+                raise TreeError("tree.json has an invalid format")
             warnings = []
             restored = 0
             if progress:
@@ -1107,7 +1644,7 @@ class Albums():
                 try:
                     os.makedirs(folderAbs, exist_ok=True)
                 except OSError as e:
-                    warnings.append("не удалось создать папку /%s: %s" % (
+                    warnings.append("can't create folder /%s: %s" % (
                                     path, e))
                     continue
                 rows = (foldersData[path]
@@ -1118,9 +1655,11 @@ class Albums():
                     linkName = str(row.get('name', ''))
                     blobName = str(row.get('blob', ''))
                     blobRow = Albums.Blobs.BLOB_RE.match(blobName)
+                    mediaExts = (Albums.Blobs.IMAGE_EXTS |
+                                 Albums.Blobs.VIDEO_EXTS)
                     if (not linkName or '/' in linkName or '..' in linkName or
                             not blobRow or
-                            blobRow.group(2) not in Albums.Blobs.IMAGE_EXTS):
+                            blobRow.group(2) not in mediaExts):
                         warnings.append("пропущена неверная запись tree.json "
                                         "в /%s: %s -> %s" % (
                                             path, linkName, blobName))
@@ -1128,13 +1667,14 @@ class Albums():
                     linkPath = "%s/%s" % (folderAbs, linkName)
                     if os.path.lexists(linkPath):
                         continue
-                    target = os.path.relpath(s.blobs.blobPath(blobName),
-                                             folderAbs)
+                    kind = s.blobs.kindOfBlob(blobName)
+                    target = os.path.relpath(
+                        s.blobs.blobPath(blobName, kind=kind), folderAbs)
                     try:
                         os.symlink(target, linkPath)
                         restored += 1
                     except OSError as e:
-                        warnings.append("не удалось создать ссылку %s: %s" % (
+                        warnings.append("can't create link %s: %s" % (
                                         linkPath, e))
                 if progress:
                     progress.step()
@@ -1146,28 +1686,352 @@ class Albums():
                     s.warnings.append(warning)
             return {'restored': restored, 'warnings': warnings}
 
+    # ----- link index and tops (13.2) -----
+
+    def saveLinkMap(s):
+        # 13.2.6: blob hash -> folders where the blob is used
+        links = {}
+        display = {}
+        with s.lock:
+            for folder in s.folders.values():
+                disp = display.get(folder.path())
+                if disp is None:
+                    disp = s.displayPath(folder.path())
+                    display[folder.path()] = disp
+                for linkName, blobName in folder.links.items():
+                    hash = blobName.split('.')[0]
+                    links.setdefault(hash, []).append(
+                        {'path': folder.path(), 'name': folder.name(),
+                         'displayPath': disp, 'linkName': linkName})
+            try:
+                s.writeJson(s.linkMapPath(),
+                            {'links': links, 'updated': now()})
+            except Exception as e:
+                s.log.err("can't write linkmap: %s" % e)
+        return links
+
+    def linkMap(s, rebuild=False):
+        if not rebuild:
+            data = s._readJson(s.linkMapPath(), renameBroken=False)
+            if (isinstance(data, dict) and
+                    isinstance(data.get('links'), dict)):
+                return data['links']
+        return s.saveLinkMap()
+
+    def videosTop(s, limit=20, access=None):
+        # 13.2: the heaviest video files of blob_video/
+        rows = []
+        with s.lock:
+            snapshot = list(s.blobs.physicalVideo.items())
+        for hash, blobName in snapshot:
+            path = s.blobs.blobPath(blobName, kind='video')
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                continue
+            meta = s.blobs.meta(hash, kind='video')
+            rows.append({'hash': hash, 'blob': blobName, 'kind': 'video',
+                         'name': meta.get('origName') or blobName,
+                         'size': size,
+                         'duration': meta.get('duration'),
+                         'added': meta.get('added'),
+                         'poster': ('/api/poster/%s' % hash
+                                    if meta.get('poster') else None),
+                         'folders': [], 'folderCount': 0})
+        rows.sort(key=lambda row: row['size'], reverse=True)
+        rows = rows[:int(limit)]
+        if not rows:
+            return rows
+        linkmap = s.linkMap()
+        for row in rows:
+            folders = linkmap.get(row['hash'], [])
+            row['folderCount'] = len(folders)
+            row['folders'] = folders[:3]
+            row['foldersMore'] = max(len(folders) - 3, 0)
+        return rows
+
+    def heavyFolders(s, limit=10, access=None):
+        # D4: the heaviest folders by total video size
+        access = s.accessFor(access)
+        rows = []
+        with s.lock:
+            folders = list(s.folders.values())
+        for folder in folders:
+            if not access.visible(folder):
+                continue
+            size = s.folderVideoSize(folder, access)
+            if not size:
+                continue
+            rows.append({'path': folder.path(), 'name': folder.name(),
+                         'displayPath': s.displayPath(folder.path()),
+                         'size': size})
+        rows.sort(key=lambda row: row['size'], reverse=True)
+        return rows[:int(limit)]
+
+    # ----- archive sources (14.3) -----
+
+    def _walkMedia(s, rootPath, curPath, kind, subfolders, access,
+                   shareRoot, dirs):
+        folder = s.folders.get(curPath) if curPath else None
+        if rootPath:
+            rel = (curPath[len(rootPath) + 1:]
+                   if len(curPath) > len(rootPath) else '')
+        else:
+            rel = curPath
+        files = []
+        if folder is not None:
+            if shareRoot is not None:
+                visible = s.shareFolderVisible(shareRoot, folder)
+            else:
+                visible = access.visible(folder)
+            if not visible:
+                return
+            for linkName in sorted(folder.links.keys()):
+                blobName = folder.links[linkName]
+                if s.blobs.kindOfBlob(blobName) != kind:
+                    continue
+                if shareRoot is not None:
+                    if not s.sharePhotoVisible(shareRoot, folder,
+                                               linkName):
+                        continue
+                elif not access.photoVisible(folder, linkName):
+                    continue
+                blobPath = s.blobs.blobPath(blobName, kind=kind)
+                real = os.path.realpath(blobPath)
+                blobDir = os.path.realpath(s.blobs.dirPath(kind))
+                if not real.startswith(blobDir + os.sep):
+                    # 21.2.2: only real blobs of the directory get in
+                    continue
+                try:
+                    size = os.path.getsize(real)
+                except OSError:
+                    size = 0
+                files.append({'name': linkName, 'path': real,
+                              'size': size})
+        dirs.append({'rel': rel, 'files': files})
+        if not subfolders:
+            return
+        children = (s.childFolders(curPath) if curPath
+                    else s.rootFolders())
+        for child in children:
+            s._walkMedia(rootPath, child.path(), kind, subfolders, access,
+                         shareRoot, dirs)
+
+    def mediaTree(s, kind, path, subfolders=True, access=None):
+        # 14.1/14.3: files of one kind to be packed into an archive
+        access = s.accessFor(access)
+        path = s.normalizePath(path)
+        with s.lock:
+            if path:
+                folder = s.folderByPath(path)
+                if not access.visible(folder):
+                    raise FolderNotFound("folder '%s' is not found" % path)
+                rootPath = folder.path()
+                rootName = folder.dirName()
+            else:
+                rootPath = ''
+                rootName = 'photo_album'
+            dirs = []
+            s._walkMedia(rootPath, rootPath, kind, subfolders, access,
+                         None, dirs)
+        return {'rootName': rootName, 'path': rootPath, 'dirs': dirs}
+
+    def shareMediaTree(s, token, kind, relPath='', subfolders=True):
+        # 20.5.2: archive sources of a public share link
+        root = s.folderByShareToken(token)
+        relPath = s.normalizePath(relPath)
+        with s.lock:
+            rootPath = root.path()
+            fullPath = ("%s/%s" % (rootPath, relPath) if relPath
+                        else rootPath)
+            rootName = root.dirName()
+            if relPath:
+                folder = s.folders.get(fullPath)
+                if (folder is None or
+                        not s.shareFolderVisible(root, folder)):
+                    raise FolderNotFound("folder is not found in share")
+                rootName = folder.dirName()
+            if not root.shareSubfolders():
+                subfolders = False
+            dirs = []
+            s._walkMedia(fullPath, fullPath, kind, subfolders, None, root,
+                         dirs)
+        return {'rootName': rootName, 'path': fullPath, 'dirs': dirs,
+                'shareToken': token}
+
+    # ----- deletion of a whole media file (13.2.4) -----
+
+    def deleteMediaHash(s, hash, kind=None):
+        # Full deletion: links first, then metadata and the blob (22.4.3)
+        hash = str(hash)
+        if not Albums.Blobs.HASH_RE.match(hash):
+            raise PhotoNotFound("file %s is not found" % hash)
+        with s.lock:
+            if not s.blobs.exists(hash, kind=kind):
+                raise PhotoNotFound("file %s is not found" % hash)
+            removedLinks = 0
+            for folder in s.folders.values():
+                for linkName, blobName in list(folder.links.items()):
+                    if blobName.split('.')[0] != hash:
+                        continue
+                    s._removeLinkFile(folder, linkName)
+                    removedLinks += 1
+            s.blobs.removeBlob(hash, kind=kind)
+            s.blobs.recalcMetadataFile('photo')
+            s.blobs.recalcMetadataFile('video')
+            s.tree.rebuild()
+            s.saveLinkMap()
+            return {'hash': hash, 'links': removedLinks,
+                    'folders': s.linkMap().get(hash, [])}
+
+    # ----- integrity check (22.3.3, 22.10.2) -----
+
+    def checkIntegrity(s, progress=None):
+        # Read every blob and verify its size and sha256; broken blobs
+        # are moved to .cache/quarantine/ (22.3.1)
+        with s.lock:
+            s.blobs.scanPhysical('photo')
+            s.blobs.scanPhysical('video')
+            items = [('photo', hash, name)
+                     for hash, name in s.blobs.physical.items()]
+            items += [('video', hash, name)
+                      for hash, name in s.blobs.physicalVideo.items()]
+        if progress:
+            progress.setTotal(len(items))
+            progress.setMessage("Проверка архива: файлов %d" % len(items))
+        problems = []
+        quarantined = 0
+        checked = 0
+        for kind, hash, name in items:
+            checked += 1
+            if progress:
+                progress.setMessage("Проверка %s" % name)
+            path = s.blobs.blobPath(name, kind=kind)
+            reason = ''
+            try:
+                size = os.path.getsize(path)
+            except OSError as e:
+                size = -1
+                reason = 'file is not readable: %s' % e
+            if not reason:
+                meta = s.blobs.meta(hash, renameBroken=False, kind=kind)
+                stored = meta.get('size') or 0
+                if stored and stored != size:
+                    reason = 'size %d does not match metadata (%d)' % (
+                        size, stored)
+            if not reason:
+                ok, why = s.blobs.verifyBlob(hash, kind=kind)
+                if not ok:
+                    reason = why
+            if reason:
+                row = {'hash': hash, 'kind': kind, 'name': name,
+                       'reason': reason, 'quarantine': None}
+                dest = s.blobs.quarantineBlob(hash, kind=kind)
+                row['quarantine'] = dest
+                if dest:
+                    quarantined += 1
+                problems.append(row)
+                if progress:
+                    progress.addWarning("blob %s is corrupted: %s" % (
+                        name, reason))
+            if progress:
+                progress.step()
+        with s.lock:
+            s.blobs.recalcMetadataFile('photo')
+            s.blobs.recalcMetadataFile('video')
+            s.saveLinkMap()
+        if progress:
+            progress.setMessage(
+                "Проверка архива завершена: файлов %d, проблем %d" % (
+                    checked, len(problems)))
+        return {'checked': checked, 'problems': problems,
+                'problemsCount': len(problems),
+                'quarantined': quarantined}
+
     # ----- storage summary -----
 
-    def blobSize(s):
-        path = "%s/metadata.json" % s.blobDirPath()
+    def blobSize(s, kind='photo'):
+        path = "%s/metadata.json" % s.blobDirPath(kind)
         data = s._readJson(path, renameBroken=False)
         if isinstance(data, dict) and isinstance(data.get('size'), int):
             return data['size']
         total = 0
-        for name in s.blobs.physical.values():
+        for name in s.blobs.physicalFor(kind).values():
             try:
-                total += os.path.getsize(s.blobs.blobPath(name))
+                total += os.path.getsize(s.blobs.blobPath(name, kind=kind))
             except OSError:
                 pass
         return total
+
+    def saveStatsSnapshot(s, force=False):
+        # 12.x/D42: daily snapshot of the storage sizes (.cache/stats.json)
+        path = s.statsPath()
+        today = datetime.date.today().isoformat()
+        data = s._readJson(path, renameBroken=False)
+        if not isinstance(data, dict):
+            data = {}
+        history = data.get('history')
+        if not isinstance(history, list):
+            history = []
+        if history and history[-1].get('date') == today:
+            if not force:
+                return data
+        row = {'date': today,
+               'photos': {'count': len(s.blobs.physical),
+                          'size': s.blobSize('photo')},
+               'videos': {'count': len(s.blobs.physicalVideo),
+                          'size': s.blobSize('video')}}
+        if history and history[-1].get('date') == today:
+            history[-1] = row
+        else:
+            history.append(row)
+        data = {'history': history[-90:], 'updated': now()}
+        try:
+            s.writeJson(path, data)
+        except Exception as e:
+            s.log.err("can't write stats snapshot: %s" % e)
+        return data
+
+    def statusWarnings(s, free, limit, videoSize):
+        # 6.4.1: quota and free disk space threshold warnings
+        rows = []
+        if limit:
+            percent = int(videoSize * 100 / limit)
+            warnPercent = confInt(s.conf.photoalbum, 'videoWarnPercent',
+                                  80)
+            if videoSize >= limit:
+                rows.append({'level': 'error', 'code': 'videoQuotaFull',
+                             'text': 'квота видео исчерпана, новые '
+                                     'видео не загружаются'})
+            elif warnPercent and percent >= warnPercent:
+                rows.append({
+                    'level': 'warning', 'code': 'videoQuota',
+                    'text': 'видео занимает %d%% квоты (%s из %s)' % (
+                        percent, humanSize(videoSize),
+                        humanSize(limit))})
+        reserve = s.blobs.reserve()
+        if reserve and free is not None:
+            if free < reserve:
+                rows.append({
+                    'level': 'error', 'code': 'diskNoReserve',
+                    'text': 'на диске нет резерва, загрузка остановлена: '
+                            'свободно %s' % humanSize(free)})
+            elif free < reserve * 2:
+                rows.append({
+                    'level': 'warning', 'code': 'diskLow',
+                    'text': 'на диске заканчивается место: свободно %s' % (
+                        humanSize(free))})
+        return rows
 
     def summary(s, access=None):
         # D8: folder and album counters count only objects visible to the
         # user; physical blob counters describe the whole storage
         access = s.accessFor(access)
         with s.lock:
-            blobCount = len(s.blobs.physical)
-            blobSize = s.blobSize()
+            photoCount = len(s.blobs.physical)
+            videoCount = len(s.blobs.physicalVideo)
+            photoSize = s.blobSize('photo')
+            videoSize = s.blobSize('video')
             visibleFolders = [f for f in s.folders.values()
                               if access.visible(f)]
             folderCount = len(visibleFolders)
@@ -1176,12 +2040,34 @@ class Albums():
                 if any(access.photoVisible(folder, linkName)
                        for linkName in folder.links):
                     albumCount += 1
-            warnings = list(s.warnings)
-        return {'blobCount': blobCount,
-                'blobSize': blobSize,
-                'freeSpace': s.blobs.freeSpace(),
+            folderWarnings = list(s.warnings)
+        limit = s.blobs.quotaLimit()
+        percent = 0
+        if limit:
+            percent = min(int(videoSize * 100 / limit), 100)
+        free = s.blobs.freeSpace()
+        warnings = s.statusWarnings(free, limit, videoSize)
+        for text in folderWarnings[:50]:
+            warnings.append({'level': 'warning', 'code': 'actualize',
+                             'text': text})
+        total = s.blobs.diskTotal()
+        return {'blobCount': photoCount + videoCount,
+                'blobSize': photoSize + videoSize,
+                'blobPhotoSize': photoSize,
+                'blobVideoSize': videoSize,
+                'photos': {'count': photoCount, 'size': photoSize},
+                'videos': {'count': videoCount, 'size': videoSize,
+                           'limit': limit, 'percent': percent},
+                'freeSpace': free,
+                'freeSpaceText': (humanSize(free) if free is not None
+                                  else ''),
+                'reserve': s.blobs.reserve(),
+                'diskTotal': total,
+                'diskSize': total,
                 'folderCount': folderCount,
+                'foldersCount': folderCount,
                 'albumCount': albumCount,
+                'albumsCount': albumCount,
                 'warningsCount': len(warnings),
                 'warnings': warnings[:100]}
 

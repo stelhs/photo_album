@@ -1,12 +1,32 @@
 <!-- ============================================================
-     Блок «Хранилище» страницы статуса (ModStatus):
-     сводка по blob/, папкам и свободному месту.
+     Блок «Хранилище» страницы статуса (ModStatus): сводка по
+     фотографиям, видео, квоте, свободному месту и папкам (13.1).
+     Метки: photos_count, photos_size, videos_count, videos_size,
+            video_limit, video_percent, video_percent_bar, blob_size,
+            blob_photo_size, blob_video_size, free_space, free_space_text,
+            reserve, disk_total, folders_count, albums_count,
+            warnings_count.
      Подставляется в: mod_status.html (элемент #status_summary).
      ============================================================ -->
 <div class="status_summary">
-    <div>Файлов в blob/: {blob_count}</div>
-    <div>Размер blob/: {blob_size}</div>
-    <div>Свободно на ФС: {free_space}</div>
-    <div>Папок: {folder_count} &middot; альбомов: {album_count}</div>
-    <div>Предупреждений: {warnings_count}</div>
+    <div class="status_line">Фотографий: {photos_count}
+        &middot; размер: {photos_size}</div>
+    <div class="status_line">Видеофайлов: {videos_count}
+        &middot; размер: {videos_size}</div>
+    <div class="status_line">Квота видео: {video_limit}
+        &middot; занято {video_percent}%</div>
+    <div class="progress_outer visible">
+        <div class="progress_inner" style="width: {video_percent_bar}%">
+        </div>
+    </div>
+    <div class="status_line">Фото на диске: {blob_photo_size}</div>
+    <div class="status_line">Видео на диске: {blob_video_size}</div>
+    <div class="status_line">Всего в хранилище: {blob_size}</div>
+    <div class="status_line">Свободно на ФС: {free_space}
+        ({free_space_text})</div>
+    <div class="status_line">Резерв (не занимать): {reserve}
+        &middot; размер диска: {disk_total}</div>
+    <div class="status_line">Папок: {folders_count}
+        &middot; альбомов: {albums_count}</div>
+    <div class="status_line">Предупреждений: {warnings_count}</div>
 </div>

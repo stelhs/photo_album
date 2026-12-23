@@ -5,6 +5,7 @@ import select
 import ssl
 import json
 import time
+import gzip
 import urllib.parse
 from Task import *
 from Syslog import *
@@ -48,6 +49,50 @@ class Response():
         return s._headers
 
 
+class FileResponse():
+    # Response that streams a file from disk instead of keeping it in
+    # memory. Supports HTTP Range (10.8) and Content-Disposition (21.5).
+    # Reverse compatible: without Range a file is sent as 200 OK.
+    def __init__(s, path, contentType="application/octet-stream",
+                 status="200 OK", headers=None, downloadName=None,
+                 cacheControl=None, etag=None):
+        s._path = path
+        s._contentType = contentType
+        s._status = status
+        s._headers = headers
+        s._downloadName = downloadName
+        s._cacheControl = cacheControl
+        s._etag = etag
+
+
+    def path(s):
+        return s._path
+
+
+    def contentType(s):
+        return s._contentType
+
+
+    def status(s):
+        return s._status
+
+
+    def headers(s):
+        return s._headers
+
+
+    def downloadName(s):
+        return s._downloadName
+
+
+    def cacheControl(s):
+        return s._cacheControl
+
+
+    def etag(s):
+        return s._etag
+
+
 class HttpServerError(Exception):
     pass
 
@@ -74,6 +119,32 @@ class HttpServer():
     # Maximum time (seconds) to wait while client accepts responce data.
     # Slow clients (phone over wifi) may take a long time for big photo.
     writeTimeout = 120
+    # 21.4.1, 21.4.2: input limits and DoS protection (defaults, no
+    # configuration keys - D57)
+    maxHeaderSize = 32768
+    maxHeaderCount = 100
+    maxUrlSize = 8192
+    maxParams = 200
+    maxConnections = 200
+    # Compression of text answers (json, html): a 74 KB /api/setup
+    # body is ~8 KB gzipped, which matters over wifi / LAN.
+    gzipEnabled = True
+    gzipMinSize = 1024
+    gzipTypes = {'application/json', 'text/json', 'text/html',
+                 'text/plain', 'text/css', 'application/javascript',
+                 'text/javascript', 'image/svg+xml'}
+    # 7.4.2: how much of a streamed body (readChunk) is kept in
+    # memory for bodyBytes()/body(). The rest is never buffered:
+    # media uploads may be gigabytes.
+    streamHeadSize = 65536
+    # 21.3.2: None - Secure cookie flag is set when the request came
+    # over HTTPS; True/False - forced by the application config (D36)
+    secureCookies = None
+    # 21.5.4: static files are served only with these extensions
+    jsonContentType = True
+    staticExts = {'html', 'htm', 'js', 'mjs', 'css', 'json', 'txt',
+                  'xml', 'map', 'woff', 'woff2', 'svg', 'png', 'jpg',
+                  'jpeg', 'gif', 'webp', 'ico', 'bmp', 'mp4'}
 
     def __init__(s, host, port, wwwDir=None,
                  serverCertFile=None, serverKeyFile=None, clientCertFile=None,
@@ -97,6 +168,9 @@ class HttpServer():
         s._task = Task('http_server_%s:%d' % (host, port), s.taskDo)
         s._task.start()
         s._reqHandlers = []
+        s._csrfProtect = False
+        s._csrfExempt = []
+        s._securityCb = None
 
         # Wait for listen socket to be opened. Otherwise bind/listen error
         # (port is busy, wrong cert and so on) leaves silently dead server.
@@ -119,14 +193,48 @@ class HttpServer():
         return "http%s://%s:%s" % ('s' if s._isHttps else '',s._host, s._port)
 
 
-    def setReqHandler(s, method, url, cb, requiredFields=[], retJson=True, errLog=False):
-        reqHandler = HttpServer.ReqHandler(method, url, cb, requiredFields, retJson, errLog)
+    def setReqHandler(s, method, url, cb, requiredFields=[], retJson=True,
+                      errLog=False, streamBody=False):
+        # streamBody=True: обработчик сам читает тело запроса
+        # (readChunk), поэтому общий лимит maxBodySize на него не
+        # распространяется - свой лимит проверяет обработчик
+        reqHandler = HttpServer.ReqHandler(method, url, cb, requiredFields,
+                                           retJson, errLog, streamBody)
         s._reqHandlers.append(reqHandler)
         return reqHandler
 
 
     def reqHandlers(s):
         return s._reqHandlers
+
+
+    def setCsrfProtect(s, flag=True, exempt=[]):
+        # 21.3.1: reverse compatible - protection is off by default,
+        # the application turns it on
+        s._csrfProtect = bool(flag)
+        s._csrfExempt = list(exempt or [])
+
+
+    def csrfProtect(s):
+        return s._csrfProtect
+
+
+    def csrfExempt(s):
+        return s._csrfExempt
+
+
+    def setSecurityCb(s, cb):
+        # 21.6.1: application callback to write security events to audit
+        s._securityCb = cb
+
+
+    def securityEvent(s, kind, detail):
+        if not s._securityCb:
+            return
+        try:
+            s._securityCb(kind, detail)
+        except Exception as e:
+            s.log.err("security callback error: %s" % e)
 
 
     def wwwDir(s):
@@ -176,6 +284,32 @@ class HttpServer():
 
             if not s._listenedSock:
                 return
+
+            # LAN latency: disable Nagle, otherwise every small
+            # write waits for the delayed ACK (~40 ms per packet)
+            try:
+                conn.setsockopt(socket.IPPROTO_TCP,
+                                socket.TCP_NODELAY, 1)
+            except Exception:
+                pass
+
+            if HttpServer.maxConnections:
+                with s._lock:
+                    connCount = len(s._connections)
+                if connCount >= HttpServer.maxConnections:
+                    s.log.err("too many connections (%d), refusing %s" % (
+                              connCount, addr))
+                    try:
+                        conn.sendall(b"HTTP/1.1 503 Service Unavailable"
+                                     b"\r\nContent-Length: 0"
+                                     b"\r\nConnection: close\r\n\r\n")
+                    except Exception:
+                        pass
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    continue
 
             if s._isHttps:
                 try:
@@ -294,6 +428,67 @@ class HttpServer():
 
 
     @staticmethod
+    def parseRangeHeader(value, size):
+        # 10.8: bytes=start-end, bytes=start-, bytes=-suffix.
+        # Returns (start, end) or None for an invalid range.
+        try:
+            if size <= 0:
+                return None
+            value = str(value or '').strip()
+            if not value.lower().startswith('bytes='):
+                return None
+            spec = value[6:].strip()
+            if ',' in spec:
+                # only the first range is honoured
+                spec = spec.split(',')[0].strip()
+            if '-' not in spec:
+                return None
+            startStr, endStr = spec.split('-', 1)
+            startStr = startStr.strip()
+            endStr = endStr.strip()
+            if startStr == '':
+                if endStr == '':
+                    return None
+                suffix = int(endStr)
+                if suffix <= 0:
+                    return None
+                if suffix > size:
+                    suffix = size
+                start = size - suffix
+                end = size - 1
+            else:
+                start = int(startStr)
+                if start < 0 or start >= size:
+                    return None
+                if endStr == '':
+                    end = size - 1
+                else:
+                    end = int(endStr)
+                if end >= size:
+                    end = size - 1
+                if end < start:
+                    return None
+            if start < 0 or end < 0 or end >= size:
+                return None
+            return (start, end)
+        except (ValueError, TypeError):
+            return None
+
+
+    @staticmethod
+    def contentDisposition(fileName):
+        # 14.4.3, 21.5.1: attachment with the original name
+        name = os.path.basename(str(fileName or ''))
+        name = name.replace('\r', '').replace('\n', '')
+        quoted = urllib.parse.quote(name, safe='')
+        asciiName = name.encode('ascii', 'replace').decode('ascii')
+        asciiName = asciiName.replace('\\', '_')
+        asciiName = asciiName.replace('"', "'").replace('?', '_')
+        return "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
+            asciiName, quoted)
+
+
+    @staticmethod
     def urlToRegex(url):
         # Url can contain {name} placeholders. Value matched by placeholder
         # is stored to request args under the 'name' key. Placeholder
@@ -337,13 +532,15 @@ class HttpServer():
 
 
     class ReqHandler():
-        def __init__(s, method, url, handler, requiredFields, retJson, errLog):
+        def __init__(s, method, url, handler, requiredFields, retJson, errLog,
+                     streamBody=False):
             s.method = method
             s.url = url
             s.handler = handler
             s.requiredFields = requiredFields
             s.retJson = retJson
             s.errLog = errLog
+            s.streamBody = bool(streamBody)
             s.urlRegex = HttpServer.urlToRegex(url)
             if errLog:
                 s.log = Syslog("HttpServer.ReqHandler %s" % url)
@@ -379,13 +576,25 @@ class HttpServer():
                 status = '200 OK'
                 if e.code() == 'authErr':
                     status = '401 Unauthorized'
-                elif e.code() == 'notFound':
+                elif e.code() in ('notFound', 'archiveNotFound'):
                     status = '404 Not Found'
-                if s.retJson == False:
-                    # non-json handlers (browser requests <img>, files):
-                    # error must have http error status, not json 200
-                    return Response(body, 'application/json', status)
-                return body
+                elif e.code() == 'accessDenied':
+                    status = '403 Forbidden'
+                elif e.code() == 'tooLarge':
+                    status = '413 Payload Too Large'
+                elif e.code() in ('noFreeSpace', 'notEnoughDisk'):
+                    status = '507 Insufficient Storage'
+                elif e.code() == 'unsupportedType':
+                    status = '415 Unsupported Media Type'
+                elif e.code() == 'badRequest':
+                    status = '400 Bad Request'
+                elif e.code() == 'archiveBusy':
+                    status = '409 Conflict'
+                elif e.code() == 'archiveExpired':
+                    status = '410 Gone'
+                # errors are answered with a json body and the http
+                # status of the error code
+                return Response(body, 'application/json', status)
             except KeyError as e:
                 # missed field in request args or json body
                 err = json.dumps({'status': 'error',
@@ -438,6 +647,18 @@ class HttpServer():
             s._body = ""
             s._bodyBytes = b""
             s._url = ""
+            # lazy request body reading (7.4.2, 21.5.5)
+            s._contentLength = 0
+            s._bodyRemaining = 0
+            s._bodyBuf = b""
+            s._pipeBuf = b""
+            s._bodyCached = None
+            s._bodyStreamed = False
+            s._chunked = False
+            s._chunkDone = False
+            s._chunkBuf = b""
+            s._chunkLeft = 0
+            s._lastBodyActivity = time.time()
 
 
         def name(s):
@@ -464,28 +685,273 @@ class HttpServer():
             raise HttpConnectionHeaderError('header %s has absent in request' % name)
 
 
+        def headerOr(s, name, default=""):
+            try:
+                return s.header(name)
+            except HttpConnectionHeaderError:
+                return default
+
+
+        def securityEvent(s, kind, detail):
+            # 21.6.1: security events go to the application audit log
+            s._server.securityEvent(kind, detail)
+
+
+        @staticmethod
+        def isJsonText(data):
+            if not isinstance(data, str):
+                return False
+            head = data.lstrip()[:1]
+            return head in ('{', '[')
+
+
         def body(s):
+            if s._bodyCached is None:
+                s.bodyBytes()
             return s._body
 
 
         def bodyBytes(s):
-            return s._bodyBytes
+            # Reads the whole body (small json/form bodies). Big media
+            # bodies are read in chunks by readChunk() (7.4.2).
+            if s._bodyCached is not None:
+                return s._bodyCached
+            if s._bodyStreamed:
+                # the body was read by readChunk(): only its head
+                # is kept in memory (streamHeadSize)
+                s._bodyCached = s._bodyBytes
+                try:
+                    s._body = s._bodyCached.decode('utf-8')
+                except UnicodeDecodeError:
+                    s._body = s._bodyCached.decode('latin-1')
+                return s._bodyCached
+            chunks = []
+            if s._chunked:
+                while True:
+                    chunk = s._readChunked(65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+            else:
+                if s._bodyBuf:
+                    data = s._bodyBuf
+                    s._bodyBuf = b""
+                    s._bodyRemaining -= len(data)
+                    chunks.append(data)
+                while s._bodyRemaining > 0:
+                    chunk = s._readBodyPart(65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+            s._bodyCached = b"".join(chunks)
+            s._bodyBytes = s._bodyCached
+            try:
+                s._body = s._bodyCached.decode('utf-8')
+            except UnicodeDecodeError:
+                s._body = s._bodyCached.decode('latin-1')
+            return s._bodyCached
+
+
+        def bodyPending(s):
+            if s._chunked:
+                return not s._chunkDone
+            return s._bodyRemaining > 0
+
+
+        def readChunk(s, maxSize=65536):
+            # Streams the request body. Returns bytes, b'' when the body
+            # is fully read, None if the connection is broken or the
+            # idle timeout is exceeded (7.4.2, 22.3.2).
+            # The body is NOT kept in memory: only its head
+            # (streamHeadSize bytes) is stored for bodyBytes()/body().
+            # Accumulating the whole body here made a 200 MB video
+            # upload quadratic (repeated copies and decoding) and
+            # kept the file in memory.
+            s._bodyStreamed = True
+            if s._chunked:
+                data = s._readChunked(maxSize)
+            else:
+                data = s._readBodyPart(maxSize)
+            if data is None:
+                return None
+            if data and len(s._bodyBytes) < HttpServer.streamHeadSize:
+                keep = HttpServer.streamHeadSize - len(s._bodyBytes)
+                s._bodyBytes += data[:keep]
+            return data
+
+
+        def _readBodyPart(s, maxSize):
+            if s._bodyRemaining <= 0:
+                return b""
+            if not s._bodyBuf:
+                while not s._bodyBuf:
+                    data = s.recvSome()
+                    if data is None:
+                        return None
+                    if data:
+                        need = s._bodyRemaining - len(s._bodyBuf)
+                        s._bodyBuf += data[:need]
+                        s._pipeBuf += data[need:]
+                        s._lastBodyActivity = time.time()
+                        break
+                    if time.time() - s._lastBodyActivity > \
+                            HttpServer.readTimeout:
+                        return None
+                    Task.sleep(0)
+            take = min(maxSize, len(s._bodyBuf), s._bodyRemaining)
+            data = s._bodyBuf[:take]
+            s._bodyBuf = s._bodyBuf[take:]
+            s._bodyRemaining -= take
+            return data
+
+
+        def _readChunked(s, maxSize):
+            # Decodes Transfer-Encoding: chunked bodies (21.4.3).
+            s._bodyStreamed = True
+            while True:
+                if s._chunkDone:
+                    return b""
+                if s._chunkLeft > 0:
+                    while not s._chunkBuf:
+                        data = s.recvSome()
+                        if data is None:
+                            return None
+                        if data:
+                            s._chunkBuf = data
+                            s._lastBodyActivity = time.time()
+                            break
+                        if time.time() - s._lastBodyActivity > \
+                                HttpServer.readTimeout:
+                            return None
+                        Task.sleep(0)
+                    take = min(maxSize, len(s._chunkBuf), s._chunkLeft)
+                    data = s._chunkBuf[:take]
+                    s._chunkBuf = s._chunkBuf[take:]
+                    s._chunkLeft -= take
+                    if s._chunkLeft == 0:
+                        if s._readChunkCrlf() is None:
+                            return None
+                    return data
+                pos = s._chunkBuf.find(b"\r\n")
+                if pos == -1:
+                    if len(s._chunkBuf) > 1024:
+                        return None
+                    data = s.recvSome()
+                    if data is None:
+                        return None
+                    if data:
+                        s._chunkBuf += data
+                        s._lastBodyActivity = time.time()
+                        continue
+                    if time.time() - s._lastBodyActivity > \
+                            HttpServer.readTimeout:
+                        return None
+                    Task.sleep(0)
+                    continue
+                line = s._chunkBuf[:pos].decode('latin-1')
+                s._chunkBuf = s._chunkBuf[pos + 2:]
+                line = line.split(';')[0].strip()
+                try:
+                    size = int(line, 16)
+                except ValueError:
+                    return None
+                if size < 0:
+                    return None
+                if size == 0:
+                    # trailers and the final empty line
+                    s._chunkDone = True
+                    s._chunkBuf = b""
+                    s._chunkLeft = 0
+                    return b""
+                s._chunkLeft = size
+
+
+        def _readChunkCrlf(s):
+            while len(s._chunkBuf) < 2:
+                data = s.recvSome()
+                if data is None:
+                    return None
+                if data:
+                    s._chunkBuf += data
+                    s._lastBodyActivity = time.time()
+                    continue
+                if time.time() - s._lastBodyActivity > \
+                        HttpServer.readTimeout:
+                    return None
+                Task.sleep(0)
+            if s._chunkBuf[:2] == b"\r\n":
+                s._chunkBuf = s._chunkBuf[2:]
+            return True
+
+
+        def csrfOk(s, method, page):
+            # 21.3.1: POST/DELETE need X-Requested-With: XMLHttpRequest
+            # or X-CSRF; Origin/Referer are checked when present.
+            if not s._server.csrfProtect():
+                return True
+            if method not in ('POST', 'PUT', 'DELETE', 'PATCH'):
+                return True
+            if not s.originOk():
+                return False
+            if page in s._server.csrfExempt():
+                return True
+            if s.headerOr('X-Requested-With', '').strip().lower() == \
+                    'xmlhttprequest':
+                return True
+            if s.headerOr('X-CSRF', '').strip():
+                return True
+            return False
+
+
+        def originOk(s):
+            origin = s.headerOr('Origin', '').strip()
+            referer = s.headerOr('Referer', '').strip()
+            if not origin and not referer:
+                return True
+            host = s.headerOr('Host', '').strip().lower()
+            if not host:
+                return False
+            for value in (origin, referer):
+                if not value:
+                    continue
+                try:
+                    parts = urllib.parse.urlsplit(value)
+                except ValueError:
+                    return False
+                if parts.netloc.lower() != host:
+                    return False
+            return True
 
 
         def bodyJson(s):
+            # The body is read lazily, so get it before decoding
             try:
-                return json.loads(s._body)
+                return json.loads(s.body())
             except json.decoder.JSONDecodeError as e:
                 raise HttpHandlerError("Json decode error: %s. Body: %s" % (
                                        e, s._body))
 
 
+        def secureCookies(s):
+            # 21.3.2, D36: Secure cookie flag
+            if HttpServer.secureCookies is None:
+                return bool(s._isHttps)
+            return bool(HttpServer.secureCookies)
+
+
         def setCookie(s, key, val, path='/', max_age=94608000):
-            s.setHeader("Set-Cookie: %s=%s; path=%s; Max-Age=%s" % (key, val, path, max_age))
+            row = "%s=%s; path=%s; Max-Age=%s; HttpOnly; SameSite=Lax" % (
+                key, val, path, max_age)
+            if s.secureCookies():
+                row += "; Secure"
+            s.setHeader("Set-Cookie: %s" % row)
 
 
         def removeCookie(s, key):
-            s.setHeader("Set-Cookie: %s=delete; Max-Age=-1" % key)
+            row = "%s=delete; path=/; Max-Age=0; HttpOnly; SameSite=Lax" % key
+            if s.secureCookies():
+                row += "; Secure"
+            s.setHeader("Set-Cookie: %s" % row)
 
 
         def cookies(s):
@@ -563,7 +1029,7 @@ class HttpServer():
             # Poll with select (nonblocking check) and read with blocking
             # recv, so kernel gives data as soon as it arrives.
             try:
-                readable, _, _ = select.select([s._conn], [], [], 0.2)
+                readable, _, _ = select.select([s._conn], [], [], 1.0)
             except Exception as e:
                 s.log.debug("select error: %s" % e)
                 return None
@@ -606,12 +1072,25 @@ class HttpServer():
                     pass
 
             buf = b''
+            s._pipeBuf = b''
             lastActivity = time.time()
             while 1:
                 Task.sleep(0)
+                if not buf and s._pipeBuf:
+                    buf = s._pipeBuf
+                    s._pipeBuf = b''
 
                 headerEnd = buf.find(b'\r\n\r\n')
                 if headerEnd == -1:
+                    if len(buf) > HttpServer.maxHeaderSize:
+                        s.log.err("header too large (> %d)" % (
+                                  HttpServer.maxHeaderSize))
+                        s.securityEvent('headerTooLarge', '%s' % s.remoteAddr())
+                        s.respSend("431 Request Header Fields Too Large",
+                                   "Request Header Fields Too Large",
+                                   "text/plain", keepAlive=False)
+                        s.close()
+                        return
                     data = s.recvSome()
                     if data is None:
                         s.close()
@@ -625,8 +1104,18 @@ class HttpServer():
                         return
                     continue
 
+                if headerEnd > HttpServer.maxHeaderSize:
+                    s.log.err("header too large (%d)" % headerEnd)
+                    s.securityEvent('headerTooLarge', '%s' % s.remoteAddr())
+                    s.respSend("431 Request Header Fields Too Large",
+                               "Request Header Fields Too Large",
+                               "text/plain", keepAlive=False)
+                    s.close()
+                    return
+
                 headerText = buf[:headerEnd].decode('latin-1')
                 rest = buf[headerEnd + 4:]
+                buf = b''
 
                 try:
                     parts = HttpServer.parseHttpRequest(headerText + "\r\n\r\n")
@@ -635,59 +1124,121 @@ class HttpServer():
                     s.close()
                     return
 
-                contentLen = 0
-                try:
-                    contentLen = int(s.header('Content-Length'))
-                except (HttpConnectionHeaderError, ValueError):
-                    pass
-
-                maxBody = s._server._maxBodySize
-                if maxBody and contentLen > maxBody:
-                    s.log.err("%s %s: body %d bytes exceeds limit %d" % (
-                              method, url, contentLen, maxBody))
-                    s.respSend("413 Payload Too Large",
-                               "Payload Too Large", "text/plain", keepAlive=False)
+                if len(s._headers) > HttpServer.maxHeaderCount:
+                    s.log.err("too many headers (%d)" % len(s._headers))
+                    s.securityEvent('headerTooLarge',
+                                    '%s %s' % (method, url[:100]))
+                    s.respSend("431 Request Header Fields Too Large",
+                               "Request Header Fields Too Large",
+                               "text/plain", keepAlive=False)
                     s.close()
                     return
 
-                while len(rest) < contentLen:
-                    data = s.recvSome()
-                    if data is None:
-                        s.close()
-                        return
-                    if data:
-                        rest += data
-                        lastActivity = time.time()
-                        continue
-                    if time.time() - lastActivity > HttpServer.readTimeout:
-                        s.close()
-                        return
+                if len(url) > HttpServer.maxUrlSize:
+                    s.log.err("url too long (%d)" % len(url))
+                    s.securityEvent('urlTooLong', url[:200])
+                    s.respSend("414 URI Too Long", "URI Too Long",
+                               "text/plain", keepAlive=False)
+                    s.close()
+                    return
 
-                s._bodyBytes = rest[:contentLen]
-                buf = rest[contentLen:]
-                # body() stays text (compatible with existed code), binary data
-                # is available by bodyBytes()
+                # The body is not read here: a handler reads it either
+                # into memory by bodyBytes()/body() or streams it by
+                # readChunk() (7.4.2, 21.5.5)
+                s._bodyCached = None
+                s._bodyStreamed = False
+                s._body = ""
+                s._bodyBytes = b""
+                s._chunked = False
+                s._chunkDone = False
+                s._chunkBuf = b""
+                s._chunkLeft = 0
+
+                contentLen = 0
                 try:
-                    s._body = s._bodyBytes.decode('utf-8')
-                except UnicodeDecodeError:
-                    s._body = s._bodyBytes.decode('latin-1')
+                    contentLen = int(s.header('Content-Length'))
+                    if contentLen < 0:
+                        contentLen = 0
+                except (HttpConnectionHeaderError, ValueError):
+                    contentLen = 0
+
+                try:
+                    if 'chunked' in s.header('Transfer-Encoding').lower():
+                        s._chunked = True
+                except HttpConnectionHeaderError:
+                    pass
 
                 s.log.debug("%s %s" % (method, url))
                 page, args = s.parseUrl(url)
                 if not args:
                     args = {}
+                if len(args) > HttpServer.maxParams:
+                    s.log.err("%s %s: too many query params (%d)" % (
+                              method, url, len(args)))
+                    s.securityEvent('tooManyParams',
+                                    '%s %s' % (method, url[:100]))
+                    s.respSend("400 Bad Request", "Too many query params",
+                               "text/plain", keepAlive=False)
+                    s.close()
+                    return
                 s._url = page
 
-                s._keep_alive = False
+                maxBody = s._server._maxBodySize
+                if (maxBody and not s._chunked and contentLen > maxBody and
+                        not s.streamingHandler(method, page)):
+                    s.log.err("%s %s: body %d bytes exceeds limit %d" % (
+                              method, url, contentLen, maxBody))
+                    s.securityEvent('bodyTooLarge',
+                                    '%s %s %d' % (method, url, contentLen))
+                    s.respSend("413 Payload Too Large",
+                               "Payload Too Large", "text/plain", keepAlive=False)
+                    s.close()
+                    return
+
+                s._contentLength = contentLen
+                s._bodyRemaining = contentLen
+                if s._chunked:
+                    s._bodyBuf = b""
+                    s._chunkBuf = rest
+                    s._pipeBuf = b""
+                else:
+                    s._bodyBuf = rest[:contentLen]
+                    s._pipeBuf = rest[contentLen:]
+                s._lastBodyActivity = time.time()
+
+                # RFC 7230 6.3: HTTP/1.1 keeps the connection open
+                # unless "Connection: close" is sent; HTTP/1.0 needs
+                # an explicit "keep-alive". Earlier only the literal
+                # "keep-alive" header kept it open, so curl, nginx and
+                # any client that relies on the default opened a new
+                # TCP connection for every request (+1 RTT each).
+                s._keep_alive = (str(version) == 'HTTP/1.1')
                 try:
-                    if s.header('Connection').lower() == 'keep-alive':
+                    connHeader = s.header('Connection').lower()
+                    if 'close' in connHeader:
+                        s._keep_alive = False
+                    elif 'keep-alive' in connHeader:
                         s._keep_alive = True
                 except HttpConnectionHeaderError:
                     pass
 
+                # 21.3.1: CSRF protection for changing requests
+                if not s.csrfOk(method, page):
+                    s.log.err("%s %s: csrf check failed" % (method, url))
+                    s.securityEvent('csrf', '%s %s' % (method, url[:100]))
+                    s.respSend("403 Forbidden",
+                               json.dumps({
+                                   'status': 'error',
+                                   'reason': 'request rejected: X-Requested-With '
+                                             'header is required',
+                                   'errCode': 'csrf'}),
+                               "application/json", keepAlive=False)
+                    s.close()
+                    return
+
                 try:
                     if s.header('Content-Type').split(';')[0].strip() == 'application/x-www-form-urlencoded':
-                        postArgs = HttpServer.parseParamsString(s._body)
+                        postArgs = HttpServer.parseParamsString(s.body())
                         args.update(postArgs)
                 except HttpConnectionHeaderError:
                     pass
@@ -697,23 +1248,47 @@ class HttpServer():
                 for reqHandler in s._server.reqHandlers():
                     if reqHandler.match(method, page):
                         requestProcessed = True
-                        content = reqHandler.call(s, args)
+                        try:
+                            content = reqHandler.call(s, args)
+                        except Exception as e:
+                            # 22.5.4: an unexpected error must not leave
+                            # the client without an answer
+                            s.log.err("handler %s %s error: %s" % (
+                                      method, page, e))
+                            try:
+                                s.serverError(e)
+                            except Exception:
+                                pass
+                            s.close()
+                            return
                         break
 
                 if requestProcessed:
-                    if isinstance(content, Response):
+                    if isinstance(content, FileResponse):
+                        s.respSendFile(content)
+                    elif isinstance(content, Response):
                         s.respSend(content.status(), content.data(),
                                    content.contentType(),
                                    headers=content.headers())
                     else:
                         s.log.debug('response 200 OK')
-                        s.respOk(content)
+                        ctype = "text/plain"
+                        if (HttpServer.jsonContentType and
+                                s.isJsonText(content)):
+                            # 21.5.1: content type by the actual data
+                            ctype = "application/json"
+                        s.respOk(content, ctype)
                 else:
                     if not s._wwwDir:
                         s.log.debug('url %s: 404 ERROR' % url)
                         s.resp404()
                     else:
                         s.serveStatic(page)
+
+                if s._chunked or s.bodyPending():
+                    # the body was not read by the handler: the
+                    # connection can't be reused (21.4.2)
+                    s._keep_alive = False
 
                 if s._keep_alive:
                     lastActivity = time.time()
@@ -723,7 +1298,26 @@ class HttpServer():
                 return
 
 
+        def streamingHandler(s, method, page):
+            # 7.4.2, 21.5.5: обработчики, читающие тело потоком (загрузка
+            # фото и видео), сами проверяют размер файла
+            for reqHandler in s._server.reqHandlers():
+                if reqHandler.streamBody and reqHandler.match(method, page):
+                    return True
+            return False
+
+
+        def serverError(s, e):
+            # 500 answer without details of the exception
+            body = json.dumps({'status': 'error',
+                               'reason': 'internal server error',
+                               'errCode': 'serverError'})
+            s.respSend("500 Internal Server Error", body,
+                       "application/json", keepAlive=False)
+
+
         def serveStatic(s, page):
+            # 21.5.4: only files inside www/ with an allowed extension
             if page == '/':
                 page = 'index.html'
 
@@ -731,6 +1325,14 @@ class HttpServer():
             fileName = os.path.abspath(os.path.join(wwwDir, page.lstrip('/')))
             if not fileName.startswith(wwwDir + os.sep) and fileName != wwwDir:
                 s.log.debug('url %s: path traversal denied' % page)
+                s.securityEvent('pathTraversal', page[:200])
+                s.resp404()
+                return
+
+            ext = os.path.splitext(fileName)[1].lstrip('.').lower()
+            if ext not in HttpServer.staticExts:
+                s.log.debug('url %s: extension "%s" is denied' % (page, ext))
+                s.securityEvent('staticDenied', page[:200])
                 s.resp404()
                 return
 
@@ -739,10 +1341,10 @@ class HttpServer():
                 s.resp404()
                 return
 
-            content = fileGetBinary(fileName)
             s.log.debug('response 200 OK, file "%s" is exist' % fileName)
             mimeType = s.mimeTypeByFileName(fileName)
-            s.respOk(content, mimeType)
+            s.respSendFile(FileResponse(fileName, mimeType,
+                                        cacheControl="no-cache"))
 
 
         def close(s):
@@ -780,6 +1382,13 @@ class HttpServer():
                      "woff": "font/woff",
                      "woff2": "font/woff2",
                      "mp4": "video/mp4",
+                     "m4v": "video/mp4",
+                     "webm": "video/webm",
+                     "mov": "video/quicktime",
+                     "mkv": "video/x-matroska",
+                     "avi": "video/x-msvideo",
+                     "ogv": "video/ogg",
+                     "3gp": "video/3gpp",
                      };
 
             ext = os.path.splitext(fileName)[1].lstrip('.').lower()
@@ -801,6 +1410,51 @@ class HttpServer():
             return (page, args)
 
 
+        def securityHeaders(s, ctype, rows):
+            # 21.5.1, D50: protective headers for every response
+            have = set()
+            for row in rows:
+                have.add(row.split(':', 1)[0].strip().lower())
+            result = []
+            if 'x-content-type-options' not in have:
+                result.append("X-Content-Type-Options: nosniff")
+            if 'referrer-policy' not in have:
+                result.append("Referrer-Policy: same-origin")
+            mime = str(ctype).split(';')[0].strip().lower()
+            if mime == 'text/html' and 'x-frame-options' not in have:
+                result.append("X-Frame-Options: SAMEORIGIN")
+            if mime == 'application/json' and 'cache-control' not in have:
+                # 21.5.6: private api data is never cached
+                result.append("Cache-Control: private, no-store")
+            return result
+
+
+        def respSendHead(s, status, ctype, length, headers=None,
+                         keepAlive=None):
+            if not s._conn:
+                return None
+            rows = list(s.respHeaders)
+            s.respHeaders = []
+            if headers:
+                for row in headers:
+                    rows.append(row)
+            for row in s.securityHeaders(ctype, rows):
+                rows.append(row)
+            header = "HTTP/1.1 %s\r\n" % status
+            header += "Content-Type: %s\r\n" % ctype
+            for row in rows:
+                header += "%s\r\n" % row
+            header += "Content-Length: %d\r\n" % length
+            if keepAlive is None:
+                keepAlive = s._keep_alive
+            if keepAlive:
+                header += "Connection: Keep-Alive\r\n"
+            else:
+                header += "Connection: close\r\n"
+            header += "\r\n"
+            return header.encode('utf-8')
+
+
         def respSend(s, status, data = "", ctype = "text/plain",
                      headers = None, keepAlive = None):
             if not s._conn:
@@ -812,27 +1466,138 @@ class HttpServer():
             if not isinstance(data, bytes):
                 raise HttpServerError("response data must be bytes or str")
 
-            header = "HTTP/1.1 %s\r\n" % status
-            header += "Content-Type: %s\r\n" % ctype
-            for row in s.respHeaders:
-                header += "%s\r\n" % row
-            if headers:
-                for row in headers:
-                    header += "%s\r\n" % row
-            header += "Content-Length: %d\r\n" % len(data)
-            if keepAlive is None:
-                keepAlive = s._keep_alive
-            if keepAlive:
-                header += "Connection: Keep-Alive\r\n"
-            else:
-                header += "Connection: close\r\n"
-            header += "\r\n"
-            headerBytes = header.encode('utf-8')
+            extra = list(headers) if headers else []
+            if s.gzipPossible(ctype, data):
+                try:
+                    data = gzip.compress(data, 6)
+                    extra.append("Content-Encoding: gzip")
+                    extra.append("Vary: Accept-Encoding")
+                except Exception as e:
+                    s.log.debug("gzip error: %s" % e)
+            headerBytes = s.respSendHead(status, ctype, len(data),
+                                         extra, keepAlive)
+            if headerBytes is None:
+                return
             try:
                 s.sendAll(headerBytes + data)
             except Exception as e:
                 s.log.err("respSend error: %s" % e)
-            s.respHeaders = []
+
+
+        def gzipPossible(s, ctype, data):
+            if not HttpServer.gzipEnabled:
+                return False
+            if len(data) < HttpServer.gzipMinSize:
+                return False
+            mime = str(ctype).split(';')[0].strip().lower()
+            if mime not in HttpServer.gzipTypes:
+                return False
+            enc = s.headerOr('Accept-Encoding', '').lower()
+            return 'gzip' in enc
+
+
+        def respSendFile(s, fr):
+            # 10.8, 21.5.5: streams a file from disk in blocks with HTTP
+            # Range support
+            if not s._conn:
+                return
+            path = fr.path()
+            try:
+                st = os.stat(path)
+            except OSError:
+                s.resp404()
+                return
+            if not os.path.isfile(path):
+                s.resp404()
+                return
+            size = st.st_size
+            ctype = fr.contentType()
+            status = fr.status()
+
+            headers = []
+            if fr.headers():
+                for row in fr.headers():
+                    headers.append(row)
+            headers.append("Accept-Ranges: bytes")
+            etag = fr.etag()
+            if not etag:
+                etag = '%x-%x' % (int(st.st_mtime), size)
+            headers.append('ETag: "%s"' % etag)
+            if fr.cacheControl():
+                headers.append("Cache-Control: %s" % fr.cacheControl())
+            if fr.downloadName():
+                headers.append("Content-Disposition: %s" % (
+                    HttpServer.contentDisposition(fr.downloadName())))
+
+            # 21.5.6: cheap revalidation of an unchanged blob
+            inm = s.headerOr('If-None-Match', '')
+            if inm and inm.strip('" ').split('-')[0] == etag.split('-')[0]:
+                rows = list(s.respHeaders)
+                s.respHeaders = []
+                headers += s.securityHeaders(ctype, rows)
+                head = "HTTP/1.1 304 Not Modified\r\n"
+                for row in rows:
+                    head += "%s\r\n" % row
+                for row in headers:
+                    head += "%s\r\n" % row
+                head += "\r\n"
+                try:
+                    s.sendAll(head.encode('utf-8'))
+                except Exception as e:
+                    s.log.err("respSendFile 304 error: %s" % e)
+                return
+
+            start = 0
+            end = size - 1
+            rangeHeader = s.headerOr('Range', '')
+            if rangeHeader:
+                parsed = HttpServer.parseRangeHeader(rangeHeader, size)
+                if parsed is None:
+                    s.log.debug("bad Range header: %s" % rangeHeader)
+                    s.securityEvent('badRange', rangeHeader[:100])
+                    headers.append("Content-Range: bytes */%d" % size)
+                    s.respSend("416 Range Not Satisfiable", "",
+                               "text/plain", headers=headers,
+                               keepAlive=False)
+                    return
+                start, end = parsed
+                status = "206 Partial Content"
+                headers.append("Content-Range: bytes %d-%d/%d" % (
+                    start, end, size))
+
+            length = (end - start + 1) if size > 0 else 0
+            head = s.respSendHead(status, ctype, length, headers)
+            if head is None:
+                return
+            if length <= 0:
+                try:
+                    s.sendAll(head)
+                except Exception as e:
+                    s.log.err("respSendFile head error: %s" % e)
+                return
+            try:
+                with open(path, 'rb') as f:
+                    f.seek(start)
+                    left = length
+                    # Header and the first block go in one send: two
+                    # separate sends cost an extra round trip for
+                    # every static file, photo and video over LAN
+                    block = f.read(min(65536, left))
+                    s.sendAll(head + block)
+                    left -= len(block)
+                    while left > 0:
+                        Task.sleep(0)
+                        block = f.read(min(65536, left))
+                        if not block:
+                            break
+                        s.sendAll(block)
+                        left -= len(block)
+            except Exception as e:
+                s.log.err("respSendFile body error: %s" % e)
+                # the header is already sent: the only correct way is to
+                # break the connection, so the client sees a short body
+                s._keep_alive = False
+                s.close()
 
 
         def sendAll(s, data):
