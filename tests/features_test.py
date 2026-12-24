@@ -1,0 +1,1170 @@
+# -*- coding: utf-8 -*-
+# Extended HTTP API checks (features beyond tests/it_test.py):
+# users/RBAC/privacy, folder operations, copy/move/delete links, upload
+# limits and checks, search, public share filtering, audit log, status
+# and restore links, archives visibility.
+#
+# Run: python3 tests/features_test.py
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import zipfile
+from urllib.parse import quote
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from testlib import (start_photoalbum, Checker, Client, read_bytes,
+                     read_json, dir_names, wait_idle, wait_archive)
+
+WORK = os.environ.get('PA_TEST_WORK') or os.path.join(
+    tempfile.gettempdir(), 'photoalbum_features_test')
+PORT_DEFAULT = 18098
+pa, PORT = start_photoalbum(WORK, port=None, startUi=True)
+ck = Checker()
+import exif_fixture as fx
+
+with open(os.path.join(HERE, 'fixtures', 'test.png'), 'rb') as f:
+    PNG = f.read()
+with open(os.path.join(HERE, 'fixtures', 'test.jpg'), 'rb') as f:
+    JPG = f.read()
+with open(os.path.join(HERE, 'fixtures', 'clip.mp4'), 'rb') as f:
+    CLIP = f.read()
+STORAGE = os.path.join(WORK, 'storage')
+
+
+def photoBytes(tag):
+    # A distinct "PNG" with the same valid signature/IHDR; uploads and
+    # metadata are checked by the parser, thumbnails are optional.
+    return PNG + tag.encode('ascii')
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def urlFolder(path=''):
+    return '/api/folder' + (('?path=' + quote(path)) if path else '')
+
+
+def urlUpload(path, name, dateFolder=False, parentPath=''):
+    if dateFolder:
+        return ('/api/folder/photo?createDateFolder=1&parentPath=%s'
+                '&name=%s' % (quote(parentPath), quote(name)))
+    return ('/api/folder/photo?path=%s&name=%s' %
+            (quote(path), quote(name)))
+
+
+def getFolder(client, path=''):
+    st, out = client.json('GET', urlFolder(path))
+    return st, out.get('folder') or {}
+
+
+def names(rows):
+    return sorted([r.get('name') for r in (rows or [])])
+
+
+def makeUser(login, name, password, options=None, isEnabled=True):
+    body = {'login': login, 'name': name, 'password': password}
+    if options is not None:
+        body['options'] = options
+    if not isEnabled:
+        body['is_enabled'] = False
+    st, out = admin.json('POST', '/api/users', body)
+    return out.get('user') or {}, st, out
+
+
+def loginAs(login, password):
+    c = Client(PORT)
+    st, out = c.login(login, password)
+    return c, st, out
+
+
+admin = Client(PORT)
+st, out = admin.login('admin', 'admin')
+ck.check('admin login', st == 200 and out.get('userInfo', {}).get(
+    'isAdmin') is True, (st, out))
+
+# ===== setup / static / auth / CSRF =====
+
+ck.section('setup, static, auth and CSRF')
+st, out = admin.json('GET', '/api/setup')
+setup = out or {}
+templates = setup.get('templates') or {}
+cfg = setup.get('config') or {}
+ck.check('setup returns config and templates',
+         st == 200 and 'maxPhotoSize' in cfg and 'maxVideoSize' in cfg and
+         cfg.get('syncRole') == 'server' and
+         'mod_folder.html' in templates and 'photo_viewer.html' in templates
+         and 'w_info_panel.html' in templates, list(cfg.keys()))
+sample = templates.get('mod_folder.html') or ''
+stripped = re.sub(r'<!--\s*(START|END)\s+BLOCK\s*:\s*\S+\s*-->', '',
+                  sample)
+ck.check('setup strips HTML comments but keeps block markers',
+         '<!--' not in stripped and
+         '<!-- START BLOCK:' in sample and
+         '<!-- END BLOCK:' in sample, None)
+st, hdrs, data = admin.req('GET', '/index.html')
+ck.check('static index.html is served with security headers',
+         st == 200 and b'<html' in data[:500].lower() and
+         hdrs.get('x-content-type-options') == 'nosniff' and
+         hdrs.get('x-frame-options') == 'SAMEORIGIN' and
+         hdrs.get('referrer-policy') == 'same-origin', (st, hdrs))
+st, hdrs, data = admin.req('GET', '/tpl/mod_folder.html')
+ck.check('raw template file is served with markers',
+         st == 200 and b'START BLOCK' in data and b'<!--' in data,
+         (st, len(data)))
+ck.check('template comments are stripped in /api/setup',
+         'Folder header' not in sample and
+         'START BLOCK' in sample and 'END BLOCK' in sample)
+st, hdrs, data = admin.req('GET', '/../configs/photoalbum.conf')
+ck.check('static path traversal is rejected', st == 404, (st, data[:80]))
+st, hdrs, data = admin.req('GET', '/css/ui.css')
+ck.check('css is served', st == 200 and 'text/css' in
+         (hdrs.get('content-type') or ''), (st, hdrs))
+st, hdrs, data = admin.req('GET', '/js/Ui.js')
+ck.check('js is served', st == 200 and b'export' in data, (st, hdrs))
+
+anon = Client(PORT)
+st, out = anon.json('GET', '/api/folders')
+ck.check('anonymous API request is 401', st == 401 and
+         out.get('errCode') == 'authErr', (st, out))
+st, out = anon.json('GET', '/api/status')
+ck.check('anonymous status is 401', st == 401, (st, out))
+st, out = anon.json('GET', '/api/task')
+ck.check('task state is open without auth',
+         st == 200 and out.get('maintenance') is False, (st, out))
+st, out = anon.json('POST', '/api/folder', {'name': 'x'},
+                    csrf=False)
+ck.check('POST without CSRF is 403', st == 403 and
+         out.get('errCode') == 'csrf', (st, out))
+st, out = anon.json('DELETE', '/api/media/%s' % ('a' * 64),
+                    csrf=False)
+ck.check('DELETE without CSRF is 403', st == 403 and
+         out.get('errCode') == 'csrf', (st, out))
+st, out = admin.json('POST', '/api/folder', {'name': 'x'},
+                     csrf=False,
+                     headers={'Origin': 'http://evil.example'})
+ck.check('POST from a foreign Origin is 403', st == 403, (st, out))
+st, out = anon.json('POST', '/api/login',
+                    {'login': 'admin', 'password': 'wrong'}, csrf=False)
+ck.check('wrong password is rejected',
+         out.get('status') == 'error' and
+         out.get('errCode') == 'userCredentialsErr', (st, out))
+st, out = anon.json('POST', '/api/login', {}, csrf=False)
+ck.check('login without fields is rejected',
+         out.get('status') == 'error', (st, out))
+st, out = admin.json('GET', '/api/user')
+ck.check('admin user info is exposed without password',
+         st == 200 and out.get('userInfo', {}).get('login') == 'admin' and
+         'password' not in json.dumps(out), out)
+st, hdrs, data = admin.req('GET', '/api/logout')
+ck.check('logout succeeds', st == 200, (st, hdrs))
+st, out = admin.json('GET', '/api/user')
+ck.check('logged out session is 401', st == 401 and
+         out.get('errCode') == 'authErr', (st, out))
+st, out = admin.login('admin', 'admin')
+ck.check('admin login again', st == 200, (st, out))
+
+# ===== users and roles =====
+
+ck.section('users and roles')
+st, out = admin.json('GET', '/api/users')
+usersList = out.get('users') or []
+ck.check('admin lists users without password hashes',
+         st == 200 and len(usersList) >= 1 and
+         'password' not in json.dumps(out), out)
+
+aliceUser, st, out = makeUser('alice', 'Alice', 'alice-pass',
+                              {'can_view_private': False})
+bobUser, st2, out2 = makeUser('bob', 'Bob', 'bob-pass',
+                              {'can_view_private': True, 'read_only': True})
+carolUser, st3, out3 = makeUser('carol', 'Carol', 'carol-pass',
+                                {'folders': []})
+daveUser, st4, out4 = makeUser('dave', 'Dave', 'dave-pass', None)
+ck.check('admin creates users with options',
+         st == 200 and aliceUser.get('login') == 'alice' and
+         st2 == 200 and bobUser.get('options', {}).get('read_only') is True
+         and carolUser.get('options', {}).get('folders') == [] and
+         daveUser.get('login') == 'dave',
+         (st, out, st2, out2))
+ck.check('user info does not expose password hash',
+         'password' not in aliceUser and 'alice-pass' not in json.dumps(out))
+alice, st, out = loginAs('alice', 'alice-pass')
+bob, st, out = loginAs('bob', 'bob-pass')
+carol, st, out = loginAs('carol', 'carol-pass')
+dave, st, out = loginAs('dave', 'dave-pass')
+ck.check('all created users can log in',
+         alice.cookie != '' and bob.cookie != '' and
+         carol.cookie != '' and dave.cookie != '')
+st, out = alice.json('GET', '/api/users')
+ck.check('non-admin cannot list users', st == 403 and
+         out.get('errCode') == 'accessDenied', (st, out))
+st, out = alice.json('POST', '/api/users',
+                     {'login': 'x', 'name': 'X', 'password': 'x1234567'})
+ck.check('non-admin cannot create users', st == 403, (st, out))
+st, out = admin.json('POST', '/api/users',
+                     {'login': 'alice', 'name': 'A2', 'password': 'p1234567'})
+ck.check('duplicate login is rejected', out.get('status') == 'error',
+         (st, out))
+st, out = admin.json('POST', '/api/users',
+                     {'login': '', 'name': 'N', 'password': 'p1234567'})
+ck.check('empty login is rejected', out.get('status') == 'error',
+         (st, out))
+st, out = admin.json('POST', '/api/users',
+                     {'login': 'gen', 'name': 'Generated'})
+generated = out.get('password')
+ck.check('user without a password gets a generated one',
+         st == 200 and bool(generated), (st, out))
+genClient, st, out = loginAs('gen', generated)
+ck.check('generated password works', st == 200, (st, out))
+
+aliceId = aliceUser.get('id')
+st, out = admin.json('POST', '/api/user/update',
+                     {'id': aliceId, 'name': 'Alice Updated',
+                      'login': 'alice2'})
+ck.check('user update changes name and login',
+         st == 200 and out.get('user', {}).get('login') == 'alice2' and
+         out.get('user', {}).get('name') == 'Alice Updated', (st, out))
+st, out = alice.json('GET', '/api/user')
+ck.check('existing session survives a name/login update',
+         st == 200 and out.get('userInfo', {}).get('login') == 'alice2',
+         (st, out))
+st, out = admin.json('POST', '/api/user/update',
+                     {'id': aliceId, 'is_enabled': False})
+ck.check('disabled user sessions are cleared',
+         st == 200 and out.get('user', {}).get('is_enabled') is False)
+st, out = alice.json('GET', '/api/user')
+ck.check('disabled user is unauthorized', st == 401, (st, out))
+st, out = loginAs('alice2', 'alice-pass')[0].json('GET', '/api/user')
+ck.check('disabled user cannot log in', st == 401, (st, out))
+st, out = admin.json('POST', '/api/user/update',
+                     {'id': aliceId, 'is_enabled': True})
+ck.check('user can be enabled back', st == 200, (st, out))
+alice, st, out = loginAs('alice2', 'alice-pass')
+ck.check('enabled user can log in again', st == 200, (st, out))
+st, out = alice.json('POST', '/api/user/password',
+                     {'oldPassword': 'wrong', 'newPassword': 'new-pass'})
+ck.check('wrong current password is rejected',
+         out.get('errCode') == 'userCredentialsErr', (st, out))
+st, out = alice.json('POST', '/api/user/password',
+                     {'oldPassword': 'alice-pass',
+                      'newPassword': 'alice-new'})
+ck.check('user changes own password', st == 200, (st, out))
+st, out = alice.json('GET', '/api/user')
+ck.check('own session survives a password change', st == 200, (st, out))
+st, out = loginAs('alice2', 'alice-pass')[0].json('GET', '/api/user')
+ck.check('old password no longer logs in', st == 401, (st, out))
+alice2, st, out = loginAs('alice2', 'alice-new')
+ck.check('new password logs in', st == 200, (st, out))
+alice = alice2
+st, out = admin.json('POST', '/api/user/update',
+                     {'id': aliceId, 'password': 'reset-pass'})
+ck.check('admin resets a user password', st == 200, (st, out))
+st, out = alice.json('GET', '/api/user')
+ck.check('password reset ends the user sessions', st == 401, (st, out))
+alice, st, out = loginAs('alice2', 'reset-pass')
+ck.check('user logs in with the reset password', st == 200, (st, out))
+# last administrator cannot be demoted/deleted, cannot delete yourself
+adminId = 1
+st, out = admin.json('POST', '/api/user/update',
+                     {'id': adminId, 'options': {'is_admin': False}})
+ck.check('last administrator cannot be demoted', st == 403 and
+         out.get('errCode') == 'accessDenied', (st, out))
+st, out = admin.json('POST', '/api/user/delete', {'id': adminId})
+ck.check('administrator cannot delete self', out.get('status') == 'error',
+         (st, out))
+st, out = admin.json('POST', '/api/user/delete', {'id': 99000})
+ck.check('deleting an unknown user is notFound', st == 404, (st, out))
+genId = 0
+st, out = admin.json('GET', '/api/users')
+for row in out.get('users') or []:
+    if row.get('login') == 'gen':
+        genId = row.get('id')
+st, out = admin.json('POST', '/api/user/delete', {'id': genId})
+ck.check('admin deletes a user', st == 200, (st, out))
+st, out = genClient.json('GET', '/api/user')
+ck.check('deleted user session is invalid', st == 401, (st, out))
+# show_superprivate is an admin option
+st, out = alice.json('POST', '/api/user/superprivate', {'value': False})
+ck.check('non-admin cannot toggle show_superprivate', st == 403,
+         (st, out))
+st, out = admin.json('POST', '/api/user/superprivate', {'value': False})
+ck.check('admin toggles show_superprivate',
+         st == 200 and out.get('userInfo', {}).get('show_superprivate')
+         is False, (st, out))
+st, out = admin.json('POST', '/api/user/superprivate', {'value': True})
+ck.check('admin restores show_superprivate',
+         st == 200 and out.get('userInfo', {}).get('show_superprivate')
+         is True, (st, out))
+
+# ===== folders, uploads and privacy setup =====
+
+ck.section('folders, uploads and privacy setup')
+st, out = admin.json('POST', '/api/folder',
+                     {'name': 'Публичная', 'description': 'Публичная папка',
+                      'tags': ['nature', 'test']})
+pubPath = out.get('path')
+ck.check('create public folder via API',
+         st == 200 and pubPath == 'publichnaya' and
+         out.get('folder', {}).get('name') == 'Публичная' and
+         out.get('folder', {}).get('description') == 'Публичная папка',
+         (st, out))
+st, out = admin.json('POST', '/api/folder',
+                     {'name': 'Подпапка', 'parentPath': pubPath})
+subPath = out.get('path')
+ck.check('create subfolder', st == 200 and subPath ==
+         'publichnaya/podpapka', (st, out))
+st, out = admin.json('POST', '/api/folder', {'name': 'Приватная',
+                                             'parentPath': ''})
+privPath = out.get('path')
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': privPath, 'privacy': 'private'})
+ck.check('folder privacy is changed by admin',
+         st == 200 and out.get('folder', {}).get('privacy') == 'private',
+         (st, out))
+st, out = admin.json('POST', '/api/folder', {'name': 'Секретная'})
+supPath = out.get('path')
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': supPath, 'privacy': 'superPrivate'})
+ck.check('superPrivate folder is set',
+         st == 200 and out.get('folder', {}).get('privacy') ==
+         'superPrivate', (st, out))
+st, out = admin.json('POST', '/api/folder', {'name': 'Другая'})
+otherPath = out.get('path')
+st, out = admin.json('POST', '/api/folder',
+                     {'name': 'Приватная', 'parentPath': ''})
+ck.check('duplicate folder name makes a unique path',
+         st == 200 and out.get('path') == 'privatnaya-2', (st, out))
+st, out = admin.json('POST', '/api/folder', {'name': '   '})
+ck.check('empty folder name is rejected', out.get('status') == 'error',
+         (st, out))
+st, out = admin.json('POST', '/api/folder',
+                     {'name': 'X', 'parentPath': 'no-such-folder'})
+ck.check('creating a folder in a missing parent is notFound',
+         st == 404, (st, out))
+
+uploads = {}
+
+
+def upload(client, path, name, data=PNG, mime='image/png'):
+    st, out = client.json('POST', urlUpload(path, name), data,
+                          headers={'Content-Type': mime})
+    return st, out
+
+
+st, out = upload(admin, pubPath, 'pub.png', photoBytes('pub'))
+uploads['pub'] = out.get('hash')
+ck.check('upload photo to public folder',
+         st == 200 and out.get('kind') == 'photo' and
+         out.get('hash') == sha(photoBytes('pub')), (st, out))
+st, out = upload(admin, subPath, 'sub.png', photoBytes('sub'))
+uploads['sub'] = out.get('hash')
+st, out = upload(admin, pubPath, 'pub_private.png', photoBytes('priv'))
+uploads['pub_private'] = out.get('hash')
+st, out = admin.json('POST', '/api/photo/update',
+                     {'hash': uploads['pub_private'],
+                      'privacy': 'private'})
+ck.check('photo privacy is changed by admin',
+         st == 200 and out.get('photo', {}).get('privacy') == 'private',
+         (st, out))
+st, out = upload(admin, privPath, 'priv.png', photoBytes('private'))
+uploads['priv'] = out.get('hash')
+st, out = upload(admin, supPath, 'sup.png', photoBytes('super'))
+uploads['sup'] = out.get('hash')
+st, out = upload(admin, otherPath, 'other.png', photoBytes('other'))
+uploads['other'] = out.get('hash')
+st, out = upload(admin, pubPath, 'clip.mp4', CLIP, 'video/mp4')
+uploads['video'] = out.get('hash')
+ck.check('upload video to public folder',
+         st == 200 and out.get('kind') == 'video' and
+         out.get('duration', 0) > 1.5 and out.get('poster'),
+         (st, out))
+# alice uploads a photo into the public folder (foreign media for a share)
+st, out = upload(alice, pubPath, 'foreign.png', photoBytes('foreign'))
+uploads['foreign'] = out.get('hash')
+ck.check('alice uploads a photo to the public folder',
+         st == 200 and out.get('hash') == sha(photoBytes('foreign')),
+         (st, out))
+# carol is restricted to the public folder only
+st, out = admin.json('POST', '/api/user/update',
+                     {'id': carolUser.get('id'),
+                      'options': {'folders': [pubPath]}})
+ck.check('carol gets a folder scope',
+         st == 200 and out.get('user', {}).get('options', {}).get(
+             'folders') == [pubPath], (st, out))
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': pubPath, 'description':
+                      'Публичная папка: nature и test'})
+ck.check('folder description update', st == 200, (st, out))
+
+# ===== visibility and permissions =====
+
+ck.section('visibility, privacy and permissions')
+st, out = alice.json('GET', '/api/folders')
+alicePaths = sorted([r.get('path') for r in (out.get('folders') or [])])
+ck.check('alice does not see private/superPrivate folders',
+         st == 200 and pubPath in alicePaths and subPath in alicePaths and
+         privPath not in alicePaths and supPath not in alicePaths and
+         otherPath in alicePaths, alicePaths)
+st, out = alice.json('GET', urlFolder(privPath))
+ck.check('private folder is notFound for alice', st == 404 and
+         out.get('errCode') == 'notFound', (st, out))
+st, out = alice.json('GET', urlFolder(supPath))
+ck.check('superPrivate folder is notFound for alice', st == 404,
+         (st, out))
+st, pubFolder = getFolder(alice, pubPath)
+st, out = alice.json('GET', '/api/folder?path=')
+rootAlice = out.get('folder') or {}
+ck.check('root folder list excludes hidden folders for alice',
+         pubPath in [r.get('path') for r in rootAlice.get('folders', [])]
+         and privPath not in [r.get('path')
+                              for r in rootAlice.get('folders', [])] and
+         supPath not in [r.get('path')
+                         for r in rootAlice.get('folders', [])])
+ck.check('alice sees only public photos in the folder',
+         'pub.png' in names(pubFolder.get('photos')) and
+         'pub_private.png' not in names(pubFolder.get('photos')) and
+         'foreign.png' in names(pubFolder.get('photos')) and
+         'clip.mp4' in names(pubFolder.get('videos')), pubFolder)
+ck.check('hidden content is counted but not enumerated for a user',
+         pubFolder.get('hiddenContent') is True and
+         pubFolder.get('hiddenPhotos') is None and
+         pubFolder.get('canCreate') is True and
+         pubFolder.get('readOnly') is False, pubFolder)
+st, out = alice.json('GET', '/api/media/%s/info' % uploads['pub_private'])
+ck.check('private photo info is notFound for alice', st == 404, (st, out))
+st, hdrs, data = alice.req('GET', '/api/media/%s' % uploads['pub_private'])
+ck.check('private photo bytes are notFound for alice', st == 404,
+         (st, hdrs))
+st, out = alice.json('GET', '/api/media/%s/info' % uploads['pub'])
+ck.check('public photo info is available to alice',
+         st == 200 and out.get('hash') == uploads['pub'] and
+         out.get('width') == 16 and out.get('height') == 16 and
+         out.get('folders') and 'exif' in out and 'video' not in out,
+         (st, out))
+
+# bob: can_view_private + read_only
+st, out = bob.json('GET', urlFolder(privPath))
+ck.check('bob with can_view_private sees a private folder',
+         st == 200 and out.get('folder', {}).get('readOnly') is True,
+         (st, out))
+st, out = bob.json('GET', '/api/media/%s/info' % uploads['pub_private'])
+ck.check('bob sees a private photo', st == 200, (st, out))
+st, pubFolderBob = getFolder(bob, pubPath)
+ck.check('bob sees the private photo in the folder list',
+         'pub_private.png' in names(pubFolderBob.get('photos')),
+         pubFolderBob)
+st, out = bob.json('POST', '/api/folder',
+                   {'name': 'bob-dir', 'parentPath': ''})
+ck.check('read-only user cannot create a folder', st == 403 and
+         out.get('errCode') == 'accessDenied', (st, out))
+st, out = upload(bob, pubPath, 'bob.png', photoBytes('bob'))
+ck.check('read-only user cannot upload', st == 403 and
+         out.get('errCode') == 'accessDenied', (st, out))
+st, out = bob.json('POST', '/api/photo/update',
+                   {'hash': uploads['pub'], 'description': 'hack'})
+ck.check('read-only user cannot edit photo meta', st == 403, (st, out))
+st, out = bob.json('POST', '/api/folder/photo/delete',
+                   {'path': pubPath, 'linkName': 'pub.png'})
+ck.check('read-only user cannot delete a link', st == 403, (st, out))
+st, out = bob.json('POST', '/api/folder/photos/copy',
+                   {'path': pubPath, 'targetPath': otherPath,
+                    'linkNames': ['pub.png']})
+ck.check('read-only user cannot copy photos', st == 403, (st, out))
+
+# admin superprivate toggle hides the superPrivate folder
+st, out = admin.json('POST', '/api/user/superprivate', {'value': False})
+st, out = admin.json('GET', urlFolder(supPath))
+ck.check('admin with show_superprivate=false does not see the folder',
+         st == 404, (st, out))
+st, out = admin.json('GET', '/api/media/%s/info' % uploads['sup'])
+ck.check('admin with show_superprivate=false cannot open the photo',
+         st == 404, (st, out))
+st, out = admin.json('POST', '/api/user/superprivate', {'value': True})
+st, out = admin.json('GET', urlFolder(supPath))
+ck.check('admin with show_superprivate=true sees the folder again',
+         st == 200, (st, out))
+
+# carol: folder scope only
+st, out = carol.json('GET', '/api/folders')
+carolPaths = sorted([r.get('path') for r in (out.get('folders') or [])])
+ck.check('carol sees only her scope',
+         st == 200 and pubPath in carolPaths and subPath in carolPaths and
+         otherPath not in carolPaths and privPath not in carolPaths,
+         carolPaths)
+st, out = carol.json('GET', urlFolder(otherPath))
+ck.check('carol cannot open a folder outside her scope',
+         st == 404, (st, out))
+st, out = upload(carol, pubPath, 'carol.png', photoBytes('carol'))
+ck.check('carol can upload into her allowed folder',
+         st == 200 and out.get('kind') == 'photo', (st, out))
+uploads['carol'] = out.get('hash')
+st, out = upload(carol, otherPath, 'carol2.png', photoBytes('carol2'))
+ck.check('carol cannot upload outside her scope', st == 404, (st, out))
+st, out = carol.json('POST', '/api/folder', {'name': 'root-dir'})
+ck.check('restricted user cannot create at the root', st == 403,
+         (st, out))
+st, out = carol.json('POST', '/api/folder',
+                     {'name': 'carol-dir', 'parentPath': pubPath})
+carolDir = out.get('path')
+ck.check('restricted user can create inside an allowed folder',
+         st == 200 and carolDir == pubPath + '/carol-dir', (st, out))
+st, out = carol.json('POST', '/api/folder/update',
+                     {'path': pubPath, 'description': 'hack'})
+ck.check('restricted user cannot modify a folder she does not own',
+         st == 403, (st, out))
+st, out = carol.json('POST', '/api/folder/update',
+                     {'path': carolDir, 'description': 'моя папка'})
+ck.check('carol can modify her own folder', st == 200, (st, out))
+st, out = carol.json('POST', '/api/photo/update',
+                     {'hash': uploads['carol'], 'description': 'my photo'})
+ck.check('carol can edit her own photo', st == 200, (st, out))
+st, out = carol.json('POST', '/api/photo/update',
+                     {'hash': uploads['pub'], 'description': 'hack'})
+ck.check('carol cannot edit another user photo', st == 403, (st, out))
+st, out = carol.json('POST', '/api/photo/update',
+                     {'hash': uploads['carol'], 'privacy': 'private'})
+ck.check('non-admin cannot change photo privacy', st == 403, (st, out))
+
+# dave: own folder, sharing and ownership
+st, out = dave.json('POST', '/api/folder',
+                    {'name': 'dave-dir', 'parentPath': pubPath})
+daveDir = out.get('path')
+st, out = upload(dave, daveDir, 'dave.png', photoBytes('dave'))
+uploads['dave'] = out.get('hash')
+ck.check('dave creates his own folder and photo',
+         st == 200 and daveDir == pubPath + '/dave-dir' and
+         out.get('kind') == 'photo', (st, out))
+st, out = dave.json('POST', '/api/folder/share',
+                    {'path': pubPath, 'subfolders': True})
+ck.check('dave cannot share the admin folder', st == 403 and
+         out.get('errCode') == 'accessDenied', (st, out))
+st, out = dave.json('POST', '/api/folder/share',
+                    {'path': daveDir, 'subfolders': True})
+ck.check('dave shares his own folder', st == 200 and
+         len(out.get('shareToken') or '') == 32, (st, out))
+daveToken = out.get('shareToken')
+st, out = dave.json('POST', '/api/folder/share',
+                    {'path': daveDir, 'enable': False})
+ck.check('dave closes his own share',
+         st == 200 and out.get('shareActive') is False, (st, out))
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': supPath, 'subfolders': True})
+ck.check('superPrivate folder cannot be shared', st == 403, (st, out))
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': 'no-such-folder', 'subfolders': True})
+ck.check('sharing a missing folder is notFound', st == 404, (st, out))
+
+# admin hidden content confirmation
+st, out = admin.json('POST', '/api/folder', {'name': 'Смешанная'})
+mixPath = out.get('path')
+st, out = upload(admin, mixPath, 'mix_public.png', photoBytes('mixpub'))
+mixPubHash = out.get('hash')
+st, out = upload(admin, mixPath, 'mix_super.png', photoBytes('mixsup'))
+mixSupHash = out.get('hash')
+admin.json('POST', '/api/photo/update',
+           {'hash': mixSupHash, 'privacy': 'superPrivate'})
+admin.json('POST', '/api/user/superprivate', {'value': False})
+st, out = admin.json('POST', '/api/folder/delete', {'path': mixPath})
+ck.check('deleting a folder with hidden content needs confirmation',
+         out.get('errCode') == 'confirmRequired', (st, out))
+st, out = admin.json('POST', '/api/folder/delete',
+                     {'path': mixPath, 'force': 1})
+ck.check('force deletes a folder with hidden content', st == 200,
+         (st, out))
+st, out = admin.json('GET', urlFolder(mixPath))
+ck.check('deleted folder is gone', st == 404, (st, out))
+admin.json('POST', '/api/user/superprivate', {'value': True})
+
+# ===== folder operations and link transfers =====
+
+ck.section('folder operations and transfers')
+st, out = admin.json('POST', '/api/folder', {'name': 'Операции'})
+opsPath = out.get('path')
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': opsPath, 'name': 'Переименована',
+                      'description': 'desc', 'tags': ['a', 'b']})
+renamedPath = out.get('path')
+ck.check('folder update renames and moves the folder',
+         st == 200 and renamedPath == 'pereimenovana' and
+         out.get('moved') is True and
+         out.get('folder', {}).get('description') == 'desc' and
+         out.get('folder', {}).get('tags') == ['a', 'b'], (st, out))
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': renamedPath, 'description': 'updated'})
+ck.check('folder update without rename keeps the path',
+         st == 200 and out.get('path') == renamedPath and
+         out.get('moved') is False, (st, out))
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': renamedPath, 'parentPath': otherPath})
+movedPath = out.get('path')
+ck.check('folder update moves a folder into another parent',
+         st == 200 and movedPath == otherPath + '/' + renamedPath and
+         out.get('moved') is True and
+         out.get('folder', {}).get('breadcrumbs', [{}])[-1].get('path')
+         == movedPath, (st, out))
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': renamedPath, 'name': '   '})
+ck.check('folder update rejects an empty name',
+         out.get('status') == 'error', (st, out))
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': movedPath, 'parentPath': movedPath})
+ck.check('folder cannot be moved into itself',
+         out.get('status') == 'error', (st, out))
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': 'no-such-folder', 'description': 'x'})
+ck.check('folder update of a missing folder is notFound', st == 404,
+         (st, out))
+# date folder and createDateFolder upload
+st, out = admin.json('POST', '/api/folder/date', {})
+datePath = out.get('path')
+ck.check('POST /api/folder/date creates a dated folder',
+         st == 200 and datePath and
+         re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d', out.get('folder', {})
+                  .get('name', '')), (st, out))
+st, out = admin.json('POST',
+                     urlUpload('', 'date_file.png', dateFolder=True,
+                               parentPath=pubPath),
+                     photoBytes('datefile'),
+                     headers={'Content-Type': 'image/png'})
+ck.check('upload with createDateFolder makes a folder and stores the file',
+         st == 200 and out.get('path', '').startswith(pubPath + '/') and
+         out.get('kind') == 'photo' and
+         re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d',
+                  out.get('folder', {}).get('name', '')), (st, out))
+# copy/move via API
+st, out = admin.json('POST', '/api/folder', {'name': 'Источник'})
+srcPath = out.get('path')
+st, out = admin.json('POST', '/api/folder', {'name': 'Цель'})
+dstPath = out.get('path')
+st, out = upload(admin, srcPath, 'one.png', photoBytes('one'))
+h1 = out.get('hash')
+st, out = upload(admin, srcPath, 'two.png', photoBytes('two'))
+h2 = out.get('hash')
+st, out = admin.json('POST', '/api/folder/photos/copy',
+                     {'path': srcPath, 'targetPath': dstPath,
+                      'linkNames': ['one.png']})
+ck.check('copy photos via API creates a link in the target',
+         st == 200 and out.get('copied') == 1 and
+         out.get('links') == ['one.png'] and
+         'one.png' in names((getFolder(admin, dstPath)[1]).get('photos'))
+         and 'one.png' in names((getFolder(admin, srcPath)[1]).get('photos')),
+         (st, out))
+st, out = admin.json('POST', '/api/folder/photos/copy',
+                     {'path': srcPath, 'targetPath': dstPath,
+                      'linkNames': ['one.png']})
+ck.check('copy photos is idempotent for an existing blob',
+         st == 200 and out.get('copied') == 0 and
+         out.get('skipped') == ['one.png'], (st, out))
+st, out = admin.json('POST', '/api/folder/photos/move',
+                     {'path': srcPath, 'targetPath': dstPath,
+                      'linkNames': ['two.png']})
+ck.check('move photos via API moves the link',
+         st == 200 and out.get('moved') == 1 and
+         'two.png' not in names((getFolder(admin, srcPath)[1])
+                                .get('photos')) and
+         'two.png' in names((getFolder(admin, dstPath)[1]).get('photos')),
+         (st, out))
+st, out = admin.json('POST', '/api/folder/photos/move',
+                     {'path': srcPath, 'targetPath': dstPath,
+                      'linkNames': []})
+ck.check('transfer without link names is rejected',
+         out.get('status') == 'error', (st, out))
+st, out = admin.json('POST', '/api/folder/photos/copy',
+                     {'path': srcPath, 'targetPath': 'no-such',
+                      'linkNames': ['one.png']})
+ck.check('transfer to a missing folder is notFound', st == 404, (st, out))
+st, out = admin.json('POST', '/api/folder/photos/copy',
+                     {'path': srcPath, 'targetPath': dstPath,
+                      'linkNames': ['missing.png']})
+ck.check('transfer of a missing link is notFound', st == 404, (st, out))
+# delete a link only
+st, out = upload(admin, otherPath, 'link_del.png', photoBytes('linkdel'))
+linkDelHash = out.get('hash')
+st, out = admin.json('POST', '/api/folder/photo/delete',
+                     {'path': otherPath, 'linkName': 'link_del.png'})
+ck.check('photo link delete removes the link from the folder',
+         st == 200 and 'link_del.png' not in
+         names((getFolder(admin, otherPath)[1]).get('photos')), (st, out))
+st, out = admin.json('GET', '/api/media/%s/info' % linkDelHash)
+ck.check('a blob with no links is not accessible via info',
+         st == 404, (st, out))
+st, out = admin.json('POST', '/api/folder/photo/delete',
+                     {'path': otherPath, 'linkName': 'missing.png'})
+ck.check('deleting a missing link is notFound', st == 404, (st, out))
+
+# photo meta/tags and media delete
+st, out = upload(admin, otherPath, 'meta.png', photoBytes('meta'))
+metaHash = out.get('hash')
+st, out = admin.json('POST', '/api/photo/update',
+                     {'hash': metaHash, 'description': 'Описание фото',
+                      'tags': ['tag1', 'tag2', 'tag1'],
+                      'origName': 'renamed.png'})
+ck.check('photo update stores description, tags and origName',
+         st == 200 and out.get('photo', {}).get('description') ==
+         'Описание фото' and
+         out.get('photo', {}).get('tags') == ['tag1', 'tag2'] and
+         out.get('photo', {}).get('origName') == 'renamed.png',
+         (st, out))
+st, out = admin.json('GET', '/api/photo/%s/folders' % metaHash)
+ck.check('photo folders endpoint lists the folder',
+         st == 200 and any(f.get('path') == otherPath
+                           for f in out.get('folders', [])), (st, out))
+st, out = admin.json('POST', '/api/photos/tags',
+                     {'hashes': [metaHash, h1, 'bad'], 'tags': ['bulk']})
+ck.check('bulk tags update visible hashes and skip invalid ones',
+         st == 200 and out.get('updated') == 2 and
+         (pa.albums.blobs.meta(h1).get('tags') == ['bulk']), (st, out))
+st, out = admin.json('GET', '/api/media/%s/info' % metaHash)
+ck.check('media info reflects photo meta updates',
+         st == 200 and out.get('description') == 'Описание фото' and
+         out.get('tags') == ['bulk'], (st, out))
+st, out = admin.json('POST', '/api/photo/update',
+                     {'hash': metaHash, 'privacy': 'private'})
+ck.check('admin changes photo privacy', st == 200 and
+         out.get('photo', {}).get('privacy') == 'private', (st, out))
+st, out = alice.json('GET', '/api/media/%s/info' % metaHash)
+ck.check('privacy change hides the photo from alice', st == 404,
+         (st, out))
+st, out = admin.json('POST', '/api/photo/update',
+                     {'hash': metaHash, 'privacy': 'public'})
+# media delete
+st, out = admin.json('DELETE', '/api/media/%s' % metaHash)
+ck.check('media delete without confirm needs confirmation',
+         out.get('errCode') == 'confirmRequired' and
+         otherPath in (out.get('reason') or ''), (st, out))
+st, out = admin.json('DELETE', '/api/media/%s?confirm=1' % metaHash)
+ck.check('media delete with confirm removes the blob and links',
+         st == 200 and out.get('hash') == metaHash and
+         out.get('links', 0) >= 1 and
+         not any(p.get('url') == metaHash for p in
+                 (getFolder(admin, otherPath)[1]).get('photos') or [])
+         and not os.path.isfile(os.path.join(
+             STORAGE, 'blob_photo', '%s.png' % metaHash)), (st, out))
+st, out = alice.json('DELETE', '/api/media/%s?confirm=1' % h1)
+ck.check('non-admin cannot delete media', st == 403, (st, out))
+st, out = admin.json('DELETE', '/api/media/%s?confirm=1' % ('f' * 64))
+ck.check('media delete of an unknown hash is notFound', st == 404,
+         (st, out))
+
+# ===== uploads: check, limits, sanitizing, types =====
+
+ck.section('uploads: check, limits and sanitizing')
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'x.png', 'size': 100, 'parentPath': pubPath})
+ck.check('upload/check photo has quota/free fields',
+         st == 200 and out.get('ok') is True and
+         out.get('kind') == 'photo' and 'freeSpace' in out and
+         'maxSize' in out and out.get('quotaLeft') is None, (st, out))
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'x.mp4', 'size': 100, 'parentPath': pubPath})
+ck.check('upload/check video reports quota fields',
+         st == 200 and out.get('ok') is True and
+         out.get('kind') == 'video' and 'quota' in out and
+         'quotaLeft' in out, (st, out))
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'x.png', 'size': 100,
+                      'parentPath': 'missing'})
+ck.check('upload/check missing parent is notFound', st == 404, (st, out))
+st, out = bob.json('POST', '/api/upload/check',
+                   {'name': 'x.png', 'size': 100, 'parentPath': pubPath})
+ck.check('upload/check for read-only user is denied', st == 403,
+         (st, out))
+maxPhoto = pa.conf.photoalbum['maxPhotoSize']
+pa.conf.photoalbum['maxPhotoSize'] = 10
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'x.png', 'size': 100, 'parentPath': pubPath})
+ck.check('upload/check reports tooLarge',
+         out.get('ok') is False and out.get('reason') == 'tooLarge',
+         (st, out))
+st, out = upload(admin, pubPath, 'toolarge.png', PNG)
+ck.check('upload over maxPhotoSize is rejected with 413',
+         st == 413 and out.get('errCode') == 'tooLarge', (st, out))
+pa.conf.photoalbum['maxPhotoSize'] = maxPhoto
+
+reserve = pa.conf.photoalbum['minFreeDiskSpace']
+pa.conf.photoalbum['minFreeDiskSpace'] = 10 ** 18
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'x.png', 'size': 100, 'parentPath': pubPath})
+ck.check('upload/check reports not enough disk space',
+         out.get('ok') is False and
+         out.get('reason') in ('noFreeSpace', 'notEnoughDisk'),
+         (st, out))
+pa.conf.photoalbum['minFreeDiskSpace'] = reserve
+
+st, out = upload(admin, pubPath, '../evil.png', photoBytes('evil'))
+ck.check('upload path traversal in the name is sanitized',
+         st == 200 and out.get('name') == 'evil.png' and
+         os.path.islink(os.path.join(STORAGE, 'albums', pubPath,
+                                     'evil.png')) and
+         not os.path.exists(os.path.join(STORAGE, 'albums', 'evil.png')),
+         (st, out))
+st, out = upload(admin, pubPath, 'not_really.jpg', photoBytes('mismatch'))
+mismatchHash = out.get('hash')
+st, out = admin.json('GET', '/api/media/%s/info' % mismatchHash)
+ck.check('content type wins over the file extension',
+         st == 200 and out.get('mime') == 'image/png' and
+         out.get('kind') == 'photo', (st, out))
+st, hdrs, data = admin.req('GET', '/api/media/%s' % mismatchHash)
+ck.check('media Content-Type is sniffed from content',
+         st == 200 and hdrs.get('content-type') == 'image/png', (st, hdrs))
+st, hdrs, data = admin.req(
+    'GET', '/api/media/%s?download=1&name=my%%20photo' % mismatchHash)
+ck.check('download disposition carries the requested name',
+         st == 200 and 'attachment' in
+         (hdrs.get('content-disposition') or '') and
+         'my%20photo' in (hdrs.get('content-disposition') or ''),
+         (st, hdrs))
+st, out = upload(admin, pubPath, 'bad.txt', b'plain text',
+                 'text/plain')
+ck.check('unsupported upload type is 415',
+         st == 415 and out.get('errCode') == 'unsupportedType', (st, out))
+st, out = upload(admin, 'missing-folder', 'x.png', PNG)
+ck.check('upload into a missing folder is notFound', st == 404, (st, out))
+st, out = upload(admin, pubPath, 'dup_other.png', photoBytes('pub'))
+ck.check('duplicate upload in another folder reuses the blob',
+         st == 200 and out.get('duplicate') is True and
+         out.get('hash') == uploads['pub'], (st, out))
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'dup_other.png', 'size': len(photoBytes('pub')),
+                      'parentPath': pubPath})
+ck.check('upload/check does not reject an existing duplicate',
+         out.get('ok') is True and out.get('kind') == 'photo', (st, out))
+
+# media/video details
+st, out = admin.json('GET', '/api/media/%s/info' % uploads['video'])
+ck.check('video info carries the video block and no exif',
+         st == 200 and out.get('kind') == 'video' and
+         (out.get('video') or {}).get('container') == 'mp4' and
+         (out.get('video') or {}).get('codec') == 'h264' and
+         (out.get('video') or {}).get('width') == 320 and
+         'exif' not in out, (st, out))
+st, hdrs, data = admin.req('GET', '/api/poster/%s' % uploads['video'])
+ck.check('video poster is a JPEG', st == 200 and
+         hdrs.get('content-type') == 'image/jpeg' and
+         data[:2] == b'\xff\xd8', (st, hdrs))
+st, hdrs, data = admin.req('GET', '/api/poster/%s' % uploads['pub'])
+ck.check('photo has no poster', st == 404, (st, hdrs))
+st, hdrs, data = admin.req('GET', '/api/photo/%s' % uploads['pub'])
+ck.check('photo endpoint returns the original bytes',
+         st == 200 and data == photoBytes('pub') and
+         hdrs.get('content-type') == 'image/png', (st, hdrs))
+st, hdrs, data = admin.req('GET', '/api/media/%s?size=thumb' %
+                           uploads['video'])
+ck.check('video thumb returns the poster',
+         st == 200 and hdrs.get('content-type') == 'image/jpeg' and
+         data[:2] == b'\xff\xd8', (st, hdrs))
+st, hdrs, data = admin.req('GET', '/api/media/%s?size=thumb' %
+                           uploads['pub'])
+ck.check('photo thumb returns an image',
+         st == 200 and hdrs.get('content-type') in
+         ('image/jpeg', 'image/png') and len(data) > 20, (st, hdrs))
+
+# ===== search =====
+
+ck.section('search')
+st, out = admin.json('POST', '/api/photo/update',
+                     {'hash': uploads['video'], 'description':
+                      'Видео с высоты: уникальный-токен',
+                      'tags': ['sky-video']})
+ck.check('video meta can be updated for search', st == 200, (st, out))
+st, out = admin.json('GET', '/api/search?q=' + quote('публичная'))
+ck.check('search finds folders by description',
+         st == 200 and any(r.get('path') == pubPath
+                           for r in out.get('folders', [])), (st, out))
+st, out = admin.json('GET', '/api/search?q=' + quote('УНИКАЛЬНЫЙ-ТОКЕН'))
+ck.check('search is case-insensitive and finds a video by description',
+         st == 200 and any(r.get('hash') == uploads['video']
+                           for r in out.get('videos', [])) and
+         out.get('videosTotal', 0) >= 1, (st, out))
+st, out = admin.json('GET', '/api/search?q=sky-video')
+ck.check('search finds by tag',
+         st == 200 and any(r.get('hash') == uploads['video']
+                           for r in out.get('videos', [])), (st, out))
+st, out = admin.json('GET', '/api/search?q=' + quote('Публичная'))
+ck.check('search result has totals and pagination fields',
+         st == 200 and 'total' in out and 'foldersTotal' in out and
+         'photosTotal' in out and 'videosTotal' in out and
+         'media' in out, out)
+st, out = admin.json('GET', '/api/search?q=' + quote('Публичная') +
+                     '&limit=1&offset=0')
+ck.check('search respects limit and keeps totals',
+         st == 200 and len(out.get('folders', [])) <= 1 and
+         out.get('foldersTotal', 0) >= 1, out)
+st, out = alice.json('GET', '/api/search?q=' + quote('Приватная'))
+ck.check('search excludes a private folder from alice',
+         st == 200 and not [r for r in out.get('folders', [])
+                            if r.get('path') == privPath], out)
+st, out = carol.json('GET', '/api/search?q=' + quote('Другая'))
+ck.check('search respects the folder scope',
+         st == 200 and not [r for r in out.get('folders', [])
+                            if r.get('path') == otherPath], out)
+st, out = admin.json('GET', '/api/search?q=')
+ck.check('empty search returns visible objects',
+         st == 200 and out.get('total', 0) >= 1, out)
+
+# ===== public share =====
+
+ck.section('public share')
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': pubPath, 'subfolders': True})
+pubToken = out.get('shareToken')
+ck.check('admin enables a public share',
+         st == 200 and len(pubToken or '') == 32 and
+         out.get('shareActive') is True and
+         out.get('shareSubfolders') is True, (st, out))
+st, out = anon.json('GET', '/api/share/%s' % pubToken)
+shareRoot = out.get('folder') or {}
+ck.check('public share shows public photos and video only',
+         st == 200 and 'pub.png' in names(shareRoot.get('photos')) and
+         'pub_private.png' not in names(shareRoot.get('photos')) and
+         'foreign.png' not in names(shareRoot.get('photos')) and
+         'clip.mp4' in names(shareRoot.get('videos')) and
+         any(f.get('path') == subPath for f in
+             (shareRoot.get('folders') or [])), shareRoot)
+st, out = anon.json('GET', '/api/share/%s?path=podpapka' % pubToken)
+shareChild = out.get('folder') or {}
+ck.check('public share navigates into a subfolder',
+         st == 200 and 'sub.png' in names(shareChild.get('photos')) and
+         shareChild.get('breadcrumbs', [{}])[-1].get('name') ==
+         'Подпапка', (st, out))
+st, hdrs, data = anon.req('GET', '/s/%s' % pubToken)
+ck.check('public share page is HTML',
+         st == 200 and b'<html' in data[:500].lower(), (st, hdrs))
+st, hdrs, data = anon.req('GET', '/s/%s/podpapka' % pubToken)
+ck.check('public share page for a subfolder is HTML',
+         st == 200 and b'<html' in data[:500].lower(), (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/share/%s/photo/%s' %
+                          (pubToken, uploads['pub']))
+ck.check('public photo endpoint returns the photo',
+         st == 200 and data == photoBytes('pub') and
+         hdrs.get('content-type') == 'image/png', (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/share/%s/media/%s' %
+                          (pubToken, uploads['video']),
+                          headers={'Range': 'bytes=0-99'})
+ck.check('public video supports Range',
+         st == 206 and data == CLIP[:100], (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/share/%s/poster/%s' %
+                          (pubToken, uploads['video']))
+ck.check('public poster is accessible',
+         st == 200 and data[:2] == b'\xff\xd8', (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/share/%s/photo/%s' %
+                          (pubToken, uploads['pub_private']))
+ck.check('private photo is hidden in a public share',
+         st == 404, (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/share/%s/photo/%s' %
+                          (pubToken, uploads['foreign']))
+ck.check('foreign media is hidden in a public share',
+         st == 404, (st, hdrs))
+st, out = anon.json('GET', '/api/share/%s' % ('0' * 32))
+ck.check('unknown share token is notFound', st == 404, (st, out))
+# share archive contains only visible photos
+st, out = anon.json('POST', '/api/share/%s/archive' % pubToken,
+                    {'kind': 'photos', 'subfolders': True})
+shareArchive = (out.get('archive') or {}).get('id')
+ck.check('share archive request is accepted',
+         st == 200 and bool(shareArchive), (st, out))
+row = wait_archive(anon, shareArchive, token=pubToken)
+ck.check('share archive is ready', row.get('state') == 'ready', row)
+st, hdrs, data = anon.req('GET', '/api/share/%s/archive/%s/download' %
+                          (pubToken, shareArchive))
+znames = zipfile.ZipFile(io.BytesIO(data)).namelist() \
+    if st == 200 and data[:2] == b'PK' else []
+ck.check('share archive contains visible files and not hidden ones',
+         st == 200 and any(n.endswith('pub.png') for n in znames) and
+         not any(n.endswith('pub_private.png') for n in znames) and
+         not any(n.endswith('foreign.png') for n in znames), znames)
+st, out = anon.json('DELETE',
+                    '/api/share/%s/archive/%s' % (pubToken, shareArchive))
+ck.check('share archive can be deleted', st == 200, (st, out))
+
+# share with subfolders=false
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': pubPath, 'subfolders': True})
+ck.check('active share keeps its settings', st == 200 and
+         out.get('shareToken') == pubToken, (st, out))
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': pubPath, 'enable': False})
+ck.check('admin closes the share', st == 200 and
+         out.get('shareActive') is False, (st, out))
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': pubPath, 'subfolders': False})
+pubToken2 = out.get('shareToken')
+ck.check('share can be re-enabled without subfolders',
+         st == 200 and pubToken2 and pubToken2 != pubToken, (st, out))
+st, out = anon.json('GET', '/api/share/%s' % pubToken2)
+shareRoot2 = out.get('folder') or {}
+ck.check('subfolders=false hides child folders',
+         st == 200 and shareRoot2.get('folders') == [], shareRoot2)
+st, out = anon.json('GET', '/api/share/%s?path=podpapka' % pubToken2)
+ck.check('subfolders=false makes a child path notFound', st == 404,
+         (st, out))
+st, hdrs, data = anon.req('GET', '/api/share/%s/media/%s' %
+                          (pubToken2, uploads['sub']))
+ck.check('subfolders=false hides child media', st == 404, (st, hdrs))
+st, out = dave.json('POST', '/api/share/close', {'path': pubPath})
+ck.check('a user cannot close a foreign share', st == 404, (st, out))
+st, out = admin.json('POST', '/api/share/close', {'path': pubPath})
+ck.check('admin closes the share via share/close',
+         st == 200 and out.get('closed') is True, (st, out))
+st, out = anon.json('GET', '/api/share/%s' % pubToken2)
+ck.check('closed share token is notFound', st == 404, (st, out))
+st, out = admin.json('GET', '/api/shares')
+ck.check('shares list has no closed shares',
+         not [r for r in out.get('shares', []) if r.get('token') in
+              (pubToken, pubToken2)], out)
+
+# ===== audit =====
+
+ck.section('audit')
+st, out = admin.json('GET', '/api/audit?limit=5')
+ck.check('audit returns entries, total and paging',
+         st == 200 and len(out.get('entries', [])) <= 5 and
+         out.get('total', 0) >= 5 and out.get('limit') == 5 and
+         out.get('offset') == 0, (st, {k: out.get(k) for k in
+                                       ('total', 'limit', 'offset')}))
+st, out = admin.json('GET', '/api/audit?action=folderCreate&limit=100')
+ck.check('audit filters by action',
+         st == 200 and out.get('entries') and
+         all(e.get('action') == 'folderCreate'
+             for e in out.get('entries', [])), (st, out.get('entries', [])[:1]))
+st, out = admin.json('GET', '/api/audit?action=login&userId=1&limit=50')
+ck.check('audit filters by user',
+         st == 200 and out.get('entries') and
+         all(e.get('action') == 'login' and e.get('userId') == 1
+             for e in out.get('entries', [])), (st, out.get('entries', [])[:1]))
+st, out = admin.json('GET', '/api/audit?limit=2&offset=2')
+ck.check('audit paging offset works',
+         st == 200 and len(out.get('entries', [])) <= 2, (st, out))
+st, out = alice.json('GET', '/api/audit')
+ck.check('non-admin cannot read the audit log', st == 403, (st, out))
+auditPath = os.path.join(STORAGE, 'audit.log')
+auditText = read_bytes(auditPath).decode('utf-8', 'replace')
+lines = [ln for ln in auditText.splitlines() if ln.strip()]
+parsed = []
+for line in lines:
+    try:
+        parsed.append(json.loads(line))
+    except Exception:
+        parsed.append(None)
+ck.check('audit.log is valid JSON lines',
+         bool(parsed) and all(isinstance(x, dict) for x in parsed),
+         [x for x in parsed if x is None][:2])
+ck.check('audit contains the expected actions',
+         any(e.get('action') == 'folderCreate' for e in parsed) and
+         any(e.get('action') == 'photoUpload' for e in parsed) and
+         any(e.get('action') == 'folderShareEnable' for e in parsed))
+ck.check('audit never stores passwords',
+         'alice-pass' not in auditText and
+         'reset-pass' not in auditText and
+         'alice-new' not in auditText)
+
+# ===== status, restore links and archives =====
+
+ck.section('status, restore links and archives')
+st, out = admin.json('GET', '/api/status')
+ck.check('status has all sections for an admin',
+         st == 200 and all(k in out for k in (
+             'task', 'lastSync', 'summary', 'busy', 'disk', 'videosTop',
+             'heavyFolders', 'archives', 'shares', 'sync', 'security')),
+         list(out.keys()))
+ck.check('status summary counts storage and folders',
+         out.get('summary', {}).get('photos', {}).get('count') ==
+         len(pa.albums.blobs.physical) and
+         out.get('summary', {}).get('folderCount', 0) >= 1 and
+         isinstance(out.get('summary', {}).get('warnings'), list),
+         out.get('summary'))
+ck.check('status security events include the failed login',
+         any(e.get('kind') in ('loginFail', 'loginBlocked')
+             for e in (out.get('security', {}).get('events') or [])),
+         out.get('security'))
+st, out = alice.json('GET', '/api/status')
+ck.check('status is available to users without the security block',
+         st == 200 and 'summary' in out and 'security' not in out,
+         (st, list(out.keys())))
+st, out = admin.json('POST', '/api/status/sync')
+ck.check('sync is disabled on the server role',
+         out.get('status') == 'error' and
+         out.get('errCode') == 'syncDisabled', (st, out))
+st, out = alice.json('POST', '/api/status/sync')
+ck.check('non-admin cannot start sync', st == 403, (st, out))
+# restore a deliberately removed link from tree.json
+linkName = 'pub.png'
+linkAbs = os.path.join(STORAGE, 'albums', pubPath, linkName)
+ck.check('link exists before the restore test', os.path.islink(linkAbs))
+os.remove(linkAbs)
+st, out = admin.json('POST', '/api/status/restore')
+ck.check('restore task starts', st == 200 and out.get('task'),
+         (st, out))
+idle = wait_idle(admin)
+st, out = admin.json('GET', '/api/status')
+ck.check('restore task finishes as done',
+         st == 200 and (out.get('task') or {}).get('state') == 'done' and
+         (out.get('task') or {}).get('name') == 'restore' and
+         (out.get('task') or {}).get('result', {}).get('restored', 0) >= 1,
+         out.get('task'))
+ck.check('removed symmetric link is restored on disk',
+         os.path.islink(linkAbs) and os.path.exists(linkAbs))
+# archives: admin creates, alice creates own, bob cannot download it
+st, out = admin.json('POST', '/api/archive',
+                     {'kind': 'photos', 'path': pubPath,
+                      'subfolders': True})
+archA = (out.get('archive') or {}).get('id')
+row = wait_archive(admin, archA)
+ck.check('admin photo archive is ready',
+         row.get('state') == 'ready' and row.get('name', '').endswith('.zip')
+         and row.get('canDownload') is True, row)
+st, hdrs, data = admin.req('GET', '/api/archive/%s/download' % archA)
+znamesA = zipfile.ZipFile(io.BytesIO(data)).namelist() \
+    if st == 200 and data[:2] == b'PK' else []
+ck.check('admin archive contains photos',
+         st == 200 and any(n.endswith('pub.png') for n in znamesA),
+         znamesA)
+st, out = alice.json('POST', '/api/archive',
+                     {'kind': 'photos', 'path': pubPath,
+                      'subfolders': True})
+archAlice = (out.get('archive') or {}).get('id')
+ck.check('user can create an archive of a visible folder',
+         st == 200 and bool(archAlice), (st, out))
+row = wait_archive(alice, archAlice)
+ck.check('user archive is ready and visible to its owner',
+         row.get('state') == 'ready' and row.get('canDownload') is True,
+         row)
+st, hdrs, data = alice.req('GET', '/api/archive/%s/download' % archAlice)
+znamesAlice = zipfile.ZipFile(io.BytesIO(data)).namelist() \
+    if st == 200 and data[:2] == b'PK' else []
+ck.check('user archive excludes hidden private photos',
+         st == 200 and any(n.endswith('pub.png') for n in znamesAlice)
+         and not any(n.endswith('pub_private.png') for n in znamesAlice),
+         znamesAlice)
+st, out = bob.json('GET', '/api/archive/%s' % archAlice)
+ck.check('another user does not see a foreign archive',
+         st == 404, (st, out))
+st, hdrs, data = bob.req('GET', '/api/archive/%s/download' % archAlice)
+ck.check('another user cannot download a foreign archive',
+         st == 404, (st, hdrs))
+st, out = admin.json('POST', '/api/archive',
+                     {'kind': 'bad', 'path': pubPath})
+ck.check('invalid archive kind is rejected',
+         st == 400 and out.get('errCode') == 'badRequest', (st, out))
+st, out = admin.json('POST', '/api/archive',
+                     {'kind': 'photos', 'path': 'no-such-folder'})
+ck.check('archive of a missing folder is notFound', st == 404,
+         (st, out))
+st, out = admin.json('DELETE', '/api/archive/%s' % archA)
+ck.check('archive can be deleted', st == 200, (st, out))
+st, out = admin.json('GET', '/api/archive/%s/download' % archA)
+ck.check('deleted archive download is notFound', st == 404, (st, out))
+
+# ===== final =====
+
+ck.section('final')
+st, out = admin.json('GET', '/api/folders')
+ck.check('server is alive after all feature checks', st == 200, (st, out))
+ck.finish('feature checks')

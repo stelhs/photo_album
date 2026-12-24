@@ -17,7 +17,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.environ.get('PA_TEST_WORK') or os.path.join(
     tempfile.gettempdir(), 'photoalbum_reliability_test')
-PORT = int(os.environ.get('PA_TEST_PORT', '18096'))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from testlib import pick_port
+PORT = pick_port(18096, 'PA_TEST_PORT')
 
 
 def prepare():

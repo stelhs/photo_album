@@ -3,6 +3,10 @@
 import sys, os, json, time, socket, threading, gzip
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from testlib import pick_ports
 TMPDIR = tempfile.mkdtemp(prefix='pa_http_test_')
 os.chdir(ROOT)
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
@@ -10,7 +14,7 @@ sys.path.insert(0, 'lib')
 from HttpServer import *
 from Task import Task
 
-PORT = 18099
+PORT, PORT2 = pick_ports(2, 18099, 'PA_HTTP_TEST_PORT')
 tmpf = os.path.join(TMPDIR, 'range_test.bin')
 with open(tmpf, 'wb') as f:
     f.write(b'0123456789abcdef' * 100)   # 1600 bytes
@@ -310,9 +314,23 @@ h = head(r).decode('latin-1')
 check('no gzip without Accept-Encoding',
       'Content-Encoding: gzip' not in h, h[-120:])
 
+# 11d. A connection closed from its own task must be removed from
+# HttpServer._connections; otherwise the server starts answering 503 at
+# maxConnections after 200 sequential requests.
+manyOk = True
+for i in range(230):
+    r = req(b'GET /api/json?n=%d HTTP/1.1\r\nHost: x\r\n'
+            b'Connection: close\r\n\r\n' % i)
+    if not head(r).startswith(b'HTTP/1.1 200 OK'):
+        manyOk = False
+        break
+time.sleep(0.5)
+live = len(srv.connections())
+check('230 sequential connections are served and cleaned up',
+      manyOk and live <= 5, (manyOk, live))
+
 # 12. maxBodySize: a regular handler gets 413, a streaming one
 # (streamBody=True) reads the body itself and has no such limit
-PORT2 = PORT + 1
 srv2 = HttpServer('127.0.0.1', PORT2, wwwDir='www',
                    maxBodySize=1000000)
 srv2.setCsrfProtect(True)

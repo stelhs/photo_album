@@ -47,13 +47,17 @@ python3 -i photoalbum.py          # интерактивная консоль ph
 разделе «Пользователи». Проверить, что всё работает:
 
 ```
-python3 tests/it_test.py           # 93 проверки API (своя временная папка и порт 18095)
-python3 tests/http_test.py         # 48 проверок встроенного HttpServer
+python3 tests/run_all.py           # все 6 наборов, свои временные папки и порты
+python3 tests/it_test.py           # 124 проверки API
+python3 tests/features_test.py     # 219 проверок API: роли, приватность, папки, поиск, ссылки
+python3 tests/storage_test.py      # 104 проверки хранилища, актуализации и парсеров
+python3 tests/http_test.py         # 49 проверок встроенного HttpServer
 python3 tests/reliability_test.py  # 63 проверки надёжности хранилища
+python3 tests/client_test.py       # 19 проверок шаблонов и JS-модулей
 ```
 
-Тесты поднимают собственный сервер во временной папке и рабочий `storage/`
-не трогают.
+Тесты поднимают собственный сервер в изолированной временной папке и рабочий
+`storage/` не трогают. Подробнее — раздел «Проверка».
 
 Постоянная работа — systemd (пример `/etc/systemd/system/photoalbum.service`):
 
@@ -421,14 +425,20 @@ API: `GET /api/media/{hash}/info` — полный блок (`exif` или `vide
 ```
 Photo_album/
 ├── photoalbum.py            # точка входа: консоль + сервер
+├── architecture_redesign.md # ТЗ на редизайн объектной модели
 ├── configs/photoalbum.conf  # настройки
 ├── certs/make_certs.sh      # генерация сертификата для https
 ├── lib/                     # HttpServer, Task, Syslog, ConfParser, Storage, common
 ├── tools/                   # sync.sh, sync_cli.py
-├── tests/                   # интеграционные проверки API и HttpServer
-│   ├── it_test.py           # 93 проверки API (видео, квота, архивы, ссылки)
+├── tests/                   # автотесты (запуск: python3 tests/run_all.py)
+│   ├── run_all.py           # запуск всех наборов, итог 0 failed
+│   ├── testlib.py           # общий каркас: порты, рабочая папка, Client, check
+│   ├── it_test.py           # 124 проверки API
+│   ├── features_test.py     # 219 проверок API (роли, папки, поиск, ссылки)
+│   ├── storage_test.py      # 104 проверки хранилища, актуализации, парсеров
 │   ├── reliability_test.py  # 63 проверки надёжности
-│   ├── http_test.py         # 48 проверок lib/HttpServer.py
+│   ├── http_test.py         # 49 проверок lib/HttpServer.py
+│   ├── client_test.py       # 19 проверок шаблонов и JS
 │   ├── exif_fixture.py      # сборка тестовых EXIF-блоков для тестов
 │   └── fixtures/            # clip.mp4 (2 c), test.png, test.jpg
 ├── src/
@@ -851,22 +861,45 @@ HTTP 404). Ошибки авторизации — `errCode: "authErr"` (HTTP 40
 
 ## Проверка
 
+Все тесты — отдельные скрипты, работают на стандартной библиотеке Python 3.8
+и поднимают собственные серверы в изолированных временных папках; рабочий
+`storage/` проекта не трогается. Единый запуск:
+
 ```
-python3 tests/it_test.py            # 124 проверки API: сессии, видео, квота, архивы, ссылки
-python3 tests/reliability_test.py   # 63 проверки надёжности (22.11)
-python3 tests/http_test.py          # 48 проверок lib/HttpServer.py
+python3 tests/run_all.py                 # все 6 наборов (578 проверок, ~40 с)
+python3 tests/run_all.py features_test   # один или несколько наборов
+python3 tests/run_all.py --list          # список наборов
 ```
 
-`tests/it_test.py` и `tests/reliability_test.py` поднимают собственный сервер в изолированной
-рабочей папке (`PA_TEST_WORK`, по умолчанию `/tmp/photoalbum_it_test` /
-`/tmp/photoalbum_reliability_test`, порты `PA_TEST_PORT` = 18095 / 18096) и не касаются
-рабочего `storage/`. Результаты последнего прогона:
-`checks: 124, failed: 0`, `reliability checks: 63, failed: 0`,
-`48 ok` / `FAILS: []`.
-`tests/http_test.py` дополнительно проверяет 413 на превышение `maxBodySize`,
-пропуск большого тела для обработчика со `streamBody=True` (второй сервер на
-порту `PA_TEST_PORT+1`), что потоковое тело не копится в памяти (в
-`bodyBytes()` остаётся только голова) и читается быстро.
+Наборы (каждый можно запустить и напрямую `python3 tests/<name>.py`):
+
+| Набор | Проверок | Что проверяет |
+|---|---|---|
+| `it_test.py` | 124 | API: сессии, загрузка, квота, архивы, публичные ссылки, Range, режим обслуживания |
+| `features_test.py` | 219 | роли/права/приватность, папки, копирование/перенос/удаление, лимиты загрузки, поиск, аудит, статус, restore, архивы, шаблоны `/api/setup` |
+| `storage_test.py` | 104 | актуализация и импорт файлов, ссылки/блобы, restoreLinks, миграции, сводка/топы, EXIF, AVI/MKV/MP4-парсеры, имя/путь-хелперы |
+| `reliability_test.py` | 63 | обрыв загрузки, нехватка места, битые метаданные, проверка архива, синхронизация, fillMeta |
+| `http_test.py` | 49 | сам `HttpServer`: CSRF, Range/ETag/304/416, keep-alive, gzip, лимиты, 230 последовательных соединений (утечка `_connections`) |
+| `client_test.py` | 19 | шаблоны (парность блоков, ссылки), граф импортов/экспортов JS, статика `index.html`/`share.html` |
+
+Особенности запуска:
+
+- `PA_TEST_PORT` — порт для `it_test` / `reliability_test` / `storage_test`,
+  `PA_HTTP_TEST_PORT` — базовый порт для `http_test` (нужно два подряд);
+  если порт занят, тест сам берёт следующий свободный.
+- `PA_TEST_WORK` — своя рабочая папка (по умолчанию в `/tmp/photoalbum_*_test`);
+  `PA_TEST_LOGDIR` — куда `run_all.py` пишет логи наборов
+  (по умолчанию `/tmp/photoalbum_test_logs`); `PA_TEST_TIMEOUT` — таймаут
+  одного набора в секундах (300).
+- `http_test.py` дополнительно проверяет 413 на `maxBodySize`, потоковые
+  обработчики `streamBody=True`, что тело не копится в памяти
+  (`bodyBytes()` хранит только голову), и что соединения удаляются из
+  `HttpServer._connections` после закрытия.
+- `features_test.py` и `storage_test.py` не требуют внешних сервисов;
+  ffmpeg/ffprobe и Pillow используются, если установлены (как и в самом
+  приложении).
+- Перед редизайном/крупным рефакторингом обязателен полный прогон
+  `python3 tests/run_all.py` (должно быть `failed checks: 0`).
 
 ## Резервное копирование
 

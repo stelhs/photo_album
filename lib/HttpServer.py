@@ -1350,14 +1350,26 @@ class HttpServer():
 
 
         def close(s):
-            if not s._conn:
-                return
-            try:
-                s._conn.close()
-            except Exception:
-                pass
+            conn = s._conn
             s._conn = None
-            s._task.remove()
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            task = s._task
+            if task is not None and Task.currTask() is not task:
+                # Closed from outside (server destroy, another thread):
+                # stop the connection task as well. From the task's own
+                # thread it is autoremove and ends after close() returns.
+                try:
+                    task.remove()
+                except Exception:
+                    pass
+            # Always unregister the connection, even when the socket is
+            # already closed: otherwise _connections grows on every
+            # request and the server starts answering 503 at
+            # maxConnections.
             with s._server._lock:
                 if s in s._server._connections:
                     s._server._connections.remove(s)
