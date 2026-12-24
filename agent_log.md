@@ -1960,3 +1960,37 @@
   job as a Task and switch code comments to English», 72 files changed,
   2296 insertions(+), 1109 deletions(-). После коммита `git status --short`
   -> только `?? .kodik/`.
+
+
+## 2026-12-24 — консультация: развёртывание на Debian под screen
+
+Вопрос: в какую папку на Debian лучше развернуть проект и как сделать,
+чтобы стартовал screen с python внутри и к нему всегда можно было
+подключиться. Код не менялся, только чтение.
+
+Что проверено в коде (для точных рекомендаций):
+- `photoalbum.py` сам запускает интерактивную консоль (`AppConsole`,
+  приглашение `photoalbum >>>`) и читает stdin; при EOF (не-tty,
+  `< /dev/null`) сразу выходит через `os._exit(0)`. Значит запускать
+  нужно в pty — именно в screen/tmux, `nohup ... < /dev/null` не подойдёт.
+- Все пути относительные от рабочей папки (`sys.path.append('lib/')`,
+  `.configs_dir`, `configs/photoalbum.conf`, `web_www` = `www`,
+  `.photoalbum_python_history`) — `WorkingDirectory` обязателен.
+- `storageDir` в конфиге понимает абсолютный путь (`Albums.storageDir()`
+  = `os.path.abspath(...)`), подпапки считаются от него.
+- Конфиг можно вынести: файл `.configs_dir` в рабочей папке задаёт
+  каталог конфигов (ConfParser).
+- `certs/make_certs.sh <host>` кладёт `certs/photoalbum.crt|.key`
+  рядом с собой (запускать из рабочей папки).
+- `readline.write_history_file('.photoalbum_python_history')` в
+  `exitCb()` — пользователю сервиса нужно право записи в рабочую папку
+  (иначе при выходе не сохранится история и не выполнится `pa.destroy()`).
+
+Рекомендовано: код `/opt/photo_album`, данные
+`/var/lib/photo_album/storage`, логи `/var/log/photo_album`, конфиг
+`/etc/photo_album` (через `.configs_dir`) или `configs/` в `/opt`;
+пользователь `photoalbum`; systemd unit с
+`ExecStart=/usr/bin/screen -DmS photoalbum -L -Logfile ... /usr/bin/python3
+-u photoalbum.py`, подключение `sudo -u photoalbum -H screen -r photoalbum`;
+второй экземпляр на то же хранилище не запускать (блокировки
+внутрипроцессные).

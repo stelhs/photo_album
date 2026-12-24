@@ -54,6 +54,8 @@ class Archives():
         return confInt(s.conf.photoalbum, 'shareArchivesLimit', 3)
 
     def startCleaner(s):
+        if s.cleanerTask is not None:
+            return
         def clean():
             try:
                 s.cleanExpired()
