@@ -8,5 +8,7 @@ __pycache__/
 # python repl history
 .photoalbum_python_history
 
-# reference project, a separate repository
-skynet/
+# local working notes (kept in the project directory, not in git)
+agent_log.md
+AGENTS.md
+reliability.md
