@@ -592,6 +592,8 @@ class HttpServer():
                     status = '409 Conflict'
                 elif e.code() == 'archiveExpired':
                     status = '410 Gone'
+                elif e.code() == 'maintenance':
+                    status = '503 Service Unavailable'
                 # errors are answered with a json body and the http
                 # status of the error code
                 return Response(body, 'application/json', status)

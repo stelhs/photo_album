@@ -180,6 +180,13 @@ class SharePage {
             const resp = await fetch(url)
             const data = await resp.json()
             if (data['status'] != 'ok') {
+                if (data['errCode'] == 'maintenance') {
+                    // 17.9: the site is closed while a long task runs
+                    this.errorShow('Идут технические работы — сайт ' +
+                                   'временно недоступен. Зайдите, ' +
+                                   'пожалуйста, чуть позже.')
+                    return
+                }
                 this.errorShow(data['reason'] || 'Папка не найдена')
                 return
             }

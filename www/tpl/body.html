@@ -4,6 +4,7 @@
      Blocks:
        page_404   - page not found
        page_500   - error page
+       page_maintenance - the site is closed by a running task (17.9)
        page       - regular page with the top bar and a module
        logout_btn - top bar buttons (hidden on the login page)
        module_html - content of the selected module
@@ -24,6 +25,15 @@
         <div class="error_msg visible">{msg}</div>
     </div>
 <!-- END BLOCK: page_500 -->
+
+<!-- The site is closed by a long task (the window covers the page):
+     the text is chosen by Ui.render() - the initiator of the task and
+     the other users see different messages -->
+<!-- START BLOCK: page_maintenance -->
+    <div class="page">
+        <div class="empty_note">{message}</div>
+    </div>
+<!-- END BLOCK: page_maintenance -->
 
 <!-- Regular page: top bar + module content -->
 <!-- START BLOCK: page -->

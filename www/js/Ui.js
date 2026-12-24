@@ -7,6 +7,18 @@ import { ModSearch } from './ModSearch.js'
 import { ModStatus } from './ModStatus.js'
 import { ModUsers } from './ModUsers.js'
 import { Uploader } from './Uploader.js'
+import { startTaskWatch, taskStateNow, taskWindowState }
+    from './TaskWindow.js'
+
+// 17.9: the text shown on the page while a long task closes the site
+function maintenanceText() {
+    const state = taskWindowState()
+    if (state.mine)
+        return 'Идёт «' + (state.title || 'операция') +
+               '» — сайт закрыт до конца операции'
+    return 'Идут технические работы — сайт временно недоступен'
+}
+
 
 export class Ui {
     static Error = class extends Error {}
@@ -33,6 +45,8 @@ export class Ui {
     async init() {
         await this.obtainSetup();
         window.addEventListener('hashchange', () => this.render())
+        // 17.9: the blocking window of the running task on every page
+        startTaskWatch(this)
         this.render()
     }
 
@@ -120,7 +134,7 @@ export class Ui {
         }, 1500)
     }
 
-    async render() {
+    async render(retried=false) {
         const [module, args] = this.urlParse()
         this.currentArgs = args
         const tpl = this.tplOpen('body.html')
@@ -156,6 +170,20 @@ export class Ui {
                 this.userInfo = null
                 this.redirect("login")
                 break;
+            case err instanceof Ui.NetworkError &&
+                    err.errCode == 'maintenance': {
+                // 17.9: the site is closed while a task runs; the task
+                // window (or the maintenance screen) covers the page
+                const state = await taskStateNow()
+                if (!state.maintenance && !retried) {
+                    // the task ended while the page was loading
+                    return await this.render(true)
+                }
+                tpl.assign('page_maintenance',
+                           {'message': escapeHtml(maintenanceText())})
+                this.contentSet(tpl.result())
+                return
+            }
             case err instanceof Ui.Error:
             case err instanceof ModuleBase.Error:
                 tpl.assign('page_500', {'msg': escapeHtml(err)})

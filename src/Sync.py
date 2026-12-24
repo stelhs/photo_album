@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 from Exceptions import *
@@ -455,19 +456,20 @@ class Sync():
                 proc.stdin.close()
             except OSError as e:
                 s.log.err("can't send file list to rsync: %s" % e)
-        for raw in proc.stdout:
-            line = raw.rstrip('\r\n')
-            if not line.strip():
-                continue
-            stats['lines'].append(line)
-            if len(stats['lines']) > 200:
-                del stats['lines'][:100]
-            if s.parseProgress(line, state):
-                s.updateProgress(label, state, progress)
-                continue
-            s.parseStat(line, stats)
-            if progress and ('Number of' in line or 'Total' in line):
-                progress.setMessage("%s: %s" % (label, line.strip()))
+        try:
+            done = s.readRsync(proc, label, state, stats, progress)
+        except StatusCancelled:
+            # 17.9: the user stopped the task - the rsync process is
+            # killed at once, the partial files stay in the storage
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+            raise
         rc = proc.wait()
         stats['rc'] = rc
         if rc != 0:
@@ -489,6 +491,48 @@ class Sync():
         s.log.info("sync %s done: files %d, bytes %d, deleted %d" % (
             label, stats['files'], stats['bytes'], stats['deleted']))
         return stats
+
+    def readRsync(s, proc, label, state, stats, progress):
+        # The progress lines of rsync (Sync.runPhase). The output is
+        # read with a timeout: rsync is silent while it builds the
+        # file list, and the "Stop" request must be noticed at once
+        # (17.9), not only when the next progress line arrives
+        fd = proc.stdout.fileno()
+        pending = ''
+        while True:
+            ready = select.select([fd], [], [], 0.5)[0]
+            if not ready:
+                if progress:
+                    progress.checkCancelled()
+                if proc.poll() is not None:
+                    break
+                continue
+            chunk = os.read(fd, 8192)
+            if not chunk:
+                break
+            pending += chunk.decode('utf-8', 'replace')
+            lines = re.split(r'[\r\n]', pending)
+            pending = lines.pop()
+            for line in lines:
+                s.rsyncLine(line, label, state, stats, progress)
+        s.rsyncLine(pending, label, state, stats, progress)
+
+
+    def rsyncLine(s, line, label, state, stats, progress):
+        # One line of the rsync output (Sync.readRsync)
+        line = line.rstrip('\r\n')
+        if not line.strip():
+            return
+        stats['lines'].append(line)
+        if len(stats['lines']) > 200:
+            del stats['lines'][:100]
+        if s.parseProgress(line, state):
+            s.updateProgress(label, state, progress)
+            return
+        s.parseStat(line, stats)
+        if progress and ('Number of' in line or 'Total' in line):
+            progress.setMessage("%s: %s" % (label, line.strip()))
+
 
     def parseProgress(s, line, state):
         # An rsync --info=progress2 line:

@@ -27,6 +27,11 @@ def tplStripComments(content):
 
 
 class UiHttpHandlers():
+    # 17.9: the endpoints that stay open while the site is closed for
+    # maintenance (the shell, the session and the task window)
+    MAINTENANCE_OPEN = ('/api/setup', '/api/user', '/api/login',
+                        '/api/logout', '/api/task', '/api/task/stop')
+
     def __init__(s, ui):
         s.ui = ui
         s.pa = ui.pa
@@ -81,6 +86,8 @@ class UiHttpHandlers():
 
         s.httpServer.setReqHandler("GET", "/api/search", s.search)
 
+        s.httpServer.setReqHandler("GET", "/api/task", s.task)
+        s.httpServer.setReqHandler("POST", "/api/task/stop", s.taskStop)
         s.httpServer.setReqHandler("GET", "/api/status", s.status)
         s.httpServer.setReqHandler("POST", "/api/status/actualize",
                                    s.statusActualize)
@@ -109,6 +116,57 @@ class UiHttpHandlers():
                                    s.archiveDownload, retJson=False)
         s.httpServer.setReqHandler("GET", "/api/shares", s.sharesList)
         s.httpServer.setReqHandler("POST", "/api/share/close", s.shareClose)
+
+
+    # ----- maintenance mode (17.9) -----
+
+    def enableMaintenance(s):
+        # Wraps every registered handler: while a blocking task runs
+        # (actualization, synchronization, restore, archive check) the
+        # site answers at once with the maintenance error instead of
+        # waiting for the albums lock. Only the window endpoints and the
+        # session helpers stay open; the pages and the static files are
+        # served as usual and the client shows the window.
+        for item in s.httpServer.reqHandlers():
+            if getattr(item, 'maintenanceWrapped', False):
+                continue
+            original = item.handler
+            url = item.url
+            def handler(args, conn, _orig=original, _url=url):
+                return s.maintenanceGuard(_orig, args, conn, _url)
+            item.handler = handler
+            item.maintenanceWrapped = True
+
+
+    def maintenanceOpenUrl(s, url):
+        return url in UiHttpHandlers.MAINTENANCE_OPEN
+
+
+    def isInitiator(s, conn, task):
+        if task.get('userId') is None:
+            return False
+        try:
+            user = s.userByConn(conn)
+            return int(user.id()) == int(task.get('userId'))
+        except (HttpHandlerError, TypeError, ValueError):
+            return False
+
+
+    def maintenanceGuard(s, original, args, conn, url):
+        task = s.pa.status.maintenanceTask()
+        if task is None:
+            return original(args, conn)
+        if s.maintenanceOpenUrl(url):
+            return original(args, conn)
+        if url == '/api/status' and s.isInitiator(conn, task):
+            return original(args, conn)
+        if s.isInitiator(conn, task):
+            raise HttpHandlerError(
+                "the site is busy: %s is running" % (
+                    task.get('title') or task.get('name')), "maintenance")
+        raise HttpHandlerError(
+            "technical work in progress: the site is unavailable for a "
+            "few minutes", "maintenance")
 
 
     # ----- helpers -----
@@ -1238,18 +1296,49 @@ class UiHttpHandlers():
         return s.pa.status.state(access=access)
 
 
+    def task(s, args, conn):
+        # 17.9: the light state of the blocking task for the
+        # maintenance window: no locks, no disk reads
+        user = None
+        try:
+            user = s.userByConn(conn)
+        except HttpHandlerError:
+            user = None
+        return s.pa.status.taskState(user)
+
+
+    def taskStop(s, args, conn):
+        # 17.9: stop the task by hand - only the one who started it
+        user, access = s.userAccess(conn)
+        state = s.pa.status.taskState(user)
+        if not state.get('maintenance'):
+            raise HttpHandlerError("no task is running", "busy")
+        if not state.get('mine'):
+            raise HttpHandlerError("access denied", "accessDenied")
+        name = (state.get('task') or {}).get('name') or ''
+        try:
+            s.pa.status.cancelTask()
+        except StatusBusy as e:
+            raise HttpHandlerError(e, "busy")
+        s.audit(user, 'taskStop', name)
+        return s.pa.status.taskState(user)
+
+
     def statusActualize(s, args, conn):
-        user = s.userByConn(conn)
+        # 5.1: the long tasks are the administrators' business only
+        user, access = s.userAccess(conn)
+        s.adminOnly(user)
         try:
             task = s.pa.status.startActualize(user=user)
         except StatusBusy as e:
             raise HttpHandlerError(e, "busy")
         return {'task': task, 'status': s.pa.status.state(
-            access=s.accessFromConn(conn))}
+            access=access)}
 
 
     def statusSync(s, args, conn):
-        user = s.userByConn(conn)
+        user, access = s.userAccess(conn)
+        s.adminOnly(user)
         try:
             task = s.pa.status.startSync(user=user)
         except StatusBusy as e:
@@ -1264,7 +1353,8 @@ class UiHttpHandlers():
 
 
     def statusRestore(s, args, conn):
-        user = s.userByConn(conn)
+        user, access = s.userAccess(conn)
+        s.adminOnly(user)
         try:
             task = s.pa.status.startRestore(user=user)
         except StatusBusy as e:

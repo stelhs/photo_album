@@ -24,8 +24,10 @@ export class ModStatus extends ModuleBase {
         } catch (err) {
             isAdmin = false
         }
+        // 17.9: the long tasks close the site, so the buttons are the
+        // administrators' only
         if (isAdmin)
-            tpl.assign('integrity_btn')
+            tpl.assign('admin_btns')
         // 13.8: only the client version can synchronise (the server has
         // nothing to synchronise with)
         if (this.syncIsClient())
@@ -69,27 +71,11 @@ export class ModStatus extends ModuleBase {
         switch (state) {
         case 'running': return 'выполняется'
         case 'done': return 'завершено'
+        case 'cancelled': return 'остановлено'
         case 'error': return 'завершено с ошибкой'
         case 'waiting': return 'ожидание'
         default: return state || 'неизвестно'
         }
-    }
-
-    resultText(name, result) {
-        if (result === null || result === undefined)
-            return ''
-        if (typeof result !== 'object')
-            return String(result)
-        const parts = []
-        for (let key of Object.keys(result)) {
-            let val = result[key]
-            if (Array.isArray(val))
-                val = val.length
-            else if (val && typeof val === 'object')
-                val = JSON.stringify(val)
-            parts.push(key + '=' + val)
-        }
-        return parts.join(', ')
     }
 
     errorShow(msg) {
@@ -121,9 +107,8 @@ export class ModStatus extends ModuleBase {
     }
 
     renderState(state) {
-        if (!$$('status_task') || !$$('status_summary'))
+        if (!$$('status_summary'))
             return
-        this.renderTask(state['task'] || null)
         this.renderLastSync(state['lastSync'] || null)
         this.renderSummary(state['summary'] || {})
         this.renderWarnings(state['summary'] || {})
@@ -141,68 +126,6 @@ export class ModStatus extends ModuleBase {
             else
                 btn.classList.remove('btn_disabled')
         }
-    }
-
-    renderTask(task) {
-        const el = $$('status_task')
-        if (!el)
-            return
-        const tpl = this.ui.tplOpen('w_status_task.html')
-        tpl.assign(null)
-        if (!task) {
-            tpl.assign('task_empty')
-            el.innerHTML = tpl.result()
-            return
-        }
-        tpl.assign('task', {
-            'title': escapeHtml(task['title'] || task['name'] || ''),
-            'state': escapeHtml(this.stateText(task['state'])),
-            'started': escapeHtml(fmtDate(task['started']))})
-        if (task['finished']) {
-            tpl.assign('finished',
-                       {'finished': escapeHtml(fmtDate(task['finished']))})
-        }
-        const current = task['current'] || 0
-        const total = task['total']
-        const hasTotal = total !== null && total !== undefined &&
-                         total !== ''
-        if (task['state'] == 'running') {
-            if (hasTotal) {
-                const totalNum = Number(total)
-                // floor: 100% only when everything is done, otherwise the
-                // bar would show 100% while items are still left
-                const pct = totalNum > 0 ?
-                    Math.min(100,
-                             Math.floor(current / totalNum * 100)) : 0
-                tpl.assign('progress', {
-                    'pct': pct,
-                    'current': current,
-                    'total': totalNum,
-                    'left': Math.max(totalNum - current, 0)})
-            } else {
-                tpl.assign('spinner', {'current': current})
-            }
-        } else if (current) {
-            tpl.assign('done_count', {
-                'current': current,
-                'total_part': hasTotal ? ' из ' + total : ''})
-        }
-        if (task['message']) {
-            tpl.assign('message',
-                       {'message': escapeHtml(task['message'])})
-        }
-        if (task['error'])
-            tpl.assign('error', {'error': escapeHtml(task['error'])})
-        if (task['result']) {
-            tpl.assign('result', {
-                'result': escapeHtml(
-                    this.resultText(task['name'], task['result']))})
-        }
-        if (task['warnings'] && task['warnings'].length) {
-            tpl.assign('warnings',
-                       {'count': task['warnings'].length})
-        }
-        el.innerHTML = tpl.result()
     }
 
     renderLastSync(lastSync) {

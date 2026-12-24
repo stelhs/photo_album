@@ -228,8 +228,10 @@ python-пакетов нет. Опционально используются py
 
 5.7. .cache/status.json — состояние задачи и последняя синхронизация:
     {"task": {...}, "lastSync": {...}, "updated": <unix>}
-    task: name, title, state (running/done/error), started, finished,
-    message, current, total, warnings[], error, result.
+    task: name, title, state (running/done/cancelled/error), started,
+    finished, message, current, total, warnings[], error, result,
+    userId (кто запустил, null — запуск из консоли), cancelling (запрошена
+    остановка).
     lastSync: started, finished, state, error, copied, deleted,
     downloadedFiles, downloadedBytes, uploadedFiles, uploadedBytes,
     conflicts[], host, storagePath, message.
@@ -655,9 +657,6 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
 -------------------
 17.1. Страница #status (данные обновляются опросом GET /api/status раз в
      1.5 с):
-     - блок «Текущая операция»: заголовок, состояние, время начала/конца,
-       прогресс (полоса и %, либо индикатор без общего объёма), число
-       обработанных объектов, сообщение, ошибка, результат, предупреждения;
      - блок «Последняя синхронизация» (только у роли client): состояние,
        время, «Получено с сервера: N файлов (...) · отправлено на сервер:
        M файлов (...) · удалено локально: K»;
@@ -675,11 +674,63 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
        «Скачать»/«Отменить»/«Удалить», ошибка;
      - расшаренные папки: путь, ссылка, срок, режим, «Закрыть доступ»;
      - кнопки запуска задач: «Актуализировать», «Синхронизировать» (только
-       роль client), «Восстановить ссылки», «Проверить архив» (только
-       администратор); пока задача идёт — кнопки заблокированы.
+       роль client), «Восстановить ссылки», «Проверить архив» — видны
+       только администратору (блок admin_btns шаблона mod_status.html) и
+       только у него работают на сервере (иначе 403 accessDenied).
+     Блока «Текущая операция» на странице нет: ход задачи показывают окно
+     задачи и экран технических работ (17.3–17.9).
 17.2. Итоги задачи и последняя синхронизация дублируются в
      storage/.cache/status.json (видны и при запуске из консоли
      tools/sync_cli.py).
+17.3. Режим обслуживания: пока идёт длительная задача, меняющая хранилище
+     (Status.MAINTENANCE_TASKS: actualize, sync, restore, integrity), сайт
+     закрыт. Все запросы к API (кроме служебных: GET /api/setup,
+     /api/login, /api/logout, /api/user, /api/task и POST /api/task/stop)
+     сразу получают 503 Service Unavailable с errCode maintenance, не
+     дожидаясь блокировок хранилища: страница не «зависает» и не остаётся
+     в полурабочем состоянии, пока операция идёт. Сами страницы, шаблоны и
+     статика отдаются как обычно.
+17.4. Инициатор задачи (task.userId; для задачи, запущенной из консоли или
+     tools/sync_cli.py, — любой администратор): GET /api/status ему
+     по-прежнему доступен, а на любой странице сайта и в любой вкладке
+     поверх затемнённого фона показывается окно задачи (17.5).
+17.5. Окно задачи (www/tpl/w_task_window.html, www/js/TaskWindow.js):
+     рамка по центру экрана, фон затемнён (как панель «Сведения», 11.5, но
+     посередине). Содержимое: заголовок задачи, «Состояние: выполняется ·
+     начало: ДД.ММ.ГГГГ ЧЧ:ММ», полоса прогресса и «N% · сделано A из B ·
+     осталось C» (без общего объёма — «Обработано: N»), текущее сообщение
+     задачи (папка/файл, фаза синхронизации), число предупреждений, при
+     остановке — «Останавливаю: текущий шаг завершается...», кнопка
+     «Остановить». Окно строится один раз, затем только обновляются
+     тексты, полоса и видимость кнопки (клик не теряется при перерисовке).
+17.6. Остальные пользователи (и администратор, не запускавший задачу)
+     видят сообщение «Идут технические работы — сайт временно недоступен.
+     Зайдите, пожалуйста, чуть позже» (www/tpl/w_maintenance.html): поверх
+     содержимого уже открытой страницы, а при открытии страницы во время
+     работ — вместо её содержимого (блок page_maintenance в body.html, у
+     инициатора текст свой: «Идёт «...» — сайт закрыт до конца операции»).
+     Публичная страница /s/<token> при закрытом сайте показывает то же
+     сообщение (Share.js). Когда задача закончилась, SPA перерисовывает
+     страницу заново с актуальными данными.
+17.7. Опрос состояния: GET /api/task (без блокировок и без чтения диска)
+     каждые 1.5 с на любой странице: {maintenance, task, mine, canStop}.
+     mine — задача запущена этим пользователем, canStop — её можно
+     остановить прямо сейчас.
+17.8. Остановка задачи: POST /api/task/stop. Разрешена только инициатору
+     (иначе 403 accessDenied; когда задачи нет — errCode busy). Задача
+     получает cancelling=true и сообщение «Остановка...»; точки отмены —
+     StatusProgress (setTotal/setMessage/step/setCurrent/reset вызывают
+     Status.checkCancelled → StatusCancelled), у синхронизации вывод rsync
+     читается с таймаутом (Sync.readRsync), поэтому запрос замечается и
+     тогда, когда rsync молчит, а процесс rsync убивается сразу. Задача
+     завершается состоянием cancelled («Остановлено пользователем»), сайт
+     снова открыт; в памяти остаётся состояние последней завершённой
+     актуализации, задача запускается заново как обычно.
+17.9. Режим обслуживания (17.3–17.8) закрывает сайт на время любой
+     длительной операции и заменяет блок «Текущая операция»: кнопки
+     запуска задач — только у администратора (в интерфейсе и на сервере),
+     ход задачи — в окне по центру, остановка — из окна, остальные видят
+     сообщение о технических работах.
 
 18. СИНХРОНИЗАЦИЯ (РОЛИ СЕРВЕР И КЛИЕНТ)
 ----------------------------------------
@@ -745,6 +796,12 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      M файлов (...), удалено локально K». Счётчики задачи абсолютные (сброс
      на каждой фазе).
 18.10. Запуск: кнопка «Синхронизировать» или tools/sync_cli.py / sync.sh.
+18.11. Остановка (17.8): во время синхронизации сайт закрыт (17.3), а
+     запустивший её администратор видит окно с ходом и кнопкой
+     «Остановить». По остановке rsync убивается сразу (Sync.readRsync
+     читает вывод с таймаутом и проверяет отмену, Sync.runPhase гасит
+     процесс), задача получает состояние cancelled, частично скачанное
+     остаётся на диске; повторная синхронизация доскачает недостающее.
 
 19. HTTP-СЕРВЕР
 ---------------
@@ -918,11 +975,17 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
 23.5. Статус и задачи:
      GET  /api/status                task, lastSync, sync, summary,
                                      warnings, videosTop, archives, shares,
-                                     busy
-     POST /api/status/actualize      запустить актуализацию
-     POST /api/status/sync           запустить синхронизацию (роль client)
-     POST /api/status/restore        восстановить ссылки
+                                     busy (инициатору задачи — и во время
+                                     режима обслуживания)
+     POST /api/status/actualize      запустить актуализацию (админ)
+     POST /api/status/sync           запустить синхронизацию (админ, роль
+                                     client)
+     POST /api/status/restore        восстановить ссылки (админ)
      POST /api/status/integrity      проверить архив (админ)
+     GET  /api/task                  ход задачи: maintenance, task, mine,
+                                     canStop (всегда доступен)
+     POST /api/task/stop             остановить свою задачу (инициатор)
+     Остальные маршруты во время задачи отвечают 503, errCode maintenance.
 
 23.6. Публичные маршруты по ссылке (без авторизации):
      GET  /s/{shareToken}[/{relPath}]             страница (HTML)
@@ -960,7 +1023,8 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      /api/setup), ModuleBase.js, ModLogin.js, ModAlbumTree.js, ModFolder.js,
      ModUsers.js, ModStatus.js, ModSearch.js, FolderPicker.js, PhotoViewer.js,
      PhotoViewer_Video.js, InfoPanel.js (панель «Сведения», 11.5, и
-     visualRect для привязки к видимой области), Archives_UI.js,
+     visualRect для привязки к видимой области), TaskWindow.js (окно
+     задачи и экран технических работ, 17.5–17.7), Archives_UI.js,
      Uploader.js, Share.js, common.js (formatSize, escapeHtml,
      breadcrumbsHtml, copyToClipboard, PRIVACY_*).
 24.4. Маршруты (hash): #login, #album_tree[?path=], #folder?path=[&edit=1]
@@ -982,7 +1046,10 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      архивы, публичные ссылки, Range/ETag/304/416, безопасность, постеры
      в .cache/posters, многосессионность, загрузка не блокирует запросы,
      истёкшая ссылка, метаданные фото и видео (блок exif/video в
-     <hash>.json, выжимка в списке, GET /api/media/{hash}/info) и т.п.
+     <hash>.json, выжимка в списке, GET /api/media/{hash}/info), режим
+     обслуживания (17.3–17.9: 503 maintenance во время задачи, состояние
+     /api/task, остановка задачи и повторный запуск, кнопки только у
+     админа) и т.п.
 25.2. tests/http_test.py — проверки самого HttpServer (порт+1, лимиты):
      бинарные тела, лимит maxBodySize (413), потоковые обработчики,
      keep-alive, Connection: close, gzip, заголовки безопасности, Range,
@@ -1020,7 +1087,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      ConfPhotoAlbum.py    чтение configs/photoalbum.conf (ConfParser)
      Exceptions.py        коды ошибок приложения (CodedError, UploadError,
                           ArchiveError, ArchiveNotFound, FolderNotFound,
-                          TreeError, ...)
+                          TreeError, StatusCancelled, ...)
      Albums.py            папки/файлы/ссылки: актуализация, миграции,
                           операции с папками и фото, restoreLinks,
                           checkIntegrity, ensurePosters, summary, поиск
@@ -1039,13 +1106,17 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
                           срок жизни, уборщик
      Audit.py             журнал аудита (audit.log)
      Users.py, Users_User.py  пользователи, сессии, пароли, опции
-     Status.py            задачи (startTask/_run, start*), status.json,
-                          сводка/предупреждения/топ видео/архивы/ссылки,
-                          syncInfo/startSync
+     Status.py            задачи (startTask/_run, start*), режим
+                          обслуживания (maintenanceTask, taskState,
+                          cancelTask, checkCancelled, MAINTENANCE_TASKS),
+                          status.json, сводка/предупреждения/топ видео/
+                          архивы/ссылки, syncInfo/startSync
      Status_Progress.py   прогресс задачи (setMessage/setTotal/setCurrent/
-                          step/reset/addWarning)
-     Sync.py              синхронизация: роли, rsync, pushList, parse,
-                          notifyServer, состояние
+                          step/reset/addWarning) и точки отмены
+                          (checkCancelled → StatusCancelled)
+     Sync.py              синхронизация: роли, rsync (readRsync — чтение
+                          вывода с таймаутом и остановкой процесса),
+                          pushList, parse, notifyServer, состояние
      ExternalChanges.py   периодическая проверка .cache/actualize.request
      Ui.py                Ui_HttpHandlers + Ui_ShareHandlers + статика
      Ui_HttpHandlers.py   все /api/* маршруты и обработчики

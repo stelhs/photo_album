@@ -15,6 +15,10 @@ class Status():
     # storage/.cache/status.json so external scripts (tools/sync.sh)
     # are visible in web interface too.
     EXTERNAL_TIMEOUT = 300
+    # 17.9: the tasks that hold the storage: while one of them is
+    # running the site is closed for everybody but the one who started
+    # it (the site would only wait for the albums lock otherwise)
+    MAINTENANCE_TASKS = ('actualize', 'sync', 'restore', 'integrity')
 
     def __init__(s, pa):
         s.pa = pa
@@ -24,7 +28,10 @@ class Status():
         s.task = None
         s.lastSync = None
         s.job = None
+        s.jobTask = None
         s.lastWrite = 0
+        s.externalCheckAt = 0
+        s.externalAliveCache = False
         s.archives = Archives(pa)
         s.archives.startCleaner()
         s.load()
@@ -40,8 +47,14 @@ class Status():
             s.lastSync = data['lastSync']
         if (isinstance(data.get('task'), dict) and
                 data['task'].get('state') == 'running'):
-            # task started by external script
             s.task = data['task']
+            if s.task.get('userId') is not None:
+                # 17.9: a task started from the web interface belongs to
+                # the server process; in a fresh process it cannot be
+                # running any more (the server was restarted while it
+                # was running) and must not close the site forever
+                s.markInterrupted("the server was restarted while the "
+                                  "task was running")
 
     def _readStateFile(s):
         path = s.filePath()
@@ -208,7 +221,9 @@ class Status():
                     'total': None,
                     'warnings': [],
                     'error': None,
-                    'result': None}
+                    'result': None,
+                    'userId': (user.id() if user is not None else None),
+                    'cancelling': False}
             s.task = task
             s.lastWrite = 0
             s._writeState()
@@ -234,6 +249,9 @@ class Status():
                 raise StatusBusy("task \"%s\" is already running"
                                   % title)
             s.job = job
+            # the task dict started by this process (not loaded from
+            # status.json): maintenanceTask() tells them apart
+            s.jobTask = task
             job.start()
             return dict(task)
 
@@ -251,6 +269,17 @@ class Status():
                 s._writeState()
             s.auditLog(user, 'taskDone', {'name': taskName,
                                           'state': 'done'})
+        except (StatusCancelled, Task.StopException):
+            # 17.9: the task was stopped by the user by hand
+            s.log.info("task %s stopped by the user" % taskName)
+            with s.lock:
+                task['state'] = 'cancelled'
+                task['finished'] = now()
+                task['cancelling'] = False
+                task['message'] = 'Остановлено пользователем'
+                s._writeState()
+            s.auditLog(user, 'taskDone', {'name': taskName,
+                                          'state': 'cancelled'})
         except Exception as e:
             s.log.err("task %s error: %s" % (taskName, e))
             with s.lock:
@@ -263,6 +292,119 @@ class Status():
             s.auditLog(user, 'taskDone', {'name': taskName,
                                           'state': 'error',
                                           'error': str(e)})
+
+    def externalAlive(s):
+        # 17.9: a task started outside the web interface
+        # (tools/sync_cli.py, the console) lives in another process and
+        # is alive only while status.json is updated recently
+        # (Status.EXTERNAL_TIMEOUT). The check is cached for a second so
+        # that every request does not read the file
+        moment = time.time()
+        if moment - s.externalCheckAt < 1.0:
+            return s.externalAliveCache
+        data = s._readStateFile()
+        alive = False
+        if isinstance(data, dict):
+            task = data.get('task')
+            if (isinstance(task, dict) and
+                    task.get('state') == 'running' and
+                    now() - int(data.get('updated') or 0) <
+                    Status.EXTERNAL_TIMEOUT):
+                alive = True
+        s.externalCheckAt = moment
+        s.externalAliveCache = alive
+        return alive
+
+
+    def markInterrupted(s, message):
+        # 17.9: a task left "running" in status.json by a process that
+        # is gone is marked as interrupted: otherwise it would close
+        # the site forever
+        with s.lock:
+            task = s.task if isinstance(s.task, dict) else None
+            if task is None or task.get('state') != 'running':
+                return
+            task = dict(task)
+            task['state'] = 'error'
+            task['error'] = message
+            task['message'] = 'Прервано: задача не завершилась'
+            task['finished'] = now()
+            task['cancelling'] = False
+            s.task = task
+            s._writeState()
+        s.log.info("stale task %s marked as interrupted" %
+                   task.get('name'))
+
+
+    def maintenanceTask(s):
+        # 17.9: the running task that closes the site for the others,
+        # or None. The answer needs no locks and no disk reads
+        with s.lock:
+            task = s.task if isinstance(s.task, dict) else None
+            job = s.job
+            own = task is not None and task is s.jobTask
+        if task is None or task.get('state') != 'running':
+            return None
+        if task.get('name') not in Status.MAINTENANCE_TASKS:
+            return None
+        if own:
+            if job is None or job.state() not in ('running', 'stopping'):
+                return None
+        elif not s.externalAlive():
+            s.markInterrupted("the task was interrupted: its process "
+                              "is gone")
+            return None
+        return dict(task)
+
+
+    def taskState(s, user=None):
+        # 17.9: the light state polled by the maintenance window
+        task = s.maintenanceTask()
+        result = {'maintenance': task is not None, 'task': task,
+                  'mine': False, 'canStop': False}
+        if task is None:
+            return result
+        task['warnings'] = list(task.get('warnings') or [])
+        initiator = task.get('userId')
+        if user is not None:
+            if initiator is None:
+                # a task started outside the web interface (the
+                # console or tools/sync.sh): the administrators see it
+                result['mine'] = bool(user.isAdmin())
+            else:
+                try:
+                    result['mine'] = int(initiator) == int(user.id())
+                except (TypeError, ValueError):
+                    result['mine'] = False
+        result['canStop'] = bool(result['mine'] and s.job is not None and
+                                 not task.get('cancelling'))
+        return result
+
+
+    def cancelTask(s):
+        # 17.9: stop the running task; the task loops check
+        # checkCancelled() and break out of the work by themselves
+        with s.lock:
+            task = s.task if isinstance(s.task, dict) else None
+            job = s.job
+            if task is None or task.get('state') != 'running':
+                raise StatusBusy("no task is running")
+            if job is None:
+                raise StatusBusy(
+                    "the task was started outside the web interface")
+            task['cancelling'] = True
+            task['message'] = 'Остановка...'
+            s._writeState()
+        job.stop()
+        return dict(task)
+
+
+    def checkCancelled(s, task):
+        # called by the progress of the task: raises when the user
+        # asked to stop it (17.9)
+        if isinstance(task, dict) and task.get('cancelling'):
+            raise StatusCancelled("the task was stopped by the user")
+
 
     def startActualize(s, user=None):
         return s.startTask('actualize', 'Актуализация',
@@ -381,18 +523,28 @@ class Status():
         from Sync import Sync
         started = now()
         sync = Sync(s.pa)
+        empty = {'copied': 0, 'deleted': 0, 'downloadedFiles': 0,
+                 'downloadedBytes': 0, 'uploadedFiles': 0,
+                 'uploadedBytes': 0, 'conflicts': []}
         try:
             result = sync.run(progress)
+        except StatusCancelled:
+            # 17.9: the user stopped the sync by hand
+            with s.lock:
+                item = {'started': started, 'finished': now(),
+                        'state': 'cancelled', 'error': None,
+                        'message': 'Остановлено пользователем'}
+                item.update(empty)
+                s.lastSync = item
+                s._writeState()
+            raise
         except Exception as e:
             with s.lock:
-                s.lastSync = {'started': started, 'finished': now(),
-                              'state': 'error', 'error': str(e),
-                              'copied': 0, 'deleted': 0,
-                              'downloadedFiles': 0,
-                              'downloadedBytes': 0,
-                              'uploadedFiles': 0,
-                              'uploadedBytes': 0,
-                              'conflicts': [], 'message': None}
+                item = {'started': started, 'finished': now(),
+                        'state': 'error', 'error': str(e),
+                        'message': None}
+                item.update(empty)
+                s.lastSync = item
                 s._writeState()
             raise
         with s.lock:

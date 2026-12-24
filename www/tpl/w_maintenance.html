@@ -1,0 +1,19 @@
+<!-- ============================================================
+     The "maintenance" screen (TaskWindow.js): a long task
+     (actualization, synchronization, ...) is running and the user is
+     not the one who started it, so the site is closed (17.9).
+     Marks: title, message, hint.
+     Embedded into: document.body by TaskWindow.js
+     (#maintenance_screen).
+     ============================================================ -->
+
+<!-- The screen -->
+<!-- START BLOCK: screen -->
+<div class="task_window_bg" id="maintenance_screen">
+    <div class="task_window task_window_short">
+        <div class="task_window_title">{title}</div>
+        <div class="task_window_message">{message}</div>
+        <div class="task_window_note">{hint}</div>
+    </div>
+</div>
+<!-- END BLOCK: screen -->

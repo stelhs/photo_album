@@ -82,6 +82,19 @@ def check(name, cond, extra=''):
         print('FAIL %s %s' % (name, str(extra)[:400]))
 
 
+def waitIdle(client, timeout=60):
+    # 17.9: the site answers 503 maintenance while a long task runs, so
+    # a test that started a task has to wait for its end
+    end = time.time() + timeout
+    out = None
+    while time.time() < end:
+        st, out = client.json('GET', '/api/task')
+        if st == 200 and not out.get('maintenance'):
+            return out
+        time.sleep(0.1)
+    return None
+
+
 class Client:
     def __init__(s):
         s.cookie = ''
@@ -509,6 +522,7 @@ check('status sections', 'videosTop' in st_dict and
 st, out = admin.json('GET', '/api/status')
 st, out = admin.json('POST', '/api/status/integrity')
 check('integrity start', st == 200, (st, out))
+waitIdle(admin)
 
 # ----- media delete (10.8.5) -----
 st, out = admin.json('DELETE', '/api/media/%s' % photoHash)
@@ -593,6 +607,48 @@ check('setup serves the info panel templates',
       'w_info_panel.html' in (out.get('templates') or {}) and
       'w_info_row.html' in (out.get('templates') or {}), None)
 
+# 17.9: a task left "running" in status.json by a process that is gone
+# must not close the site forever
+statePath = pa.status.filePath()
+with open(statePath, encoding='utf-8') as f:
+    fileState = json.load(f)
+stale = {'name': 'actualize', 'title': 'Актуализация',
+         'state': 'running', 'started': 1, 'finished': None,
+         'message': 'Сканирование', 'current': 0, 'total': None,
+         'warnings': [], 'error': None, 'result': None,
+         'userId': 1, 'cancelling': False}
+fileState['task'] = dict(stale)
+pa.status.task = None
+with open(statePath, 'w', encoding='utf-8') as f:
+    f.write(json.dumps(fileState, ensure_ascii=False))
+pa.status.load()
+st, out = admin.json('GET', '/api/task')
+check('a web task of a restarted server does not close the site',
+      st == 200 and out.get('maintenance') is False and
+      out.get('task') is None, (st, out))
+st, out = admin.json('GET', '/api/status')
+check('the stale web task is marked as interrupted',
+      (out.get('task') or {}).get('state') == 'error',
+      out.get('task'))
+# a task started outside the web interface (tools/sync_cli.py): alive
+# only while status.json is updated (Status.EXTERNAL_TIMEOUT)
+fileState['task'] = dict(stale, userId=None)
+fileState['updated'] = int(time.time()) - 1000
+pa.status.task = None
+pa.status.externalCheckAt = 0
+with open(statePath, 'w', encoding='utf-8') as f:
+    f.write(json.dumps(fileState, ensure_ascii=False))
+pa.status.load()
+st, out = admin.json('GET', '/api/task')
+check('a silent external task does not close the site',
+      st == 200 and out.get('maintenance') is False and
+      out.get('task') is None, (st, out))
+st, out = admin.json('GET', '/api/status')
+check('the silent external task is marked as interrupted',
+      (out.get('task') or {}).get('state') == 'error',
+      out.get('task'))
+pa.status.task = None
+
 # ----- several simultaneous sessions (login from several devices) -----
 mobile = Client()
 st, out = mobile.json('POST', '/api/login',
@@ -620,6 +676,118 @@ check('second device logged out', st == 401 and
       out.get('errCode') == 'authErr', (st, out))
 st, out = admin.json('GET', '/api/user')
 check('first device alive after second logout', st == 200, (st, out))
+
+# ----- 17.9: the site is closed while a long task runs -----
+st, out = admin.json('GET', '/api/task')
+check('task state is idle', st == 200 and out.get('maintenance') is False
+      and out.get('task') is None and out.get('canStop') is False,
+      (st, out))
+st, out = admin.json('POST', '/api/users',
+                     {'login': 'bob', 'name': 'Bob',
+                      'password': 'bob12345'})
+check('regular user created', st == 200, (st, out))
+bob = Client()
+st, out = bob.json('POST', '/api/login',
+                   {'login': 'bob', 'password': 'bob12345'})
+check('regular user login', st == 200, (st, out))
+st, out = bob.json('GET', '/api/task')
+check('task state is idle for a regular user',
+      st == 200 and out.get('maintenance') is False, (st, out))
+for name in ('actualize', 'sync', 'restore', 'integrity'):
+    st, out = bob.json('POST', '/api/status/%s' % name)
+    check('regular user cannot start %s' % name,
+          st == 403 and out.get('errCode') == 'accessDenied', (st, out))
+# a slow actualize: the window between the start and the end of the
+# task is long enough to observe the maintenance mode
+fastActualize = pa.albums.actualize
+
+
+def slowActualize(progress=None):
+    time.sleep(2)
+    return fastActualize(progress)
+
+
+pa.albums.actualize = slowActualize
+try:
+    st, out = admin.json('POST', '/api/status/actualize')
+    check('actualize start', st == 200 and
+          (out.get('task') or {}).get('state') == 'running', (st, out))
+    st, out = admin.json('GET', '/api/task')
+    task = out.get('task') or {}
+    check('task window state for the initiator', st == 200 and
+          out.get('maintenance') is True and out.get('mine') is True and
+          out.get('canStop') is True and task.get('name') == 'actualize'
+          and task.get('title') == 'Актуализация', (st, out))
+    st, out = bob.json('GET', '/api/task')
+    check('task window state for another user', st == 200 and
+          out.get('maintenance') is True and out.get('mine') is False and
+          out.get('canStop') is False, (st, out))
+    st, out = anon.json('GET', '/api/task')
+    check('task window state for an anonymous user', st == 200 and
+          out.get('maintenance') is True and out.get('mine') is False,
+          (st, out))
+    st, out = bob.json('GET', '/api/folders')
+    check('the site is closed for a user during actualize',
+          st == 503 and out.get('errCode') == 'maintenance', (st, out))
+    st, out = anon.json('GET', '/api/folders')
+    check('the site is closed for an anonymous user during actualize',
+          st == 503 and out.get('errCode') == 'maintenance', (st, out))
+    st, out = admin.json('GET', '/api/folders')
+    check('the site is closed for the initiator too',
+          st == 503 and out.get('errCode') == 'maintenance', (st, out))
+    st, out = admin.json('GET', '/api/status')
+    check('the initiator still sees the status page data',
+          st == 200 and 'summary' in out, (st, out))
+    st, out = anon.json('GET', '/api/status')
+    check('the status page data is closed for an anonymous user',
+          st == 503 and out.get('errCode') == 'maintenance', (st, out))
+    st, hdrs, data = anon.req('GET', '/', csrf=False)
+    check('the page itself is served during maintenance (the window '
+          'is drawn by the page)',
+          st == 200 and b'<html' in data[:400].lower(), (st, data[:80]))
+    st, out = bob.json('POST', '/api/task/stop')
+    check('another user cannot stop the task',
+          st == 403 and out.get('errCode') == 'accessDenied', (st, out))
+    st, out = admin.json('POST', '/api/task/stop')
+    check('stop request accepted', st == 200 and
+          (out.get('task') or {}).get('cancelling') is True, (st, out))
+    for _ in range(100):
+        st, out = admin.json('GET', '/api/task')
+        if not out.get('maintenance'):
+            break
+        time.sleep(0.1)
+    check('the task stops and the site opens again',
+          st == 200 and out.get('maintenance') is False and
+          out.get('task') is None, (st, out))
+    st, out = admin.json('GET', '/api/status')
+    check('the stopped task state is cancelled',
+          (out.get('task') or {}).get('state') == 'cancelled' and
+          (out.get('task') or {}).get('message') ==
+          'Остановлено пользователем', (st, out.get('task')))
+    st, out = bob.json('GET', '/api/folders')
+    check('the site works for a user after the stop', st == 200, (st, out))
+    paths = [row.get('path') for row in (out.get('folders') or [])]
+    check('the folder list is still valid after the stop',
+          'alb1' in paths, paths)
+    st, out = admin.json('POST', '/api/task/stop')
+    check('nothing to stop when the site is idle',
+          out.get('status') == 'error' and out.get('errCode') == 'busy',
+          (st, out))
+    st, out = admin.json('POST', '/api/status/actualize')
+    check('the task can be started again after the stop',
+          st == 200 and (out.get('task') or {}).get('state') == 'running',
+          (st, out))
+    for _ in range(200):
+        st, out = admin.json('GET', '/api/task')
+        if not out.get('maintenance'):
+            break
+        time.sleep(0.1)
+    st, out = admin.json('GET', '/api/status')
+    check('the task started again finishes', st == 200 and
+          (out.get('task') or {}).get('state') == 'done',
+          (st, out.get('task')))
+finally:
+    pa.albums.actualize = fastActualize
 
 # ----- logout -----
 st, hdrs, data = admin.req('GET', '/api/logout')

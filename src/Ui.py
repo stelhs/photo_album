@@ -19,6 +19,9 @@ class Ui():
 
         s.httpHandlers = Ui.HttpHandlers(s)
         s.shareHandlers = Ui.ShareHandlers(s)
+        # 17.9: while a blocking task runs, every other request is
+        # answered at once with the maintenance error
+        s.httpHandlers.enableMaintenance()
 
         # 21.3.1: CSRF protection for changing requests; a login form
         # without JS is checked by Origin/Referer only

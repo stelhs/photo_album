@@ -58,6 +58,11 @@ class StatusBusy(AppError):
     pass
 
 
+class StatusCancelled(AppError):
+    # 17.9: the running task was stopped by the user
+    pass
+
+
 class AccessDenied(AppError):
     pass
 

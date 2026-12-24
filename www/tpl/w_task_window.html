@@ -1,0 +1,31 @@
+<!-- ============================================================
+     The blocking window of a long task (TaskWindow.js): the
+     actualization, the synchronization, restoring links and the
+     archive check hold the storage, so the site is closed while one of
+     them runs (17.9). Only the administrator who started the task sees
+     this window; it is shown over every page with a dimmed backdrop.
+     Marks: stop_label.
+     The window is built once and TaskWindow.js only updates the texts,
+     the progress bar and the "Stop" button, so the button is not
+     replaced under the finger while the task is running.
+     Embedded into: document.body by TaskWindow.js (#task_window).
+     ============================================================ -->
+
+<!-- The window -->
+<!-- START BLOCK: window -->
+<div class="task_window_bg" id="task_window">
+    <div class="task_window">
+        <div class="task_window_title" id="task_window_title"></div>
+        <div class="task_window_line" id="task_window_state"></div>
+        <div class="progress_outer visible">
+            <div class="progress_inner" id="task_window_bar"
+                 style="width: 0%"></div>
+        </div>
+        <div class="task_window_line" id="task_window_counts"></div>
+        <div class="task_window_message" id="task_window_message"></div>
+        <div class="task_window_line" id="task_window_warnings"></div>
+        <div class="task_window_note" id="task_window_note"></div>
+        <a class="btn task_window_stop" id="task_window_stop">{stop_label}</a>
+    </div>
+</div>
+<!-- END BLOCK: window -->
