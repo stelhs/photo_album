@@ -1,6 +1,6 @@
 import { notify, downloadBlob } from './PhotoViewer.js'
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
-         syncInfoPanel, toggleInfoPanel } from './InfoPanel.js'
+         syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
 
 // The video viewer (section 10 todo3). Photos and videos are two
 // independent streams: only the folder video files get into it.
@@ -145,6 +145,7 @@ class VideoViewer {
         this.stage = $$('video_viewer_stage')
         this.touch = null
         this.bind()
+        this.bindViewport()
         document.body.classList.add('video_viewer_open')
         this.show(index)
     }
@@ -217,6 +218,45 @@ class VideoViewer {
             this.stage.addEventListener('touchend', (e) => this.touchEnd(e),
                                         {passive: true})
         }
+    }
+
+    // The viewer is fitted to the visual viewport, like the photo viewer
+    // (PhotoViewer.applyViewport): on Android Chrome with "Desktop site"
+    // the layout viewport is much wider than the screen and the page is
+    // zoomed, so width: 100% would put the viewer far outside the screen.
+    fitViewport() {
+        const rect = visualRect()
+        if (!this.el || !rect)
+            return
+        this.el.style.left = rect.left + 'px'
+        this.el.style.top = rect.top + 'px'
+        this.el.style.width = rect.width + 'px'
+        this.el.style.height = rect.height + 'px'
+    }
+
+    bindViewport() {
+        this.onViewport = () => this.fitViewport()
+        const vv = window.visualViewport
+        if (vv) {
+            vv.addEventListener('resize', this.onViewport)
+            vv.addEventListener('scroll', this.onViewport)
+        }
+        window.addEventListener('resize', this.onViewport)
+        window.addEventListener('scroll', this.onViewport)
+        this.fitViewport()
+    }
+
+    unbindViewport() {
+        const vv = window.visualViewport
+        if (vv && this.onViewport) {
+            vv.removeEventListener('resize', this.onViewport)
+            vv.removeEventListener('scroll', this.onViewport)
+        }
+        if (this.onViewport) {
+            window.removeEventListener('resize', this.onViewport)
+            window.removeEventListener('scroll', this.onViewport)
+        }
+        this.onViewport = null
     }
 
     touchStart(e) {
@@ -387,6 +427,7 @@ class VideoViewer {
             } catch (err) {}
         }
         document.removeEventListener('keydown', this.onKey)
+        this.unbindViewport()
         closeInfoPanel()
         document.body.classList.remove('video_viewer_open')
         if (this.el && this.el.parentNode)

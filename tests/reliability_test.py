@@ -481,7 +481,7 @@ check('mirrored deletion goes to the trash', moved == 1 and
                                   trashDirs[0], 'albums', 'a', 'x.jpg')) and
       not os.path.exists(os.path.join(trashRoot, 'albums', 'a')), trashDirs)
 
-# ----- metadata: exif of photos, video of videos (todo4) -----
+# ----- metadata: exif of photos, video of videos (5.11) -----
 sys.path.insert(0, HERE)
 import exif_fixture as fx
 import hashlib

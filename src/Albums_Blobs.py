@@ -52,7 +52,7 @@ class AlbumsBlobs():
     PRIVACY_LEVELS = ('public', 'private', 'superPrivate')
     KINDS = ('photo', 'video')
     TEMP_PREFIX = 'upload_'
-    # 8.5 (todo4): the parse version of the exif/video blocks: a block
+    # 5.11: the parse version of the exif/video blocks: a block
     # with an older version is read again once
     META_VERSION = 1
     META_KEYS = {'photo': 'exif', 'video': 'video'}
@@ -109,7 +109,7 @@ class AlbumsBlobs():
         if sync:
             filePutAtomic(path, content)
             return
-        # Bulk metadata fill (8.6 todo4): the same atomic replace over a
+        # Bulk metadata fill (8.7): the same atomic replace over a
         # neighbour file, but without fsync. The blocks are derived data:
         # after a power loss the next actualization reads them again.
         tmpName = "%s.tmp_%d_%d" % (path, os.getpid(),
@@ -460,7 +460,7 @@ class AlbumsBlobs():
             if s.metaBlockDone(meta, kind):
                 return meta
             # the metadata file exists, but the exif/video block is not
-            # read yet: fill it now (8 todo4)
+            # read yet: fill it now (8.7)
             return s.fillMetaOf(meta, hash, kind, blobName=blobName,
                                 body=body)
         if kind == 'video':
@@ -880,7 +880,7 @@ class AlbumsBlobs():
         return res.stdout
 
     def _ffprobeJson(s, path):
-        # the whole ffprobe answer (6.4 todo4): parsed JSON or None
+        # the whole ffprobe answer (5.11): parsed JSON or None
         out = s._runTool([s.ffprobe, '-v', 'error', '-print_format',
                           'json', '-show_format', '-show_streams', path])
         if not out:
@@ -1203,7 +1203,7 @@ class AlbumsBlobs():
         s.writeJson(path, data)
         return data
 
-    # ----- metadata blocks: exif of photos, video of videos (todo4) -----
+    # ----- metadata blocks: exif of photos, video of videos (5.11) -----
 
     @staticmethod
     def metaKey(kind):
@@ -1226,7 +1226,7 @@ class AlbumsBlobs():
 
 
     def metaBlocks(s, kind, blobName, body=None):
-        # 5, 6 (todo4): read the blocks from the blob file itself. The
+        # 5.11: read the blocks from the blob file itself. The
         # blob is only read, never written. A missing or unreadable
         # file raises: the caller then writes nothing and the next run
         # tries again (8.7).
@@ -1288,7 +1288,7 @@ class AlbumsBlobs():
 
 
     def fillMeta(s, force=False, progress=None, warnCb=None):
-        # 8 (todo4): read the exif/video blocks for the blobs that have
+        # 8.7: read the exif/video blocks for the blobs that have
         # none (or whose parse version is older). force=True rereads
         # every block.
         rows = s.pendingMeta(force=force)

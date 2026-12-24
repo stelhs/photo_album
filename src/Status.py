@@ -298,7 +298,7 @@ class Status():
                 'warnings': len(warnings)}
 
     def startMetaFillIfNeeded(s):
-        # 8.2.2 (todo4): blobs without the exif/video block are filled
+        # 8.7: blobs without the exif/video block are filled
         # in the background at start; when there is nothing to read the
         # task is not started at all
         try:

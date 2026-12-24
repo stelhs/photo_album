@@ -5,18 +5,18 @@
      Blocks:
        download_icon - the "Download" button icon
        share_icon    - the "Share" button icon
-       info_icon     - the "Info" button icon (exif/video, 10 todo4)
+       info_icon     - the "Info" button icon (exif/video, 11.5)
        caption       - the caption under a photo; subblocks:
          caption_text - "Name - description" (line breaks kept)
          caption_tags - photo tags
-         caption_meta - "date - camera" line (10.5 todo4)
+         caption_meta - "date - camera" line (11.2)
        video_viewer  - the video viewer markup (10.10):
          video      - the <video controls playsinline> element
          error_text - playback error text (10.9)
          error_download_btn - the "Download" button in the error message
          download_btn - the "Download" button in the bar
          share_btn  - the "Share" button in the bar
-         info_btn   - the "Info" button in the bar (10 todo4)
+         info_btn   - the "Info" button in the top right toolbar (11.3)
          caption_meta - "date - camera" line in the bar
          nav_left   - the "previous video" arrow
          nav_right  - the "next video" arrow
@@ -29,8 +29,7 @@
 <!-- START BLOCK: download_icon -->
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
          fill="none" stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round"
-         style="width: 24px; height: 24px; display: block;">
+         stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 3v12"/><path d="M7 11l5 5 5-5"/>
         <path d="M4 20h16"/>
     </svg>
@@ -40,8 +39,7 @@
 <!-- START BLOCK: share_icon -->
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
          fill="none" stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round"
-         style="width: 24px; height: 24px; display: block;">
+         stroke-linecap="round" stroke-linejoin="round">
         <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/>
         <circle cx="18" cy="19" r="3"/>
         <path d="M8.6 13.5l6.8 4"/><path d="M15.4 6.5l-6.8 4"/>
@@ -52,8 +50,7 @@
 <!-- START BLOCK: info_icon -->
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
          fill="none" stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round"
-         style="width: 24px; height: 24px; display: block;">
+         stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="9"/>
         <path d="M12 11v6"/><path d="M12 7.5h.01"/>
     </svg>
@@ -72,12 +69,29 @@
     <!-- END BLOCK: caption_tags -->
 <!-- END BLOCK: caption -->
 
-<!-- The video viewer (10.3-10.10): shading, player, caption,
-     navigation arrows, "Download" and "Share" buttons -->
+<!-- The video viewer (10.3-10.10): shading, player, caption on the
+     bottom, navigation arrows, the top right toolbar with the same
+     buttons as in the photo viewer: "Share", "Info", "Download", close -->
 <!-- START BLOCK: video_viewer -->
 <div class="video_viewer" id="video_viewer">
-    <a class="video_viewer_close" id="video_viewer_close"
-       title="Закрыть" aria-label="Закрыть">&#10005;</a>
+    <div class="video_viewer_toolbar" id="video_viewer_toolbar">
+        <!-- START BLOCK: share_btn -->
+            <a class="viewer_btn" id="video_viewer_share"
+               title="Поделиться" aria-label="Поделиться">
+                {share_icon}</a>
+        <!-- END BLOCK: share_btn -->
+        <!-- START BLOCK: info_btn -->
+            <a class="viewer_btn" id="video_viewer_info"
+               title="Сведения о видео" aria-label="Сведения">
+                {info_icon}</a>
+        <!-- END BLOCK: info_btn -->
+        <!-- START BLOCK: download_btn -->
+            <a class="viewer_btn" id="video_viewer_download"
+               title="Скачать" aria-label="Скачать">{download_icon}</a>
+        <!-- END BLOCK: download_btn -->
+        <a class="viewer_btn viewer_btn_close" id="video_viewer_close"
+           title="Закрыть" aria-label="Закрыть">&#10005;</a>
+    </div>
     <div class="video_viewer_stage" id="video_viewer_stage">
         <!-- START BLOCK: nav_left -->
             <a class="video_nav video_nav_left" id="video_nav_left"
@@ -115,22 +129,6 @@
             <span class="video_viewer_duration"
                   id="video_viewer_duration"></span>
         <!-- END BLOCK: duration -->
-        <div class="video_viewer_buttons">
-            <!-- START BLOCK: info_btn -->
-                <a class="video_viewer_btn" id="video_viewer_info"
-                   title="Сведения о видео" aria-label="Сведения">
-                    {info_icon}</a>
-            <!-- END BLOCK: info_btn -->
-            <!-- START BLOCK: download_btn -->
-                <a class="video_viewer_btn" id="video_viewer_download"
-                   title="Скачать" aria-label="Скачать">{download_icon}</a>
-            <!-- END BLOCK: download_btn -->
-            <!-- START BLOCK: share_btn -->
-                <a class="video_viewer_btn" id="video_viewer_share"
-                   title="Поделиться" aria-label="Поделиться">
-                    {share_icon}</a>
-            <!-- END BLOCK: share_btn -->
-        </div>
     </div>
     <!-- The hint for a big file (10.7.3) -->
     <div class="video_viewer_note" id="video_viewer_note"

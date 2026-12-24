@@ -1,7 +1,7 @@
 import PhotoSwipeLightbox from '../vendor/photoswipe/photoswipe-lightbox.esm.js'
 import PhotoSwipe from '../vendor/photoswipe/photoswipe.esm.js'
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
-         syncInfoPanel, toggleInfoPanel } from './InfoPanel.js'
+         syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
 
 
 // PhotoSwipe takes its sizes from the layout viewport
@@ -9,14 +9,8 @@ import { captionMetaText, closeInfoPanel, infoPanelOpen,
 // phone may zoom the page: the "Desktop site" mode or a pinch
 // zoom. Then the visible area is the visual viewport, not the
 // layout viewport: slides fall apart and swiping does not work.
-// That is why the viewer is fitted to the visual viewport.
-function visualRect() {
-    const vv = window.visualViewport
-    if (!vv)
-        return null
-    return {'left': vv.offsetLeft, 'top': vv.offsetTop,
-            'width': vv.width, 'height': vv.height}
-}
+// That is why the viewer is fitted to the visual viewport
+// (visualRect comes from InfoPanel.js).
 
 
 function applyViewport(pswp) {
@@ -56,7 +50,7 @@ export function lightboxOpen(gallery, onRegister=null) {
             const isImage = target && target.classList &&
                             target.classList.contains('pswp__img')
             if (isImage) {
-                // 10.3 (todo4): a click on the photo closes the info
+                // 11.5: a click on the photo closes the info
                 // panel first, then the bars toggle as before
                 if (infoPanelOpen()) {
                     closeInfoPanel()
@@ -243,7 +237,7 @@ export function registerCaption(lightbox, pswp, provider) {
 export function registerDownloadButton(lightbox, pswp, provider) {
     pswp.ui.registerElement({
         name: 'download-button',
-        order: 8,
+        order: 9,
         isButton: true,
         tagName: 'a',
         html: provider.tplRender('photo_viewer.html', 'download_icon'),
@@ -272,11 +266,11 @@ export function mediaHash(data) {
 
 
 // The "Info" button (icon) in the viewer bar: the exif of the photo
-// (10.1 todo4). Shown only when the photo has metadata.
+// (11.3). Shown only when the photo has metadata.
 export function registerInfoButton(lightbox, pswp, provider) {
     pswp.ui.registerElement({
         name: 'info-button',
-        order: 6,
+        order: 8,
         isButton: true,
         tagName: 'a',
         html: provider.tplRender('photo_viewer.html', 'info_icon'),

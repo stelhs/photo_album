@@ -1,4 +1,4 @@
-// The "Info" panel of the photo and video viewers (10 todo4): the exif
+// The "Info" panel of the photo and video viewers (11.5): the exif
 // of a photo or the metadata of a video. On a desktop it is a column on
 // the right, on a phone - a sheet from below (styles in ui.css:
 // .info_panel). Markup - w_info_panel.html and w_info_row.html.
@@ -21,6 +21,18 @@ const CODECS = {'h264': 'H.264', 'hevc': 'H.265', 'mpeg4': 'MPEG-4',
                 'flac': 'FLAC'}
 
 const state = {'hash': '', 'kind': 'photo', 'token': 0, 'groups': []}
+
+
+// The visible part of the page: on Android Chrome with "Desktop site"
+// the layout viewport is much wider than the screen and the page is
+// zoomed, so fixed elements must be fitted to the visual viewport
+export function visualRect() {
+    const vv = window.visualViewport
+    if (!vv)
+        return null
+    return {'left': vv.offsetLeft, 'top': vv.offsetTop,
+            'width': vv.width, 'height': vv.height}
+}
 
 
 // "2017-10-23T20:16:54" -> "23 октября 2017, 20:16:54"
@@ -421,7 +433,68 @@ function onKeyDown(e) {
 }
 
 
+// The panel: a column on the right of the visible area, a sheet from
+// below when the visible area is narrow (a phone, 11.5)
+function fitPanel(el) {
+    const rect = visualRect() ||
+        {'left': 0, 'top': 0, 'width': window.innerWidth,
+         'height': window.innerHeight}
+    const sheet = rect.width <= 600
+    if (el.classList)
+        el.classList.toggle('info_panel_sheet', sheet)
+    if (sheet) {
+        const height = Math.round(rect.height * 0.7)
+        el.style.left = rect.left + 'px'
+        el.style.top = (rect.top + rect.height - height) + 'px'
+        el.style.width = rect.width + 'px'
+        el.style.height = height + 'px'
+    } else {
+        const width = Math.min(360, rect.width)
+        el.style.left = (rect.left + rect.width - width) + 'px'
+        el.style.top = rect.top + 'px'
+        el.style.width = width + 'px'
+        el.style.height = rect.height + 'px'
+    }
+}
+
+
+function watchPanel(el) {
+    if (state.onViewport === undefined)
+        state.onViewport = null
+    if (!state.onViewport) {
+        state.onViewport = () => {
+            const panel = $$('info_panel')
+            if (panel)
+                fitPanel(panel)
+        }
+        const vv = window.visualViewport
+        if (vv) {
+            vv.addEventListener('resize', state.onViewport)
+            vv.addEventListener('scroll', state.onViewport)
+        }
+        window.addEventListener('resize', state.onViewport)
+        window.addEventListener('scroll', state.onViewport)
+    }
+    fitPanel(el)
+}
+
+
+function unwatchPanel() {
+    if (!state.onViewport)
+        return
+    const vv = window.visualViewport
+    if (vv) {
+        vv.removeEventListener('resize', state.onViewport)
+        vv.removeEventListener('scroll', state.onViewport)
+    }
+    window.removeEventListener('resize', state.onViewport)
+    window.removeEventListener('scroll', state.onViewport)
+    state.onViewport = null
+}
+
+
 function bindPanel(provider, el) {
+    watchPanel(el)
     const close = el.querySelector('#info_panel_close')
     if (close)
         close.addEventListener('click', (e) => {
@@ -457,6 +530,7 @@ export function closeInfoPanel() {
     if (el && el.parentNode)
         el.parentNode.removeChild(el)
     document.removeEventListener('keydown', onKeyDown, true)
+    unwatchPanel()
     state.hash = ''
     state.kind = ''
     state.token += 1

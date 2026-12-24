@@ -39,7 +39,7 @@ class PhotoAlbum():
         # (for example, after a client synchronisation)
         s.externalChanges = ExternalChanges(s)
         s.externalChanges.start()
-        # 8.2.2 (todo4): blobs without exif/video metadata are filled in
+        # 8.7: blobs without exif/video metadata are filled in
         # the background at start (the task is not started when there is
         # nothing to read)
         s.status.startMetaFillIfNeeded()

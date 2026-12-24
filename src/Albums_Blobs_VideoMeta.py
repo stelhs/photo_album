@@ -8,7 +8,7 @@ from common import *
 
 
 class AlbumsBlobsVideoMeta():
-    # 6 (todo4): metadata of a video file without external
+    # 5.11: metadata of a video file without external
     # dependencies: MP4/MOV/3GP boxes, MKV/WebM (EBML) and AVI (RIFF).
     # ffprobe, when installed, gives the same fields and overrides the
     # parsed values. Only the needed boxes/elements are read: a video of

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Test fixtures for the photo/video metadata (todo4): a hand-built EXIF
+# Test fixtures for the photo/video metadata (5.11): a hand-built EXIF
 # block (TIFF structure), a JPEG with it in APP1, a PNG with an eXIf
 # chunk and a minimal WebP container with an EXIF chunk. The structures
 # are assembled here, not by the code under test.

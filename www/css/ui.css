@@ -1636,19 +1636,29 @@ body.video_viewer_open {
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
+    /* the viewer is fitted to the visual viewport by the script: no
+       browser panning or zooming over it (Android "Desktop site") */
+    touch-action: none;
+    overscroll-behavior: contain;
 }
 
-.video_viewer_close {
+/* the top right toolbar: the same round buttons as in the photo viewer */
+.video_viewer_toolbar {
     position: absolute;
-    top: 8px;
+    top: 12px;
     right: 12px;
     z-index: 9010;
-    color: #ffffff;
-    font-size: 28px;
-    line-height: 30px;
-    text-decoration: none;
-    cursor: pointer;
-    padding: 4px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.video_viewer_toolbar .viewer_btn {
+    background-color: rgba(255,255,255,0.14);
+}
+
+.video_viewer_toolbar .viewer_btn:hover {
+    background-color: rgba(255,255,255,0.26);
 }
 
 .video_viewer_stage {
@@ -1662,8 +1672,13 @@ body.video_viewer_open {
 }
 
 .video_viewer_player {
+    /* the player fills the stage and the picture is letterboxed inside
+       it: a video smaller than the screen is not left in a tiny box */
+    width: 100%;
+    height: 100%;
     max-width: 100%;
     max-height: 100%;
+    object-fit: contain;
     background-color: #000000;
     outline: none;
 }
@@ -1700,6 +1715,7 @@ body.video_viewer_open {
     color: #ffffff;
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
     box-sizing: border-box;
 }
@@ -1715,28 +1731,36 @@ body.video_viewer_open {
     opacity: 0.8;
 }
 
-.video_viewer_buttons {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.video_viewer_btn {
+/* a round button of the viewer toolbars (photos and videos alike) */
+.viewer_btn {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    flex: 0 0 auto;
+    width: 52px;
+    height: 52px;
     border-radius: 50%;
-    background-color: rgba(255,255,255,0.12);
+    background-color: rgba(255,255,255,0.14);
     color: #ffffff;
+    font-size: 26px;
+    line-height: 26px;
     cursor: pointer;
     text-decoration: none;
+    box-sizing: border-box;
 }
 
-.video_viewer_btn:hover {
-    background-color: rgba(255,255,255,0.24);
+.viewer_btn:hover {
+    background-color: rgba(255,255,255,0.26);
+}
+
+.viewer_btn svg {
+    width: 28px;
+    height: 28px;
+    display: block;
+}
+
+.viewer_btn_close {
+    font-size: 24px;
 }
 
 .video_viewer_note {
@@ -1926,7 +1950,56 @@ body.video_viewer_open {
 }
 
 
-/* ---------- панель «Сведения»: exif фото и метаданные видео (todo4) --- */
+/* ---------- панель «Сведения»: exif фото и метаданные видео (11.5) --- */
+
+/* верхняя панель просмотрщика фото: те же круглые кнопки, что и у видео */
+.pswp__top-bar {
+    align-items: center;
+    padding-right: 12px;
+}
+
+.pswp__top-bar .pswp__button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    margin: 0px 0px 0px 10px;
+    border-radius: 50%;
+    background-color: rgba(255,255,255,0.14);
+    opacity: 1;
+}
+
+.pswp__top-bar .pswp__button:hover,
+.pswp__top-bar .pswp__button:active {
+    background-color: rgba(255,255,255,0.26);
+}
+
+.pswp__top-bar .pswp__button--close {
+    margin-right: 0px;
+}
+
+.pswp__top-bar .pswp__icn {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 28px;
+    height: 28px;
+    margin: 0px;
+    transform: translate(-50%, -50%);
+}
+
+.pswp__top-bar .pswp__button > svg {
+    width: 28px;
+    height: 28px;
+    display: block;
+}
+
+.pswp__top-bar .pswp__preloader {
+    flex: 0 0 auto;
+    width: 52px;
+    height: 52px;
+}
 
 /* короткая строка «дата · камера»: под фото и в баре видеопросмотрщика */
 .pswp__caption_meta {
@@ -1943,14 +2016,16 @@ body.video_viewer_open {
     white-space: nowrap;
 }
 
-/* панель: справа колонкой на десктопе, шторка снизу на телефоне */
+/* панель: справа колонкой на десктопе, шторка снизу на телефоне.
+   Размер и место ставит InfoPanel.js (fitPanel): панель привязывается к
+   видимой области экрана, а не к области вёрстки - на Android Chrome с
+   «Версией для ПК» они различаются. */
 .info_panel {
     position: fixed;
+    left: 0px;
     top: 0px;
-    right: 0px;
-    bottom: 0px;
     width: 360px;
-    max-width: 100%;
+    height: 100%;
     z-index: 100100;
     display: flex;
     flex-direction: column;
@@ -1959,6 +2034,16 @@ body.video_viewer_open {
     color: #e6f1f8;
     font-size: 13px;
     box-shadow: -4px 0px 18px rgba(0, 0, 0, 0.5);
+}
+
+/* шторка снизу (узкая видимая область - телефон) */
+.info_panel_sheet {
+    border-radius: 14px 14px 0px 0px;
+    box-shadow: 0px -4px 18px rgba(0, 0, 0, 0.5);
+}
+
+.info_panel_sheet .info_panel_label {
+    flex: 0 0 42%;
 }
 
 .info_panel_head {
@@ -2050,19 +2135,3 @@ body.video_viewer_open {
     font-size: 14px;
 }
 
-@media (max-width: 600px) {
-    .info_panel {
-        top: auto;
-        left: 0px;
-        right: 0px;
-        bottom: 0px;
-        width: auto;
-        max-height: 70%;
-        border-radius: 14px 14px 0px 0px;
-        box-shadow: 0px -4px 18px rgba(0, 0, 0, 0.5);
-    }
-
-    .info_panel_label {
-        flex: 0 0 42%;
-    }
-}

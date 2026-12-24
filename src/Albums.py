@@ -45,7 +45,7 @@ class Albums():
         s.cleanupTmp()
         # the startup actualization does not read exif/video metadata:
         # that is done in the background by the "Дозаполнение метаданных"
-        # task (8.2.2 todo4), so the program starts at once
+        # task (8.7), so the program starts at once
         s.actualize(meta=False)
         s.saveStatsSnapshot()
 
@@ -588,7 +588,7 @@ class Albums():
             s.blobs.cleanupOrphans(used['photo'], used['video'],
                                    warnCb=warnings.append,
                                    progress=progress)
-            # 8.2 (todo4): the exif/video blocks of the blobs that have
+            # 8.7: the exif/video blocks of the blobs that have
             # none are read here, one step per blob
             if meta:
                 rows = s.blobs.pendingMeta()
@@ -1279,7 +1279,7 @@ class Albums():
             return result
 
     def mediaInfo(s, hash, access=None):
-        # 9.1 (todo4): the whole metadata of one media file: the "exif"
+        # 5.11: the whole metadata of one media file: the "exif"
         # block of a photo or the "video" block of a video
         access = s.accessFor(access)
         kind = s.blobs.kindOfBlob(s.blobs.blobNameByHash(hash) or '')
@@ -1375,7 +1375,7 @@ class Albums():
             row['duration'] = meta.get('duration')
             row['codec'] = meta.get('codec')
             row['unknownContainer'] = bool(meta.get('unknownContainer'))
-        # 9.2 (todo4): a short summary of the exif/video block - the
+        # 5.11: a short summary of the exif/video block - the
         # full block is served by GET /api/media/{hash}/info
         info = meta.get('video') if kind == 'video' else meta.get('exif')
         if not isinstance(info, dict):

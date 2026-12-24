@@ -976,7 +976,7 @@ class UiHttpHandlers():
     # ----- media: photos and videos (10.8, 15.2) -----
 
     def mediaInfo(s, args, conn):
-        # 9.1 (todo4): the whole metadata of one photo or video file
+        # 5.11: the whole metadata of one photo or video file
         # for the info panel: the "exif" or the "video" block
         user, access = s.userAccess(conn)
         hash = s.visibleMedia(access, args.get('hash'))

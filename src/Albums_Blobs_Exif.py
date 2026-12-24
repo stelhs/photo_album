@@ -6,7 +6,7 @@ from common import *
 
 
 class AlbumsBlobsExif():
-    # 4 (todo4): EXIF of a photo without external dependencies. Only the
+    # 5.11: EXIF of a photo without external dependencies. Only the
     # head of the file is read: the EXIF block of a JPEG lives in the
     # first segments. Pillow is a fallback only (the server may have no
     # python3-pil). The result is the "exif" block of <hash>.json.

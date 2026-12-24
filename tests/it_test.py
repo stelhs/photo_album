@@ -523,7 +523,7 @@ st, out = admin.json('GET', '/api/folder?path=alb1')
 check('photo removed from folder',
       len(out.get('folder', {}).get('photos', [])) == 0, out)
 
-# ----- photo and video metadata: exif and video blocks (todo4) -----
+# ----- photo and video metadata: exif and video blocks (5.11) -----
 sys.path.insert(0, HERE)
 import exif_fixture as fx
 with open(os.path.join(HERE, 'fixtures', 'test.jpg'), 'rb') as f:
