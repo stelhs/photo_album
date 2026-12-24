@@ -1,7 +1,7 @@
 # Photo_album
 
 Фотоальбом для загрузки фотографий с телефона (Android/iOS) и просмотра в браузере.
-Основан на моём самодельном `HttpServer` из `lib` (тот же, что в `cloud`/`machine`/`virtual_io`).
+Работает на собственном HTTP-сервере `HttpServer` из каталога `lib`.
 
 ## Установка и разворачивание
 
@@ -322,7 +322,7 @@ Photo_album/
 ├── photoalbum.py            # точка входа: консоль + сервер
 ├── configs/photoalbum.conf  # настройки
 ├── certs/make_certs.sh      # генерация сертификата для https
-├── lib/                     # общий HttpServer/Task/Syslog/... (бывшая maja_lib)
+├── lib/                     # HttpServer, Task, Syslog, ConfParser, Storage, common
 ├── tools/                   # sync.sh, sync_cli.py
 ├── tests/                   # интеграционные проверки API и HttpServer
 │   ├── it_test.py           # 84 проверки API (видео, квота, архивы, ссылки)
@@ -356,7 +356,7 @@ Photo_album/
 │   ├── .tmp/                # временные файлы загрузки/сборки (чистятся)
 │   └── .cache/              # производные данные: thumbs/, posters/,
 │                            # quarantine/, conflicts/, sync.json, status.json
-└── www/                     # клиент (SPA в стиле cloud/www)
+└── www/                     # клиент: SPA на шаблонах StrontiumTpl
     ├── index.html, share.html
     ├── css/ui.css
     ├── tpl/*.html           # шаблоны StrontiumTpl
@@ -751,10 +751,10 @@ python3 tests/http_test.py          # 48 проверок lib/HttpServer.py
 `metadata.json.broken-<дата>`, а папка восстанавливается по файловой системе.
 Отчёт о ревизии надёжности (22.8) — в файле [reliability.md](reliability.md).
 
-## Что изменено в общем lib/HttpServer.py
+## HTTP-сервер (lib/HttpServer.py)
 
-`HttpServer` общий для всех проектов (`machine`, `cloud`, `virtual_io`, `Photo_album`), поэтому
-правки сделаны обратно совместимыми:
+Встроенный HTTP/1.1-сервер проекта: свой, без сторонних библиотек. Возможности и
+особенности реализации:
 
 1. **Бинарное тело запроса и большие тела**: раньше `recv(65535)` + `data.decode()` + один `recv(contentLen)` —
    ломало бинарные данные и запросы больше 64 КБ, а keep-alive терял данные. Теперь заголовки и тело
@@ -798,17 +798,19 @@ python3 tests/http_test.py          # 48 проверок lib/HttpServer.py
    переполнении буфера отправки — фото по локальной сети обрывались на середине, а на клиенте
    выглядело как «грузится вечно». Приём (`recvSome`) тоже переведён на `select` + блокирующий `recv`.
 
-API `cloud`/`machine`/`virtual_io` (`setReqHandler`, `body()`, `bodyJson()`, `header()`, `cookie()`,
-`setCookie()`, `respOk()`, `reqHandler.match()` и т.д.) сохранено без изменений; проверено регрессией.
+HTTP-приложение строится на `setReqHandler(method, url, cb, requiredFields, retJson,
+streamBody)`: обработчик получает `args` из пути и объект соединения `conn`
+(`body()`, `bodyBytes()`, `bodyJson()`, `header()`, `cookie()`, `setCookie()`,
+`respOk()`, `respSend()`, `respSendFile()`); `ReqHandler.match()` сопоставляет маршрут
+с запросом, `streamBody=True` включает потоковое чтение тела.
 
-Изменения в `Photo_album` потребовали также копию `sprintf.min.js`, `StrontiumTpl.js`, `common.js`,
-`ModuleBase.js` из `cloud/www/js`. В `StrontiumTpl.js` исправлено
-наследование меток: `assign(null, data)` теперь запоминает метки в
-`this.marks`, и они действуют внутри блоков, назначенных позже. Раньше метка,
-заданная во внешнем вызове, не попадала внутрь блока и молча оставалась
-пустой — из-за этого, например, не работала кнопка «Поделиться»
-(`data-path="{path}"` в блоке `share_btn` оказывался пустым), а также теги
-плиток и кнопки раздела «Статус».
+Клиентские библиотеки `www/js/sprintf.min.js`, `StrontiumTpl.js`, `common.js`,
+`ModuleBase.js` входят в проект. В `StrontiumTpl.js` исправлено наследование меток:
+`assign(null, data)` запоминает метки в `this.marks`, и они действуют внутри блоков,
+назначенных позже. Раньше метка, заданная во внешнем вызове, не попадала внутрь
+блока и молча оставалась пустой — из-за этого, например, не работала кнопка
+«Поделиться» (`data-path="{path}"` в блоке `share_btn` оказывался пустым), а также
+теги плиток и кнопки раздела «Статус».
 
 ## Фоновые задачи (lib/Task.py)
 
