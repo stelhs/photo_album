@@ -1,0 +1,26 @@
+<!-- ============================================================
+     One row of the "Info" panel (InfoPanel.js): the label and the
+     value; a value that is a link (coordinates) uses the row_link
+     block.
+     Marks (row): label, value.
+     Marks (row_link): label, value, href.
+     Embedded into: w_info_panel.html (the {rows} mark).
+     ============================================================ -->
+
+<!-- A plain row -->
+<!-- START BLOCK: row -->
+<div class="info_panel_row">
+    <span class="info_panel_label">{label}</span>
+    <span class="info_panel_value">{value}</span>
+</div>
+<!-- END BLOCK: row -->
+
+<!-- A row whose value is an external link -->
+<!-- START BLOCK: row_link -->
+<div class="info_panel_row">
+    <span class="info_panel_label">{label}</span>
+    <span class="info_panel_value">
+        <a class="info_panel_link" href="{href}" target="_blank"
+           rel="noopener">{value}</a></span>
+</div>
+<!-- END BLOCK: row_link -->

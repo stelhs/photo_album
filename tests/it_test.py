@@ -523,6 +523,76 @@ st, out = admin.json('GET', '/api/folder?path=alb1')
 check('photo removed from folder',
       len(out.get('folder', {}).get('photos', [])) == 0, out)
 
+# ----- photo and video metadata: exif and video blocks (todo4) -----
+sys.path.insert(0, HERE)
+import exif_fixture as fx
+with open(os.path.join(HERE, 'fixtures', 'test.jpg'), 'rb') as f:
+    JPG = f.read()
+EXIF_JPG = fx.jpegWithExif(JPG)
+st, out = admin.json('POST', '/api/folder/photo?name=exif.jpg&path=alb1',
+                     EXIF_JPG, headers={'Content-Type': 'image/jpeg'})
+check('photo with exif upload', st == 200 and out.get('kind') == 'photo' and
+      len(out.get('hash') or '') == 64, (st, out))
+exifHash = out.get('hash')
+metaPath = os.path.join(WORK, 'storage', 'blob_photo',
+                        '%s.json' % exifHash)
+blobMeta = {}
+if os.path.isfile(metaPath):
+    with open(metaPath, encoding='utf-8') as f:
+        blobMeta = json.load(f)
+exifBlock = blobMeta.get('exif') or {}
+check('exif block is written to <hash>.json',
+      exifBlock.get('dateTakenRaw') == '2017:10:23 20:16:54' and
+      exifBlock.get('dateTaken') == '2017-10-23T20:16:54' and
+      exifBlock.get('cameraMake') == 'OLYMPUS IMAGING CORP.' and
+      exifBlock.get('cameraModel') == 'XZ-1' and
+      exifBlock.get('exposure') == '1/60' and
+      exifBlock.get('fnumber') == 1.8 and
+      exifBlock.get('iso') == 100 and
+      exifBlock.get('focalLength') == 6.0 and
+      exifBlock.get('focalLength35') == 28 and
+      exifBlock.get('orientation') == 1 and
+      exifBlock.get('software') == 'Version 1.5' and
+      blobMeta.get('metaVersion') == 1, exifBlock)
+check('exif gps is a pair of degrees and height',
+      round(exifBlock.get('gps', {}).get('lat', 0), 3) == 53.823 and
+      round(exifBlock.get('gps', {}).get('lon', 0), 3) == 27.687 and
+      exifBlock.get('gps', {}).get('alt') == 240.5, exifBlock.get('gps'))
+st, out = admin.json('GET', '/api/folder?path=alb1')
+row = None
+for item in (out.get('folder', {}).get('photos') or []):
+    if item.get('hash') == exifHash:
+        row = item
+check('photo row carries the short metadata',
+      row is not None and row.get('hasMeta') is True and
+      row.get('dateTaken') == '2017-10-23T20:16:54' and
+      row.get('cameraModel') == 'XZ-1', row)
+st, out = admin.json('GET', '/api/media/%s/info' % exifHash)
+check('media info of a photo', st == 200 and out.get('kind') == 'photo' and
+      (out.get('exif') or {}).get('cameraModel') == 'XZ-1' and
+      out.get('width') == 64 and out.get('height') == 48 and
+      out.get('folders'), (st, out))
+st, out = anon.json('GET', '/api/media/%s/info' % exifHash)
+check('media info requires login', st == 401, (st, out))
+st, out = admin.json('GET', '/api/media/0123456789abcdef/info')
+check('media info of a bad hash is notFound', st == 404 and
+      out.get('errCode') == 'notFound', (st, out))
+st, out = admin.json('GET', '/api/media/%s/info' % videoHash)
+videoBlock = out.get('video') or {}
+check('media info of a video has the video block',
+      st == 200 and out.get('kind') == 'video' and
+      videoBlock.get('container') == 'mp4' and
+      videoBlock.get('codec') == 'h264' and
+      videoBlock.get('width') == 320 and
+      videoBlock.get('height') == 240 and
+      videoBlock.get('fps') == 25.0 and
+      abs((videoBlock.get('duration') or 0) - 2.0) < 0.01 and
+      videoBlock.get('hasAudio') is False, (st, videoBlock))
+st, out = admin.json('GET', '/api/setup')
+check('setup serves the info panel templates',
+      'w_info_panel.html' in (out.get('templates') or {}) and
+      'w_info_row.html' in (out.get('templates') or {}), None)
+
 # ----- several simultaneous sessions (login from several devices) -----
 mobile = Client()
 st, out = mobile.json('POST', '/api/login',

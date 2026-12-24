@@ -270,6 +270,7 @@ class Status():
 
     def _taskActualize(s, progress):
         warnings = s.pa.albums.actualize(progress)
+        meta = getattr(s.pa.albums, 'metaStats', None) or {}
         for warning in warnings:
             progress.addWarning(warning)
         # 4.7: video posters are derived data in .cache/posters, so they
@@ -280,17 +281,54 @@ class Status():
             posters = s.pa.albums.ensurePosters(progress)
         except Exception as e:
             s.log.err("posters error: %s" % e)
-        progress.setMessage("Актуализация завершена: папок %d, "
-                            "постеров создано %d, предупреждений %d" % (
-                                len(s.pa.albums.folders),
-                                posters.get('created', 0), len(warnings)))
+        progress.setMessage(
+            "Актуализация завершена: папок %d, постеров создано %d, "
+            "метаданные: прочитано %d, не удалось %d, предупреждений %d" % (
+                len(s.pa.albums.folders), posters.get('created', 0),
+                meta.get('read', 0), meta.get('errors', 0), len(warnings)))
         return {'folders': len(s.pa.albums.folders),
                 'blobs': (len(s.pa.albums.blobs.physical) +
                           len(s.pa.albums.blobs.physicalVideo)),
                 'photos': len(s.pa.albums.blobs.physical),
                 'videos': len(s.pa.albums.blobs.physicalVideo),
                 'posters': posters,
+                'meta': {'total': meta.get('total', 0),
+                         'read': meta.get('read', 0),
+                         'errors': meta.get('errors', 0)},
                 'warnings': len(warnings)}
+
+    def startMetaFillIfNeeded(s):
+        # 8.2.2 (todo4): blobs without the exif/video block are filled
+        # in the background at start; when there is nothing to read the
+        # task is not started at all
+        try:
+            pending = s.pa.albums.blobs.countPendingMeta()
+        except Exception as e:
+            s.log.err("can't check metadata of the storage: %s" % e)
+            return None
+        if not pending:
+            return None
+        try:
+            return s.startTask('meta', 'Дозаполнение метаданных',
+                               s._taskMetaFill)
+        except StatusBusy as e:
+            s.log.info("metadata task is not started: %s" % e)
+            return None
+        except Exception as e:
+            s.log.err("can't start the metadata task: %s" % e)
+            return None
+
+
+    def _taskMetaFill(s, progress):
+        warnings = []
+        result = s.pa.albums.blobs.fillMeta(
+            progress=progress, warnCb=warnings.append)
+        for warning in warnings:
+            progress.addWarning(warning)
+        progress.setMessage("Метаданные: прочитано %d, не удалось %d" % (
+            result.get('read', 0), result.get('errors', 0)))
+        return result
+
 
     def startRestore(s, user=None):
         return s.startTask('restore', 'Восстановление ссылок',

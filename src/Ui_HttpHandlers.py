@@ -93,6 +93,8 @@ class UiHttpHandlers():
         # 15.2: media, archives and shares
         s.httpServer.setReqHandler("POST", "/api/upload/check",
                                    s.uploadCheck)
+        s.httpServer.setReqHandler("GET", "/api/media/{hash}/info",
+                                   s.mediaInfo)
         s.httpServer.setReqHandler("GET", "/api/media/{hash}", s.media,
                                    retJson=False)
         s.httpServer.setReqHandler("GET", "/api/poster/{hash}", s.poster,
@@ -972,6 +974,14 @@ class UiHttpHandlers():
 
 
     # ----- media: photos and videos (10.8, 15.2) -----
+
+    def mediaInfo(s, args, conn):
+        # 9.1 (todo4): the whole metadata of one photo or video file
+        # for the info panel: the "exif" or the "video" block
+        user, access = s.userAccess(conn)
+        hash = s.visibleMedia(access, args.get('hash'))
+        return s.albums.mediaInfo(hash, access)
+
 
     def media(s, args, conn):
         try:

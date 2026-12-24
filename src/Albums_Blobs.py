@@ -52,6 +52,11 @@ class AlbumsBlobs():
     PRIVACY_LEVELS = ('public', 'private', 'superPrivate')
     KINDS = ('photo', 'video')
     TEMP_PREFIX = 'upload_'
+    # 8.5 (todo4): the parse version of the exif/video blocks: a block
+    # with an older version is read again once
+    META_VERSION = 1
+    META_KEYS = {'photo': 'exif', 'video': 'video'}
+    MAX_META_WARNINGS = 20
 
     def __init__(s, albums):
         s.albums = albums
@@ -64,6 +69,8 @@ class AlbumsBlobs():
         s.probeChecked = False
         s.ffmpeg = None
         s.ffprobe = None
+        s.exif = AlbumsBlobs.Exif(s)
+        s.videoMeta = AlbumsBlobs.VideoMeta(s)
 
     # ----- paths -----
 
@@ -97,9 +104,27 @@ class AlbumsBlobs():
         return "%s/%s.jpg" % (s.postersDirPath(), hash)
 
     @staticmethod
-    def writeJson(path, data):
+    def writeJson(path, data, sync=True):
         content = json.dumps(data, indent=4, ensure_ascii=False)
-        filePutAtomic(path, content)
+        if sync:
+            filePutAtomic(path, content)
+            return
+        # Bulk metadata fill (8.6 todo4): the same atomic replace over a
+        # neighbour file, but without fsync. The blocks are derived data:
+        # after a power loss the next actualization reads them again.
+        tmpName = "%s.tmp_%d_%d" % (path, os.getpid(),
+                                    threading.get_ident())
+        try:
+            with open(tmpName, 'w', encoding='utf-8') as f:
+                f.write(content)
+            os.replace(tmpName, path)
+        except OSError as e:
+            try:
+                if os.path.exists(tmpName):
+                    os.remove(tmpName)
+            except OSError:
+                pass
+            raise FileError("writeJson(%s) error: %s" % (path, e)) from e
 
     def _readJsonFile(s, path, renameBroken=True):
         if not os.path.isfile(path):
@@ -400,6 +425,14 @@ class AlbumsBlobs():
             if privacy not in AlbumsBlobs.PRIVACY_LEVELS:
                 privacy = 'public'
             result['privacy'] = privacy
+            for key in ('exif', 'video'):
+                if isinstance(data.get(key), dict):
+                    result[key] = data[key]
+            if data.get('metaVersion') is not None:
+                try:
+                    result['metaVersion'] = int(data['metaVersion'])
+                except (TypeError, ValueError):
+                    pass
         if kind == 'video':
             result['kind'] = 'video'
         return result
@@ -407,12 +440,15 @@ class AlbumsBlobs():
     def hasMeta(s, hash, kind='photo'):
         return os.path.isfile(s.metaPath(hash, kind))
 
-    def saveMeta(s, hash, data, kind='photo'):
+    def saveMeta(s, hash, data, kind='photo', touch=True, sync=True):
+        # touch=False keeps "updated": it is the time of a user edit,
+        # filling the metadata blocks (8.6) is not an edit
         data = dict(data)
         data['tags'] = AlbumsBlobs.normalizeTags(data.get('tags', []))
-        data['updated'] = now()
+        if touch:
+            data['updated'] = now()
         with s.lock:
-            s.writeJson(s.metaPath(hash, kind), data)
+            s.writeJson(s.metaPath(hash, kind), data, sync=sync)
         return data
 
     def ensureMeta(s, hash, blobName, origName='', mime='', body=None,
@@ -420,7 +456,13 @@ class AlbumsBlobs():
         if kind is None:
             kind = AlbumsBlobs.kindOfBlob(blobName)
         if s.hasMeta(hash, kind):
-            return s.meta(hash, kind=kind)
+            meta = s.meta(hash, kind=kind)
+            if s.metaBlockDone(meta, kind):
+                return meta
+            # the metadata file exists, but the exif/video block is not
+            # read yet: fill it now (8 todo4)
+            return s.fillMetaOf(meta, hash, kind, blobName=blobName,
+                                body=body)
         if kind == 'video':
             meta = AlbumsBlobs.defaultVideoMeta(blobName)
         else:
@@ -442,9 +484,12 @@ class AlbumsBlobs():
                 w, h = s.orientationSize(body, w, h)
                 meta['width'] = w
                 meta['height'] = h
+            meta.update(s.metaBlocks('photo', blobName, body=body))
         else:
             if path and os.path.isfile(path):
                 meta['size'] = os.path.getsize(path)
+            meta.update(s.metaBlocks('photo', blobName, body=None))
+        meta['metaVersion'] = AlbumsBlobs.META_VERSION
         meta['added'] = now()
         meta['updated'] = now()
         return s.saveMeta(hash, meta, kind=kind)
@@ -834,15 +879,21 @@ class AlbumsBlobs():
             return None
         return res.stdout
 
-    def _ffprobeInfo(s, path):
+    def _ffprobeJson(s, path):
+        # the whole ffprobe answer (6.4 todo4): parsed JSON or None
         out = s._runTool([s.ffprobe, '-v', 'error', '-print_format',
                           'json', '-show_format', '-show_streams', path])
         if not out:
-            return {}
+            return None
         try:
             data = json.loads(out.decode('utf-8', 'replace'))
         except ValueError:
-            return {}
+            return None
+        return data if isinstance(data, dict) else None
+
+
+    def _ffprobeInfo(s, path):
+        data = s._ffprobeJson(path) or {}
         result = {}
         fmt = data.get('format') or {}
         streams = data.get('streams') or []
@@ -906,12 +957,13 @@ class AlbumsBlobs():
                 if data.get(key) is not None:
                     result[key] = data[key]
         s._probeTools()
-        if s.ffprobe:
-            info = s._ffprobeInfo(path)
-            for key in ('duration', 'width', 'height', 'codec'):
-                if info.get(key) is not None:
-                    result[key] = info[key]
-        elif result['duration'] is None:
+        probe = s._ffprobeJson(path) if s.ffprobe else None
+        block = s.videoMeta.fromFile(path, probe=probe)
+        result['video'] = block
+        for key in ('duration', 'width', 'height', 'codec'):
+            if block.get(key) is not None:
+                result[key] = block[key]
+        if result['duration'] is None:
             result['duration'] = s._durationByHeader(path)
         poster = s.ensurePoster(hash, blobName, kind=kind,
                                 duration=result.get('duration'))
@@ -1151,6 +1203,129 @@ class AlbumsBlobs():
         s.writeJson(path, data)
         return data
 
+    # ----- metadata blocks: exif of photos, video of videos (todo4) -----
+
+    @staticmethod
+    def metaKey(kind):
+        return AlbumsBlobs.META_KEYS.get(kind, 'exif')
+
+
+    def metaBlockDone(s, meta, kind):
+        # 8.1, 8.5: the block is read when the key is there (an empty
+        # dict means "read, nothing found") and the parse version is
+        # not older than META_VERSION
+        if not isinstance(meta, dict):
+            return False
+        if not isinstance(meta.get(AlbumsBlobs.metaKey(kind)), dict):
+            return False
+        try:
+            version = int(meta.get('metaVersion') or 0)
+        except (TypeError, ValueError):
+            version = 0
+        return version >= AlbumsBlobs.META_VERSION
+
+
+    def metaBlocks(s, kind, blobName, body=None):
+        # 5, 6 (todo4): read the blocks from the blob file itself. The
+        # blob is only read, never written. A missing or unreadable
+        # file raises: the caller then writes nothing and the next run
+        # tries again (8.7).
+        path = s.blobPath(blobName, kind=kind)
+        if kind == 'video':
+            try:
+                with open(path, 'rb') as f:
+                    f.read(1)
+            except OSError as e:
+                raise PhotoError("can't read blob %s: %s" % (blobName, e))
+            s._probeTools()
+            probe = s._ffprobeJson(path) if s.ffprobe else None
+            return {'video': s.videoMeta.fromFile(path, probe=probe)}
+        if body is None:
+            try:
+                with open(path, 'rb') as f:
+                    body = f.read(AlbumsBlobs.Exif.HEAD_BYTES)
+            except OSError as e:
+                raise PhotoError("can't read blob %s: %s" % (blobName, e))
+        return {'exif': s.exif.fromBody(body)}
+
+
+    def fillMetaOf(s, meta, hash, kind, blobName=None, body=None):
+        # 8.6: the block is written into <hash>.json, "updated" stays
+        meta = dict(meta)
+        if blobName is None:
+            blobName = s.blobNameByHash(hash, kind=kind)
+        if not blobName:
+            return meta
+        meta.update(s.metaBlocks(kind, blobName, body=body))
+        meta['metaVersion'] = AlbumsBlobs.META_VERSION
+        return s.saveMeta(hash, meta, kind=kind, touch=False, sync=False)
+
+
+    def needMeta(s, hash, kind, force=False):
+        if force:
+            return True
+        data = s._readJsonFile(s.metaPath(hash, kind), renameBroken=False)
+        if not isinstance(data, dict):
+            return True
+        return not s.metaBlockDone(data, kind)
+
+
+    def pendingMeta(s, force=False):
+        # 8.4: the blobs of the physical storage without the block
+        rows = []
+        for kind in AlbumsBlobs.KINDS:
+            physical = s.physicalFor(kind)
+            if not physical:
+                physical = s.scanPhysical(kind)
+            for hash, blobName in sorted(physical.items()):
+                if s.needMeta(hash, kind, force=force):
+                    rows.append((kind, hash, blobName))
+        return rows
+
+
+    def countPendingMeta(s, force=False):
+        return len(s.pendingMeta(force=force))
+
+
+    def fillMeta(s, force=False, progress=None, warnCb=None):
+        # 8 (todo4): read the exif/video blocks for the blobs that have
+        # none (or whose parse version is older). force=True rereads
+        # every block.
+        rows = s.pendingMeta(force=force)
+        total = len(rows)
+        result = {'total': total, 'read': 0, 'errors': 0,
+                  'warnings': 0, 'suppressed': 0}
+        if progress:
+            progress.setMessage("Чтение метаданных: 0 из %d" % total)
+        for i, (kind, hash, blobName) in enumerate(rows):
+            if progress:
+                progress.setMessage("Чтение метаданных: %d из %d" % (
+                    i + 1, total))
+            try:
+                meta = s.meta(hash, kind=kind)
+                s.fillMetaOf(meta, hash, kind, blobName=blobName)
+                result['read'] += 1
+            except Exception as e:
+                result['errors'] += 1
+                message = "не удалось прочитать метаданные %s: %s" % (
+                    blobName, e)
+                s.log.info("fillMeta: %s" % message)
+                if (warnCb and
+                        result['warnings'] < AlbumsBlobs.MAX_META_WARNINGS):
+                    result['warnings'] += 1
+                    warnCb(message)
+                else:
+                    result['suppressed'] += 1
+            if progress:
+                progress.step()
+        if warnCb and result['suppressed']:
+            warnCb("и ещё %d ошибок чтения метаданных" %
+                   result['suppressed'])
+        s.log.info("fillMeta: total %d, read %d, errors %d" % (
+            total, result['read'], result['errors']))
+        return result
+
+
     def removeBlob(s, hash, kind=None):
         with s.lock:
             if kind is None:
@@ -1376,3 +1551,11 @@ class AlbumsBlobs():
         except Exception:
             pass
         return (width, height)
+
+
+from Albums_Blobs_Exif import AlbumsBlobsExif
+AlbumsBlobs.Exif = AlbumsBlobsExif
+
+
+from Albums_Blobs_VideoMeta import AlbumsBlobsVideoMeta
+AlbumsBlobs.VideoMeta = AlbumsBlobsVideoMeta

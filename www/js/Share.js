@@ -277,7 +277,10 @@ class SharePage {
             'name': escapeHtml(photo.name),
             'origName': escapeHtml(photo.origName || ''),
             'description': escapeHtml(desc),
-            'tags_text': escapeHtml(tagsText)})
+            'tags_text': escapeHtml(tagsText),
+            'meta': '',
+            'date': '',
+            'camera': ''})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)

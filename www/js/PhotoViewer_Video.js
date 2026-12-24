@@ -1,4 +1,6 @@
 import { notify, downloadBlob } from './PhotoViewer.js'
+import { captionMetaText, closeInfoPanel, infoPanelOpen,
+         syncInfoPanel, toggleInfoPanel } from './InfoPanel.js'
 
 // The video viewer (section 10 todo3). Photos and videos are two
 // independent streams: only the folder video files get into it.
@@ -72,7 +74,11 @@ export function videoItemsFromRows(rows) {
             'duration': row['duration'] || 0,
             'size': row['size'] || 0,
             'description': row['description'] || '',
-            'tags': row['tags'] || []})
+            'tags': row['tags'] || [],
+            'hasMeta': !!row['hasMeta'],
+            'dateRecorded': row['dateRecorded'] || '',
+            'cameraMake': row['cameraMake'] || '',
+            'cameraModel': row['cameraModel'] || ''})
     }
     return items
 }
@@ -90,6 +96,10 @@ function videoViewerHtml(provider, multi) {
         tpl.assign('nav_right')
     }
     tpl.assign('duration')
+    tpl.assign('caption_meta')
+    tpl.assign('info_btn', {
+        'info_icon': provider.tplRender('photo_viewer.html',
+                                        'info_icon')})
     tpl.assign('download_btn', {
         'download_icon': provider.tplRender('photo_viewer.html',
                                             'download_icon')})
@@ -126,7 +136,9 @@ class VideoViewer {
         this.error = $$('video_viewer_error')
         this.errorDownload = $$('video_viewer_error_download')
         this.caption = $$('video_viewer_caption')
+        this.captionMeta = $$('video_viewer_caption_meta')
         this.duration = $$('video_viewer_duration')
+        this.info = $$('video_viewer_info')
         this.download = $$('video_viewer_download')
         this.share = $$('video_viewer_share')
         this.note = $$('video_viewer_note')
@@ -178,6 +190,16 @@ class VideoViewer {
             if (e.target === this.el || e.target === this.stage)
                 this.close()
         })
+        if (this.info)
+            this.info.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const item = this.items[this.index]
+                if (!item || !item.hasMeta)
+                    return
+                toggleInfoPanel(this.options['provider'] || window.ui,
+                                item.hash, 'video')
+            })
         if (this.download)
             this.download.addEventListener('click', (e) => e.stopPropagation())
         if (this.share)
@@ -282,6 +304,15 @@ class VideoViewer {
         }
         if (this.caption)
             this.caption.textContent = captionText(item)
+        const metaLine = captionMetaText(item.dateRecorded, item.cameraMake,
+                                         item.cameraModel)
+        if (this.captionMeta)
+            this.captionMeta.textContent = metaLine
+        if (this.info) {
+            this.info.style.display = item.hasMeta ? '' : 'none'
+            syncInfoPanel(this.options['provider'] || window.ui,
+                          item.hasMeta ? item.hash : '', 'video')
+        }
         if (this.duration)
             this.duration.textContent = fmtDuration(item.duration)
         const dl = downloadUrl(item)
@@ -356,6 +387,7 @@ class VideoViewer {
             } catch (err) {}
         }
         document.removeEventListener('keydown', this.onKey)
+        closeInfoPanel()
         document.body.classList.remove('video_viewer_open')
         if (this.el && this.el.parentNode)
             this.el.parentNode.removeChild(this.el)
@@ -368,6 +400,7 @@ class VideoViewer {
 export function openVideoViewer(items, index, provider, options={}) {
     if (!items || !items.length)
         return null
+    options = Object.assign({'provider': provider}, options)
     if (window.videoViewer) {
         try { window.videoViewer.close() } catch (err) {}
         window.videoViewer = null

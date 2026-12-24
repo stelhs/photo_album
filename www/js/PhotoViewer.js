@@ -1,5 +1,7 @@
 import PhotoSwipeLightbox from '../vendor/photoswipe/photoswipe-lightbox.esm.js'
 import PhotoSwipe from '../vendor/photoswipe/photoswipe.esm.js'
+import { captionMetaText, closeInfoPanel, infoPanelOpen,
+         syncInfoPanel, toggleInfoPanel } from './InfoPanel.js'
 
 
 // PhotoSwipe takes its sizes from the layout viewport
@@ -54,6 +56,12 @@ export function lightboxOpen(gallery, onRegister=null) {
             const isImage = target && target.classList &&
                             target.classList.contains('pswp__img')
             if (isImage) {
+                // 10.3 (todo4): a click on the photo closes the info
+                // panel first, then the bars toggle as before
+                if (infoPanelOpen()) {
+                    closeInfoPanel()
+                    return
+                }
                 if (pswp.element)
                     pswp.element.classList.toggle('pswp--ui-visible')
                 return
@@ -87,6 +95,9 @@ export function lightboxOpen(gallery, onRegister=null) {
             itemData.pswpTags = linkEl.dataset.pswpTags || ''
             itemData.photoName = linkEl.dataset.photoName || ''
             itemData.photoOrig = linkEl.dataset.photoOrig || ''
+            itemData.pswpMeta = linkEl.dataset.pswpMeta || ''
+            itemData.pswpDate = linkEl.dataset.pswpDate || ''
+            itemData.pswpCamera = linkEl.dataset.pswpCamera || ''
         }
         return itemData
     })
@@ -114,6 +125,7 @@ export function lightboxOpen(gallery, onRegister=null) {
         }
         window.addEventListener('scroll', onWindowScroll)
         pswp.on('close', () => {
+            closeInfoPanel()
             if (vv) {
                 vv.removeEventListener('resize', onViewportChange)
                 vv.removeEventListener('scroll', onViewportChange)
@@ -197,13 +209,19 @@ export function registerCaption(lightbox, pswp, provider) {
                 const data = pswp.currSlide ? pswp.currSlide.data : null
                 const caption = data ? slideCaption(data) : ''
                 const tags = data && data.pswpTags ? data.pswpTags : ''
+                const metaLine = data ?
+                    captionMetaText(data.pswpDate, '', data.pswpCamera) : ''
                 const tpl = provider.tplOpen('photo_viewer.html')
                 tpl.assign(null)
-                if (caption || tags) {
+                if (caption || tags || metaLine) {
                     tpl.assign('caption')
                     if (caption) {
                         tpl.assign('caption_text', {
                             'caption': escapeHtml(caption)})
+                    }
+                    if (metaLine) {
+                        tpl.assign('caption_meta', {
+                            'caption_meta': escapeHtml(metaLine)})
                     }
                     if (tags) {
                         tpl.assign('caption_tags', {
@@ -211,7 +229,8 @@ export function registerCaption(lightbox, pswp, provider) {
                     }
                 }
                 el.innerHTML = tpl.result()
-                el.style.display = (caption || tags) ? 'block' : 'none'
+                el.style.display =
+                    (caption || tags || metaLine) ? 'block' : 'none'
             }
             pswp.on('change', update)
             update()
@@ -243,6 +262,51 @@ export function registerDownloadButton(lightbox, pswp, provider) {
 }
 
 
+// The hash of the media file of a slide: the viewer knows it from the
+// /api/media/<hash> source
+export function mediaHash(data) {
+    const src = String((data && data.src) || '')
+    const m = /\/api\/media\/([0-9a-f]{64})/.exec(src)
+    return m ? m[1] : ''
+}
+
+
+// The "Info" button (icon) in the viewer bar: the exif of the photo
+// (10.1 todo4). Shown only when the photo has metadata.
+export function registerInfoButton(lightbox, pswp, provider) {
+    pswp.ui.registerElement({
+        name: 'info-button',
+        order: 6,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'info_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Сведения о фотографии'
+            el.setAttribute('aria-label', 'Сведения')
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                if (!data || !data.pswpMeta)
+                    return
+                toggleInfoPanel(provider, mediaHash(data), 'photo')
+            })
+            const refresh = () => {
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                const has = !!(data && data.pswpMeta)
+                el.style.display = has ? '' : 'none'
+                syncInfoPanel(provider, has ? mediaHash(data) : '',
+                              'photo')
+            }
+            pswp.on('change', refresh)
+            refresh()
+        }
+    })
+}
+
+
 // The "Share" button sends the photo itself (the file), not a link.
 // On Android, when the site is open over HTTPS, the system share
 // menu opens (Telegram, messengers, etc.) with the image attached;
@@ -269,9 +333,11 @@ export function registerShareButton(lightbox, pswp, provider) {
 }
 
 
-// The whole interactive part of the viewer: caption, Share, Download
+// The whole interactive part of the viewer: caption, Info, Share,
+// Download
 export function registerViewerUi(lightbox, pswp, provider) {
     registerCaption(lightbox, pswp, provider)
+    registerInfoButton(lightbox, pswp, provider)
     registerShareButton(lightbox, pswp, provider)
     registerDownloadButton(lightbox, pswp, provider)
 }

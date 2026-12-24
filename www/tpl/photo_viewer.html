@@ -5,15 +5,19 @@
      Blocks:
        download_icon - the "Download" button icon
        share_icon    - the "Share" button icon
+       info_icon     - the "Info" button icon (exif/video, 10 todo4)
        caption       - the caption under a photo; subblocks:
          caption_text - "Name - description" (line breaks kept)
          caption_tags - photo tags
+         caption_meta - "date - camera" line (10.5 todo4)
        video_viewer  - the video viewer markup (10.10):
          video      - the <video controls playsinline> element
          error_text - playback error text (10.9)
          error_download_btn - the "Download" button in the error message
          download_btn - the "Download" button in the bar
          share_btn  - the "Share" button in the bar
+         info_btn   - the "Info" button in the bar (10 todo4)
+         caption_meta - "date - camera" line in the bar
          nav_left   - the "previous video" arrow
          nav_right  - the "next video" arrow
          duration   - the video duration in the caption
@@ -44,11 +48,25 @@
     </svg>
 <!-- END BLOCK: share_icon -->
 
+<!-- The "Info" button icon (exif of a photo, metadata of a video) -->
+<!-- START BLOCK: info_icon -->
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round"
+         style="width: 24px; height: 24px; display: block;">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 11v6"/><path d="M12 7.5h.01"/>
+    </svg>
+<!-- END BLOCK: info_icon -->
+
 <!-- The caption under a photo: name - description, tags below -->
 <!-- START BLOCK: caption -->
     <!-- START BLOCK: caption_text -->
         <span class="pswp__caption_text">{caption}</span>
     <!-- END BLOCK: caption_text -->
+    <!-- START BLOCK: caption_meta -->
+        <span class="pswp__caption_meta">{caption_meta}</span>
+    <!-- END BLOCK: caption_meta -->
     <!-- START BLOCK: caption_tags -->
         <span class="pswp__tags">{tags}</span>
     <!-- END BLOCK: caption_tags -->
@@ -89,11 +107,20 @@
     </div>
     <div class="video_viewer_bar">
         <div class="video_viewer_caption" id="video_viewer_caption"></div>
+        <!-- START BLOCK: caption_meta -->
+            <span class="video_viewer_caption_meta"
+                  id="video_viewer_caption_meta"></span>
+        <!-- END BLOCK: caption_meta -->
         <!-- START BLOCK: duration -->
             <span class="video_viewer_duration"
                   id="video_viewer_duration"></span>
         <!-- END BLOCK: duration -->
         <div class="video_viewer_buttons">
+            <!-- START BLOCK: info_btn -->
+                <a class="video_viewer_btn" id="video_viewer_info"
+                   title="Сведения о видео" aria-label="Сведения">
+                    {info_icon}</a>
+            <!-- END BLOCK: info_btn -->
             <!-- START BLOCK: download_btn -->
                 <a class="video_viewer_btn" id="video_viewer_download"
                    title="Скачать" aria-label="Скачать">{download_icon}</a>

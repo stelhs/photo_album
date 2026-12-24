@@ -1,0 +1,40 @@
+<!-- ============================================================
+     The "Info" panel of the photo and video viewers (InfoPanel.js):
+     the exif of a photo or the metadata of a video (10 todo4).
+     Marks: title (the file name).
+     Blocks:
+       panel - the panel itself; subblocks:
+         group - a group of rows (marks: group, rows)
+         empty - a message instead of the rows (mark: empty_text)
+         copy  - the "Copy all" button (mark: copy_label)
+     Embedded into: document.body by InfoPanel.js (id info_panel).
+     ============================================================ -->
+
+<!-- The panel -->
+<!-- START BLOCK: panel -->
+<div class="info_panel" id="info_panel">
+    <div class="info_panel_head">
+        <span class="info_panel_title">{title}</span>
+        <a class="info_panel_close" id="info_panel_close"
+           title="Закрыть" aria-label="Закрыть">&#10005;</a>
+    </div>
+    <div class="info_panel_body" id="info_panel_body">
+        <!-- One group of rows -->
+        <!-- START BLOCK: group -->
+        <div class="info_panel_group">
+            <div class="info_panel_group_title">{group}</div>
+            {rows}
+        </div>
+        <!-- END BLOCK: group -->
+        <!-- No data or an error -->
+        <!-- START BLOCK: empty -->
+        <div class="info_panel_empty">{empty_text}</div>
+        <!-- END BLOCK: empty -->
+    </div>
+    <div class="info_panel_foot">
+        <!-- START BLOCK: copy -->
+        <a class="btn info_panel_copy" id="info_panel_copy">{copy_label}</a>
+        <!-- END BLOCK: copy -->
+    </div>
+</div>
+<!-- END BLOCK: panel -->

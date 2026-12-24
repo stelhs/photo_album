@@ -3,7 +3,9 @@
      (album page, folder page, share page).
      The .photo_link link is used by PhotoSwipe (data-pswp-*).
      Marks: url, thumb, width, height, name, origName,
-            description, tags_text.
+            description, tags_text, meta, date, camera.
+            meta - "1" when the file has exif/video metadata (10 todo4),
+            date and camera - the short caption line (10.5 todo4).
      Blocks: description (caption), tags (tags).
      Embedded into: mod_album_tree.html (photo_row block),
      mod_folder.html (photo_row block),
@@ -15,7 +17,10 @@
        data-photo-name="{name}"
        data-photo-orig="{origName}"
        data-pswp-caption="{description}"
-       data-pswp-tags="{tags_text}">
+       data-pswp-tags="{tags_text}"
+       data-pswp-meta="{meta}"
+       data-pswp-date="{date}"
+       data-pswp-camera="{camera}">
         <img src="{thumb}" loading="lazy" alt="{name}">
     </a>
     <!-- Photo description (when set) -->

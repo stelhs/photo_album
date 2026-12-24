@@ -43,7 +43,10 @@ class Albums():
         s.ensureDirs()
         s.migrateLegacyPosters()
         s.cleanupTmp()
-        s.actualize()
+        # the startup actualization does not read exif/video metadata:
+        # that is done in the background by the "Дозаполнение метаданных"
+        # task (8.2.2 todo4), so the program starts at once
+        s.actualize(meta=False)
         s.saveStatsSnapshot()
 
     # ----- paths -----
@@ -527,13 +530,14 @@ class Albums():
                 entries += 1
         return folders, entries
 
-    def actualize(s, progress=None):
+    def actualize(s, progress=None, meta=True):
         # Scan albums/, import real image files into blob/, validate
         # links, create/normalize folder metadata, resolve photo metadata
         # conflicts, remove orphaned blobs, rebuild tree.json.
         # The progress bar covers the whole run: one step per folder,
         # per entry of albums/ and per blob plus six final phases.
         warnings = []
+        s.metaStats = {'total': 0, 'read': 0, 'errors': 0, 'warnings': 0}
         with s.lock:
             s.ensureDirs()
             s._keepHashes = {'photo': set(), 'video': set()}
@@ -545,11 +549,14 @@ class Albums():
             blobsCount = (len(s.blobs.physical) +
                           len(s.blobs.physicalVideo))
             foldersTotal, entriesTotal = s._countAlbumEntries()
+            pendingMeta = s.blobs.countPendingMeta()
+            total = (max(foldersTotal - 1, 0) + entriesTotal +
+                     blobsCount + pendingMeta + 6)
             if progress:
-                # one step per entry of albums/ and per blob, the root
-                # folder itself is not an entry, plus six final phases
-                progress.setTotal(max(foldersTotal - 1, 0) + entriesTotal +
-                                  blobsCount + 6)
+                # one step per entry of albums/, per blob and per
+                # metadata read, the root folder itself is not an entry,
+                # plus six final phases
+                progress.setTotal(total)
                 progress.setCurrent(0)
                 progress.setMessage(
                     "Сканирование albums: папок %d, файлов %d, "
@@ -581,6 +588,15 @@ class Albums():
             s.blobs.cleanupOrphans(used['photo'], used['video'],
                                    warnCb=warnings.append,
                                    progress=progress)
+            # 8.2 (todo4): the exif/video blocks of the blobs that have
+            # none are read here, one step per blob
+            if meta:
+                rows = s.blobs.pendingMeta()
+                if progress and len(rows) != pendingMeta:
+                    total += len(rows) - pendingMeta
+                    progress.setTotal(total)
+                s.metaStats = s.blobs.fillMeta(
+                    progress=progress, warnCb=warnings.append)
             if progress:
                 progress.setMessage("Пересчёт метаданных блобов")
                 progress.step()
@@ -610,9 +626,11 @@ class Albums():
             if s.migration and s.migration.get('performed'):
                 s.log.info("storage migration: %s" % s.migration)
             if progress:
-                progress.setMessage("Актуализация завершена: папок %d, "
-                                    "предупреждений %d" % (
-                                        len(folders), len(warnings)))
+                progress.setMessage(
+                    "Актуализация завершена: папок %d, метаданные: "
+                    "прочитано %d, не удалось %d, предупреждений %d" % (
+                        len(folders), s.metaStats.get('read', 0),
+                        s.metaStats.get('errors', 0), len(warnings)))
         return warnings
 
     def ensurePosters(s, progress=None):
@@ -1260,6 +1278,37 @@ class Albums():
                 result.append(s.blobs.updateMeta(hash, tags=tags))
             return result
 
+    def mediaInfo(s, hash, access=None):
+        # 9.1 (todo4): the whole metadata of one media file: the "exif"
+        # block of a photo or the "video" block of a video
+        access = s.accessFor(access)
+        kind = s.blobs.kindOfBlob(s.blobs.blobNameByHash(hash) or '')
+        blobName = s.blobs.blobNameByHash(hash, kind=kind) or ''
+        meta = s.blobs.meta(hash, kind=kind)
+        if kind == 'photo' and (not meta.get('width') or
+                                 not meta.get('height')):
+            meta = s.blobs.fillPhotoSize(hash, meta, kind=kind)
+        ext = os.path.splitext(blobName)[1].lstrip('.')
+        infoKey = s.blobs.metaKey(kind)
+        block = meta.get(infoKey)
+        row = {'hash': hash,
+               'kind': kind,
+               'name': meta.get('origName') or blobName,
+               'origName': meta.get('origName') or blobName,
+               'description': meta.get('description', ''),
+               'tags': meta.get('tags', []),
+               'size': meta.get('size', 0),
+               'mime': meta.get('mime') or Albums.Blobs.mimeByExt(ext),
+               'width': meta.get('width'),
+               'height': meta.get('height'),
+               'added': meta.get('added'),
+               'privacy': meta.get('privacy', 'public'),
+               'folders': [item['displayPath'] for item in
+                           s.photoFolders(hash, access)],
+               infoKey: block if isinstance(block, dict) else {}}
+        return row
+
+
     def photoFolders(s, hash, access=None):
         access = s.accessFor(access)
         hash = str(hash)
@@ -1326,6 +1375,18 @@ class Albums():
             row['duration'] = meta.get('duration')
             row['codec'] = meta.get('codec')
             row['unknownContainer'] = bool(meta.get('unknownContainer'))
+        # 9.2 (todo4): a short summary of the exif/video block - the
+        # full block is served by GET /api/media/{hash}/info
+        info = meta.get('video') if kind == 'video' else meta.get('exif')
+        if not isinstance(info, dict):
+            info = {}
+        row['hasMeta'] = bool(info)
+        row['cameraMake'] = info.get('cameraMake')
+        row['cameraModel'] = info.get('cameraModel')
+        if kind == 'video':
+            row['dateRecorded'] = info.get('dateRecorded')
+        else:
+            row['dateTaken'] = info.get('dateTaken')
         return row
 
     def folderVideoSize(s, folder, access=None):

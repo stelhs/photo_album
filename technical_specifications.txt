@@ -185,6 +185,9 @@ python-пакетов нет. Опционально используются py
       "privacy": "public",
       "createdBy": 1,
       "updated": 1766000000,         время изменения записи (для конфликтов)
+      "exif": {...},                 exif фото (5.11)
+      "video": {...},                параметры видео (5.11)
+      "metaVersion": 1,              версия разбора метаданных (5.11)
       "broken": ...                  служебные поля
     }
     Битые файлы метаданных переименовываются в *.broken.<время> и не мешают
@@ -239,6 +242,43 @@ python-пакетов нет. Опционально используются py
 
 5.10. Все JSON и блобы записываются атомарно: временный файл в том же
     каталоге, fsync, os.replace, fsync каталога (filePutAtomic).
+
+5.11. Метаданные фото и видео (подробно - в todo4.txt):
+     - "exif" (фото): dateTakenRaw ("2017:10:23 20:16:54"), dateTaken
+       ("2017-10-23T20:16:54"), cameraMake, cameraModel, software,
+       exposure ("1/60"), fnumber, iso, focalLength, focalLength35,
+       orientation, lens, flash, exposureBias, whiteBalance, gps
+       {lat, lon, alt};
+     - "video" (видео): container, duration, size, bitrate, width, height,
+       fps, rotation, codec, codecTag, profile, pixFmt, hasAudio, audio
+       {codec, channels, sampleRate, bitrate}, dateRecordedRaw,
+       dateRecorded, tzOffset, cameraMake, cameraModel, software, title,
+       comment, artist, encoder, gps {lat, lon, alt};
+     - пустые и отсутствующие значения не пишутся; "exif": {} или
+       "video": {} означают «файл прочитан, данных нет» и повторно не
+       читаются;
+     - "metaVersion" (константа META_VERSION = 1) - версия разбора: блок с
+       меньшей версией перечитывается один раз;
+     - разбор свой, без зависимостей: JPEG APP1 / TIFF / PNG eXIf / WebP
+       (src/Albums_Blobs_Exif.py), боксы MP4/MOV/3GP, MKV/WebM (EBML),
+       AVI (RIFF) (src/Albums_Blobs_VideoMeta.py); Pillow и ffprobe, если
+       установлены, только уточняют значения;
+     - файл-блоб при этом только читается (заголовок 256 КБ у фото,
+       нужные боксы у видео) и никогда не изменяется;
+     - заполняется при загрузке, при «Актуализировать» (шаг «Чтение
+       метаданных: i из N», итог «метаданные: прочитано N, не удалось M»)
+       и фоновой задачей «Дозаполнение метаданных» при старте, если есть
+       блобы без блока; вручную - pa.albums.blobs.fillMeta(force=True);
+     - GET /api/media/{hash}/info отдаёт полный блок и общие поля файла; в
+       списке папки - выжимка hasMeta, dateTaken/dateRecorded,
+       cameraMake, cameraModel;
+     - в просмотрщике фото и видео - кнопка «Сведения» (только если блок
+       не пуст) и панель: справа на десктопе, шторкой снизу на телефоне,
+       группы «Снимок»/«Параметры съёмки»/«Прочее» у фото и «Файл»/
+       «Съёмка»/«Прочее» у видео, координаты ссылкой на Яндекс.Карты,
+       кнопка «Скопировать всё»; в подписи под файлом - строка
+       «дата · камера»; закрытие - крестик, Esc, клик по файлу,
+       повторное нажатие кнопки.
 
 6. ИМЕНА И ПРАВИЛА КОПИРОВАНИЯ/ПЕРЕНОСА
 --------------------------------------
@@ -812,6 +852,8 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      POST /api/photos/tags           массовые теги
      GET  /api/photo/{hash}          фото (retJson=False)
      GET  /api/photo/{hash}/folders  папки, где есть фото
+     GET  /api/media/{hash}/info     сведения о файле: общие поля и блок
+                                     exif (фото) или video (видео), 5.11
      GET  /api/media/{hash}          медиа: Range/ETag/304/416,
                                      ?download=1, ?size=thumb
      DELETE /api/media/{hash}        удалить видео/фото полностью (админ,
@@ -893,7 +935,8 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      трогает): загрузка фото и видео, размеры фото, квота и резерв места,
      архивы, публичные ссылки, Range/ETag/304/416, безопасность, постеры
      в .cache/posters, многосессионность, загрузка не блокирует запросы,
-     истёкшая ссылка и т.п.
+     истёкшая ссылка, метаданные фото и видео (блок exif/video в
+     <hash>.json, выжимка в списке, GET /api/media/{hash}/info) и т.п.
 25.2. tests/http_test.py — проверки самого HttpServer (порт+1, лимиты):
      бинарные тела, лимит maxBodySize (413), потоковые обработчики,
      keep-alive, Connection: close, gzip, заголовки безопасности, Range,
@@ -903,13 +946,15 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      metadata.json, проверка архива, отмена сборки архива, перенос папки
      и целостность ссылок, починка старых ссылок, сохранение блоба при
      повреждённой ссылке, предупреждение с путём папки, подхват внешних
-     изменений по файлу-запросу.
+     изменений по файлу-запросу, разбор EXIF (JPEG/PNG/WebP, битый EXIF),
+     метаданные MP4, дозаполнение блоков (fillMeta, metaVersion, force).
 25.4. Проверки шаблонов и JS: все шаблоны открываются StrontiumTpl, блоки
      парные, метки/блоки используются, JS-модули импортируются без ошибок.
 25.5. Критерии готовности: всё из разделов 8–24 работает; тесты проходят;
      на пустом хранилище создаётся пользователь defaultUser и пустое
      дерево; на существующем хранилище миграции идут сами; сервер работает
-     и без PIL/ffmpeg (миниатюры/постеры не создаются, остальное — да).
+     и без PIL/ffmpeg (миниатюры/постеры не создаются, остальное — да,
+     метаданные фото и видео читаются своим разбором).
 
 26. ВНЕ РАМОК ВЕРСИИ
 --------------------
@@ -939,6 +984,10 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
                           quarantineBlob, cleanupOrphans, метаданные-кэш
      Albums_Access.py     права и видимость (приватность, доступные папки,
                           владелец, read_only, show_superprivate)
+     Albums_Blobs_Exif.py EXIF фото своим разбором (JPEG APP1, TIFF, PNG
+                          eXIf, WebP; Pillow - только резерв)
+     Albums_Blobs_VideoMeta.py  метаданные видео (MP4/MOV/3GP боксы,
+                          MKV/WebM EBML, AVI RIFF; ffprobe уточняет)
      Albums_Tree.py       tree.json (сборка, load/save)
      Archives.py          архивы: создание, состояние, сборка ZIP, лимиты,
                           срок жизни, уборщик

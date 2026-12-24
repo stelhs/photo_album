@@ -481,6 +481,121 @@ check('mirrored deletion goes to the trash', moved == 1 and
                                   trashDirs[0], 'albums', 'a', 'x.jpg')) and
       not os.path.exists(os.path.join(trashRoot, 'albums', 'a')), trashDirs)
 
+# ----- metadata: exif of photos, video of videos (todo4) -----
+sys.path.insert(0, HERE)
+import exif_fixture as fx
+import hashlib
+blobs = pa.albums.blobs
+with open(os.path.join(HERE, 'fixtures', 'test.jpg'), 'rb') as f:
+    JPG = f.read()
+block = blobs.exif.fromBody(fx.jpegWithExif(JPG))
+check('exif of a jpeg is parsed',
+      block.get('dateTakenRaw') == '2017:10:23 20:16:54' and
+      block.get('dateTaken') == '2017-10-23T20:16:54' and
+      block.get('cameraMake') == 'OLYMPUS IMAGING CORP.' and
+      block.get('cameraModel') == 'XZ-1' and
+      block.get('software') == 'Version 1.5' and
+      block.get('lens') == '14-42mm F3.5-5.6' and
+      block.get('exposure') == '1/60' and
+      block.get('fnumber') == 1.8 and block.get('iso') == 100 and
+      block.get('focalLength') == 6.0 and
+      block.get('focalLength35') == 28 and
+      block.get('orientation') == 1 and
+      round(block.get('gps', {}).get('lat', 0), 3) == 53.823 and
+      round(block.get('gps', {}).get('lon', 0), 3) == 27.687 and
+      block.get('gps', {}).get('alt') == 240.5, block)
+pngBlock = blobs.exif.fromBody(fx.pngWithExif(PNG))
+webpBlock = blobs.exif.fromBody(fx.webpWithExif())
+check('exif of a png (eXIf) and a webp (EXIF) is parsed',
+      pngBlock.get('cameraModel') == 'XZ-1' and
+      pngBlock.get('dateTaken') == '2017-10-23T20:16:54' and
+      webpBlock.get('cameraModel') == 'XZ-1', (pngBlock, webpBlock))
+check('broken exif gives an empty block',
+      blobs.exif.fromBody(fx.jpegWithBrokenExif(JPG)) == {})
+check('a photo without exif gives an empty block',
+      blobs.exif.fromBody(PNG) == {} or
+      'cameraModel' not in (blobs.exif.fromBody(PNG) or {}),
+      blobs.exif.fromBody(PNG))
+videoPath = os.path.join(WORK, 'clip_probe.mp4')
+with open(videoPath, 'wb') as f:
+    f.write(CLIP)
+video = blobs.videoMeta.fromFile(videoPath)
+check('video metadata of an mp4 is read',
+      video.get('container') == 'mp4' and
+      video.get('codec') == 'h264' and
+      video.get('width') == 320 and video.get('height') == 240 and
+      video.get('fps') == 25.0 and
+      abs((video.get('duration') or 0) - 2.0) < 0.01 and
+      video.get('hasAudio') is False and
+      (video.get('encoder') or '').startswith('Lavf'), video)
+brokenPath = os.path.join(WORK, 'broken_probe.mp4')
+with open(brokenPath, 'wb') as f:
+    f.write(b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 40)
+brokenVideo = blobs.videoMeta.fromFile(brokenPath)
+check('a broken video does not raise', isinstance(brokenVideo, dict),
+      brokenVideo)
+exifBytes = fx.jpegWithExif(JPG)
+exifHash, exifName, exifMeta = blobs.importBytes('exif.jpg', exifBytes)
+check('upload writes the exif block',
+      (exifMeta.get('exif') or {}).get('cameraModel') == 'XZ-1' and
+      exifMeta.get('metaVersion') == 1, exifMeta.get('exif'))
+metaFile = blobs.metaPath(exifHash, 'photo')
+blobFile = blobs.blobPath(exifName, kind='photo')
+
+def readJsonFile(path):
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def writeJsonFile(path, data):
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+
+
+def blobDigest(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+before = readJsonFile(metaFile)
+files = dict(before)
+files.pop('exif', None)
+files.pop('metaVersion', None)
+writeJsonFile(metaFile, files)
+fill = blobs.fillMeta()
+after = readJsonFile(metaFile)
+check('fillMeta reads the missing block only',
+      fill.get('total') == 1 and fill.get('read') == 1 and
+      (after.get('exif') or {}).get('cameraModel') == 'XZ-1' and
+      after.get('metaVersion') == 1, (fill, after.get('exif')))
+check('fillMeta keeps the updated time and the blob file',
+      after.get('updated') == before.get('updated') and
+      blobDigest(blobFile) == exifHash and after.get('width') == 64,
+      (after.get('updated'), before.get('updated')))
+check('a second fillMeta reads nothing', blobs.fillMeta().get('total') == 0)
+empty = dict(after)
+empty['exif'] = {}
+writeJsonFile(metaFile, empty)
+check('an empty exif block means "already read"',
+      blobs.fillMeta().get('total') == 0)
+old = dict(after)
+old['metaVersion'] = 0
+writeJsonFile(metaFile, old)
+check('an older metaVersion is read again',
+      blobs.fillMeta().get('total') == 1 and
+      readJsonFile(metaFile).get('metaVersion') == 1)
+total = len(blobs.physical) + len(blobs.physicalVideo)
+forced = blobs.fillMeta(force=True)
+check('fillMeta(force=True) rereads every block',
+      forced.get('total') == total and forced.get('read') == total,
+      (forced, total))
+info = pa.albums.mediaInfo(exifHash)
+check('mediaInfo carries the exif block',
+      info.get('kind') == 'photo' and
+      (info.get('exif') or {}).get('cameraModel') == 'XZ-1', info)
+row = pa.albums.mediaInfo(exifHash)
+check('mediaInfo has no video block for a photo', 'video' not in row, row)
+
 print()
 print('reliability checks: %d, failed: %d' % (COUNTER[0], len(FAILED)))
 for name in FAILED:

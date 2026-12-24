@@ -47,9 +47,9 @@ python3 -i photoalbum.py          # интерактивная консоль ph
 разделе «Пользователи». Проверить, что всё работает:
 
 ```
-python3 tests/it_test.py           # 84 проверки API (своя временная папка и порт 18095)
+python3 tests/it_test.py           # 93 проверки API (своя временная папка и порт 18095)
 python3 tests/http_test.py         # 48 проверок встроенного HttpServer
-python3 tests/reliability_test.py  # 32 проверки надёжности хранилища
+python3 tests/reliability_test.py  # 63 проверки надёжности хранилища
 ```
 
 Тесты поднимают собственный сервер во временной папке и рабочий `storage/`
@@ -318,6 +318,54 @@ photoalbum >>> pa.users.list
   блобов не синхронизируются. Видео с клиента на сервер уходят всегда, а
   с сервера на клиент — только при `allowDownloadVideo: true`.
 
+## Метаданные фото и видео (EXIF)
+
+При загрузке файла и при «Актуализировать» программа читает внутренние
+метаданные и складывает их в `<hash>.json` блоба. Сам файл-блоб никогда
+не изменяется (его имя — sha256 содержимого): читается только заголовок.
+
+- фото — ключ `"exif"`: `dateTakenRaw` (`2017:10:23 20:16:54`), `dateTaken`
+  (`2017-10-23T20:16:54`), `cameraMake`, `cameraModel`, `software`,
+  `exposure` (`1/60`), `fnumber`, `iso`, `focalLength`, `focalLength35`,
+  `orientation`, `lens`, `flash`, `exposureBias`, `whiteBalance`, `gps`
+  (`lat`, `lon`, `alt`);
+- видео — ключ `"video"`: `container`, `duration`, `size`, `bitrate`,
+  `width`, `height`, `fps`, `rotation`, `codec`, `codecTag`, `profile`,
+  `pixFmt`, `hasAudio`, `audio` (`codec`, `channels`, `sampleRate`,
+  `bitrate`), `dateRecordedRaw`, `dateRecorded`, `tzOffset`, `cameraMake`,
+  `cameraModel`, `software`, `title`, `comment`, `artist`, `encoder`, `gps`.
+
+Разбор свой, без внешних зависимостей: JPEG APP1 / TIFF / PNG eXIf / WebP
+(`src/Albums_Blobs_Exif.py`), боксы MP4/MOV/3GP, MKV/WebM (EBML), AVI
+(RIFF) (`src/Albums_Blobs_VideoMeta.py`); Pillow и ffprobe, если они
+установлены, только уточняют результат — на сервере без PIL и ffmpeg
+метаданные тоже читаются. Битый EXIF или теги загрузку не ломают: пишется
+пустой блок `"exif": {}`.
+
+- признак «прочитано» — наличие ключа `exif`/`video`; пустой словарь тоже
+  прочитан и повторно не открывается;
+- `"metaVersion"` (сейчас 1) — версия разбора: после её поднятия в коде
+  все блоки перечитываются один раз;
+- `pa.albums.blobs.fillMeta(force=True)` в консоли — перечитать всё сразу;
+- при «Актуализировать» в «Статусе» шаг «Чтение метаданных: i из N» и итог
+  «метаданные: прочитано N, не удалось M»; при старте программы, если есть
+  блобы без метаданных, в фоне идёт задача «Дозаполнение метаданных»;
+- метаданные блобов при синхронизации не передаются, поэтому на каждой
+  машине блоки читаются из своего файла-блоба — результат одинаковый.
+
+Просмотр: в просмотрщике фото и видео есть кнопка «Сведения» (ⓘ) — видна,
+когда у файла есть метаданные. Панель открывается справа (на телефоне —
+шторкой снизу): у фото группы «Снимок» / «Параметры съёмки» / «Прочее»,
+у видео «Файл» / «Съёмка» / «Прочее»; координаты — ссылкой на Яндекс.Карты,
+кнопка «Скопировать всё» кладёт текст в буфер. В подписи под файлом
+показывается строка «дата · камера». Закрытие — крестик, Esc, клик по фото
+или повторное нажатие кнопки; при листании панель остаётся открытой и
+обновляется.
+
+API: `GET /api/media/{hash}/info` — полный блок (`exif` или `video`) и
+общие поля файла; в списке папки — только выжимка (`hasMeta`, `dateTaken`
+или `dateRecorded`, `cameraMake`, `cameraModel`).
+
 ## Структура
 
 ```
@@ -328,10 +376,11 @@ Photo_album/
 ├── lib/                     # HttpServer, Task, Syslog, ConfParser, Storage, common
 ├── tools/                   # sync.sh, sync_cli.py
 ├── tests/                   # интеграционные проверки API и HttpServer
-│   ├── it_test.py           # 84 проверки API (видео, квота, архивы, ссылки)
-│   ├── reliability_test.py  # 32 проверки надёжности
+│   ├── it_test.py           # 93 проверки API (видео, квота, архивы, ссылки)
+│   ├── reliability_test.py  # 63 проверки надёжности
 │   ├── http_test.py         # 48 проверок lib/HttpServer.py
-│   └── fixtures/            # clip.mp4 (2 c), test.png
+│   ├── exif_fixture.py      # сборка тестовых EXIF-блоков для тестов
+│   └── fixtures/            # clip.mp4 (2 c), test.png, test.jpg
 ├── src/
 │   ├── PhotoAlbum.py        # корневой объект
 │   ├── ConfPhotoAlbum.py
@@ -339,6 +388,8 @@ Photo_album/
 │   ├── Users.py, Users_User.py   # пользователи, сессии, опции (storage/users.json)
 │   ├── Albums.py, Albums_Folder.py, Albums_Blobs.py, Albums_Access.py
 │   │                        # папки-альбомы, блобы фото/видео, права и видимость
+│   ├── Albums_Blobs_Exif.py, Albums_Blobs_VideoMeta.py
+│   │                        # метаданные: EXIF фото и параметры видео
 │   ├── Archives.py          # архивы (zip) для экспорта и публичных ссылок
 │   ├── Albums_Tree.py       # кэш структуры storage/tree.json (производный)
 │   ├── Audit.py             # журнал аудита (storage/audit.log)
@@ -366,8 +417,8 @@ Photo_album/
     ├── js/                  # Ui.js, ModLogin.js, ModAlbumTree.js, ModFolder.js,
     │                      # ModSearch.js, ModUsers.js, ModStatus.js,
     │                      # FolderPicker.js, PhotoViewer.js,
-    │                      # PhotoViewer_Video.js, Archives_UI.js, Share.js,
-    │                      # Uploader.js, common.js
+    │                      # PhotoViewer_Video.js, InfoPanel.js, Archives_UI.js,
+    │                      # Share.js, Uploader.js, common.js
     └── vendor/photoswipe/   # PhotoSwipe 5.4.4 (ESM, локально)
 ```
 
@@ -689,6 +740,7 @@ HTTP 404). Ошибки авторизации — `errCode: "authErr"` (HTTP 40
 | POST | `/api/folder/date` | да | папка текущей даты для загрузки |
 | POST | `/api/folder/share` | да | `{path, enable, subfolders}` → `{shareToken, link, shareExpired, shareSubfolders, shareActive}`; при активном шаринге другая галочка отклоняется |
 | GET | `/api/media/{hash}` | да | видео/фото с Range (`206`, `416`), `304` по `ETag`, `?download=1&name=` — attachment, `?size=thumb` — миниатюра |
+| GET | `/api/media/{hash}/info` | да | сведения о файле для панели «Сведения»: общие поля и блок `exif` (фото) или `video` (видео) |
 | GET | `/api/poster/{hash}` | да | постер видео (jpeg) |
 | DELETE | `/api/media/{hash}` | да | удалить видео (администратор): без `confirm` — `confirmRequired` со списком папок, с `?confirm=1` — удалить блоб, постер, метаданные и все ссылки |
 | POST | `/api/upload/check` | да | `{name, size, parentPath}` → `{ok, kind, maxSize, reason}` (`tooLarge`, `unsupportedType`, `videoQuotaExceeded`, `noFreeSpace`) |
@@ -746,8 +798,8 @@ HTTP 404). Ошибки авторизации — `errCode: "authErr"` (HTTP 40
 ## Проверка
 
 ```
-python3 tests/it_test.py            # 84 проверки API: сессии, видео, квота, архивы, ссылки
-python3 tests/reliability_test.py   # 32 проверки надёжности (22.11)
+python3 tests/it_test.py            # 93 проверки API: сессии, видео, квота, архивы, ссылки
+python3 tests/reliability_test.py   # 63 проверки надёжности (22.11)
 python3 tests/http_test.py          # 48 проверок lib/HttpServer.py
 ```
 
@@ -755,7 +807,7 @@ python3 tests/http_test.py          # 48 проверок lib/HttpServer.py
 рабочей папке (`PA_TEST_WORK`, по умолчанию `/tmp/photoalbum_it_test` /
 `/tmp/photoalbum_reliability_test`, порты `PA_TEST_PORT` = 18095 / 18096) и не касаются
 рабочего `storage/`. Результаты последнего прогона:
-`checks: 84, failed: 0`, `reliability checks: 32, failed: 0`,
+`checks: 93, failed: 0`, `reliability checks: 63, failed: 0`,
 `48 ok` / `FAILS: []`.
 `tests/http_test.py` дополнительно проверяет 413 на превышение `maxBodySize`,
 пропуск большого тела для обработчика со `streamBody=True` (второй сервер на

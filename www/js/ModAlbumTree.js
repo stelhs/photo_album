@@ -165,7 +165,11 @@ export class ModAlbumTree extends ModuleBase {
             'name': escapeHtml(photo['name']),
             'origName': escapeHtml(photo['origName'] || ''),
             'description': escapeHtml(desc),
-            'tags_text': escapeHtml(tagsText)})
+            'tags_text': escapeHtml(tagsText),
+            'meta': photo['hasMeta'] ? '1' : '',
+            'date': escapeHtml(photo['dateTaken'] || ''),
+            'camera': escapeHtml(photo['cameraModel'] ||
+                                 photo['cameraMake'] || '')})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText) {
