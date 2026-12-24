@@ -369,6 +369,45 @@ check('external request flag triggers actualize',
       started and seen and not os.path.isfile(flagPath),
       (started, seen, os.path.isfile(flagPath), pa.albums.warnings))
 
+# ----- sync: allowDownloadVideo and ssh error hints -----
+from Sync import Sync
+sync = Sync(pa)
+syncConf = dict(pa.conf.photoalbum.get('sync', {}))
+syncConf.update({'role': 'client', 'host': '192.168.0.3',
+                 'user': 'photoalbum', 'port': '', 'storagePath': '/x',
+                 'allowDownloadVideo': False})
+pullEx = sync.excludes(syncConf, push=False)
+pushEx = sync.excludes(syncConf, push=True)
+check('pull skips videos when allowDownloadVideo is off',
+      'blob_video' in pullEx and '*.mp4' in pullEx and
+      '*.mov' in pullEx, pullEx)
+check('push always sends videos',
+      'blob_video' not in pushEx and '*.mp4' not in pushEx, pushEx)
+syncConf['allowDownloadVideo'] = True
+bothEx = sync.excludes(syncConf, push=False)
+check('allowDownloadVideo=true pulls videos',
+      'blob_video' not in bothEx and '*.mp4' not in bothEx, bothEx)
+syncConf.pop('allowDownloadVideo')
+syncConf['includeVideo'] = False
+check('old includeVideo key still works',
+      'blob_video' in sync.excludes(syncConf, push=False) and
+      'blob_video' not in sync.excludes(syncConf, push=True),
+      syncConf)
+kex = ('kex_exchange_identification: Connection closed by remote host\n'
+       'rsync: connection unexpectedly closed (0 bytes received so far)')
+hint = sync.sshHint(syncConf, kex)
+check('ssh hint explains wrong sync.port',
+      'sync.port' in hint and '22' in hint and '192.168.0.3:22' in hint,
+      hint)
+syncConf['port'] = '4080'
+check('ssh hint names the configured port',
+      '192.168.0.3:4080' in sync.sshHint(syncConf, kex),
+      sync.sshHint(syncConf, kex))
+check('ssh hint for rejected key',
+      'ssh-copy-id' in sync.sshHint(
+          syncConf, 'photoalbum@192.168.0.3: Permission denied (publickey).'),
+      sync.sshHint(syncConf, 'Permission denied (publickey)'))
+
 print()
 print('reliability checks: %d, failed: %d' % (COUNTER[0], len(FAILED)))
 for name in FAILED:

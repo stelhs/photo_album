@@ -1,6 +1,6 @@
 ТЕХНИЧЕСКОЕ ЗАДАНИЕ: ФОТОАЛЬБОМ (Photo_album)
 =============================================================================
-Сводный документ: как с нуля создать такой же проект. Описаны цель,
+Сводный документ: Техническое заданеи на разработку проекта. Описаны цель,
 принципы, структура хранилища, форматы файлов, все функции сервера и
 клиента, интерфейс, API, безопасность, надёжность, синхронизация, тесты и
 критерии готовности.
@@ -301,7 +301,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
                             "password": "admin"}  — создаётся, если users.json нет
     sync                   {role: "server", host: "", user: "", port: "",
                             storagePath: "", localPath: "", sshKey: "",
-                            includeVideo: true, excludes: []}
+                            allowDownloadVideo: false, excludes: []}
 
 8. АКТУАЛИЗАЦИЯ, ВОССТАНОВЛЕНИЕ ССЫЛОК И ПРОВЕРКА АРХИВА
 --------------------------------------------------------
@@ -605,7 +605,9 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      POST /api/status/sync отвечает errCode syncDisabled.
 18.2. Клиент настраивается один раз: host, user, port (SSH), storagePath
      (каталог storage на сервере), localPath (куда синхронизировать, по
-     умолчанию storageDir), sshKey (путь к ключу), includeVideo, excludes.
+     умолчанию storageDir), sshKey (путь к ключу), allowDownloadVideo,
+     excludes. Видео с клиента на сервер уходят всегда; allowDownloadVideo
+     (по умолчанию false) разрешает забирать видео и с сервера.
      Если host/storagePath не заданы — syncNotConfigured. Вход по ключу
      SSH (BatchMode=yes), на обеих машинах нужен rsync.
 18.3. Ход синхронизации (Sync.run):
@@ -620,7 +622,9 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      5) первая синхронизация (состояния нет) — только получение.
 18.4. Не синхронизируются: .cache/ (миниатюры, постеры, sync.json),
      .tmp/, archives/, audit.log, tree.json, metadata.json блобов; при
-     includeVideo=false — весь blob_video/.
+     при allowDownloadVideo=false — весь blob_video/ и ссылки-видео в
+     папках (только при получении с сервера, отправка на сервер всегда
+     включает видео).
 18.5. После отправки файлов на сервер клиент кладёт в .cache/ сервера
      файл-запрос actualize.request (через rsync по тому же ssh); сервер
      периодически (раз в 2 с) проверяет его и запускает «Актуализировать» —

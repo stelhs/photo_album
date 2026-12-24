@@ -313,7 +313,8 @@ photoalbum >>> pa.users.list
     сервером: забирает изменения и удаления с сервера (`--delete`), а на
     сервер отправляет только новые локальные файлы (`--ignore-existing`).
   Журнал аудита `audit.log`, `.cache/`, `tree.json`, `archives/` и метаданные
-  блобов не синхронизируются; `blob_video/` — по ключу `includeVideo`.
+  блобов не синхронизируются. Видео с клиента на сервер уходят всегда, а
+  с сервера на клиент — только при `allowDownloadVideo: true`.
 
 ## Структура
 
@@ -443,7 +444,7 @@ Photo_album/
 | `sync.storagePath` | `` | (клиент) путь к `storage` на сервере |
 | `sync.localPath` | `` | (клиент) куда синхронизировать; пусто — `storageDir` |
 | `sync.sshKey` | `` | (клиент) путь к приватному ключу SSH |
-| `sync.includeVideo` | true | `false` — не синхронизировать `blob_video/` |
+| `sync.allowDownloadVideo` | false | `true` — забирать видео и с сервера; `false` — видео с сервера не скачиваются (с клиента на сервер уходят всегда) |
 | `sync.excludes` | `[]` | дополнительные маски `--exclude` для rsync |
 
 ## Синхронизация: роли сервер и клиент
@@ -504,7 +505,7 @@ Photo_album/
     "storagePath": "/home/mkurochkin/photo_album/storage",
     "localPath": "",
     "sshKey": "",
-    "includeVideo": true,
+    "allowDownloadVideo": false,
     "excludes": []
 }
 ```
@@ -518,7 +519,7 @@ Photo_album/
 | `storagePath` | путь к каталогу `storage` на сервере |
 | `localPath` | куда складывать синхронизируемое; пусто — `storageDir` |
 | `sshKey` | путь к приватному ключу SSH; пусто — ключ по умолчанию (`~/.ssh/id_rsa`, `id_ed25519`, …) |
-| `includeVideo` | `true` — синхронизировать и `blob_video/`, `false` — только фото |
+| `allowDownloadVideo` | `true` — забирать с сервера и видео; `false` — видео с сервера не скачиваются (с клиента на сервер уходят всегда) |
 | `excludes` | список дополнительных масок `--exclude` для rsync |
 
 Ключ SSH настраивается один раз:
@@ -557,7 +558,9 @@ ssh mkurochkin@192.168.20.106    # должно пускать без парол
 Не синхронизируются: `.cache/` (вместе с миниатюрами, постерами,
 `sync.json` и списком файлов), `.tmp/`, `archives/`, `audit.log`,
 `tree.json`, метаданные блобов (`blob_photo/metadata.json`,
-`blob_video/metadata.json`), а при `includeVideo: false` — весь `blob_video/`.
+`blob_video/metadata.json`). При `allowDownloadVideo: false` получение с
+сервера пропускает `blob_video/` и ссылки-видео в папках (на сервер видео
+уходят всегда).
 
 Сервер подхватывает отправленные файлы сам: если при синхронизации
 что-то ушло на сервер, клиент кладёт в его `.cache/` файл-запрос

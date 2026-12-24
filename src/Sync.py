@@ -47,14 +47,36 @@ class Sync():
     def isClient(s):
         return s.role() == 'client'
 
-    def includeVideo(s, conf=None):
-        if conf is None:
-            conf = s.syncConf()
-        value = conf.get('includeVideo', True)
+    def boolValue(s, conf, key, default):
+        value = conf.get(key, default)
         if isinstance(value, bool):
             return value
         return str(value).strip().lower() in ('1', 'true', 'yes', 'on',
                                               'да')
+
+    def allowDownloadVideo(s, conf=None):
+        # true: videos are pulled from the server to the client too;
+        # false (default): videos are never pulled, while videos
+        # uploaded on the client are always pushed to the server.
+        # The old key includeVideo is accepted as a fallback.
+        if conf is None:
+            conf = s.syncConf()
+        if 'allowDownloadVideo' in conf:
+            return s.boolValue(conf, 'allowDownloadVideo', False)
+        if 'includeVideo' in conf:
+            return s.boolValue(conf, 'includeVideo', False)
+        return False
+
+    def videoPatterns(s):
+        # Names of video links excluded from a pull when videos are
+        # not downloaded from the server (rsync patterns are case
+        # sensitive, so the upper case spelling is listed as well)
+        exts = sorted(getattr(s.albums.blobs, 'VIDEO_EXTS', []) or [])
+        patterns = []
+        for ext in exts:
+            patterns.append('*.%s' % ext)
+            patterns.append('*.%s' % ext.upper())
+        return patterns
 
     def localPath(s, conf=None):
         if conf is None:
@@ -122,21 +144,66 @@ class Sync():
                 'user': str(conf.get('user', '') or '').strip(),
                 'storagePath': str(conf.get('storagePath', '') or '').strip(),
                 'localPath': s.localPath(conf),
-                'includeVideo': s.includeVideo(conf)}
+                'allowDownloadVideo': s.allowDownloadVideo(conf)}
 
     def excludes(s, conf, push=False):
+        # Push (client -> server) always sends videos: nothing about
+        # blob_video is excluded there. Pull (server -> client) skips
+        # videos when allowDownloadVideo is off: the blob directory
+        # and the video links inside folders stay untouched locally.
         items = list(Sync.COMMON_EXCLUDES)
-        if not s.includeVideo(conf):
+        if not push and not s.allowDownloadVideo(conf):
             items.append('blob_video')
+            items += s.videoPatterns()
         for item in (conf.get('excludes') or []):
             item = str(item).strip()
             if item and item not in items:
                 items.append(item)
         return items
 
+    def sshPort(s, conf):
+        return str(conf.get('port', '') or '').strip() or '22'
+
+    def sshAddress(s, conf):
+        return "%s:%s" % (s.remoteAuthority(conf), s.sshPort(conf))
+
+    def sshHint(s, conf, text):
+        # Human readable hints for typical rsync/ssh failures
+        low = str(text or '').lower()
+        address = s.sshAddress(conf)
+        if ('kex_exchange_identification' in low or
+                'connection closed by remote host' in low or
+                'connection reset by peer' in low or
+                'banner exchange' in low or
+                'invalid packet' in low):
+            return ("SSH connection to %s failed: the port is not an "
+                    "SSH server - set sync.port to the SSH port "
+                    "(usually 22, the web port is not SSH) and check "
+                    "sync.host, sync.user and sync.sshKey" % address)
+        if ('permission denied' in low or 'publickey' in low or
+                'no supported authentication' in low):
+            return ("SSH login to %s is rejected: install the key "
+                    "(ssh-copy-id %s) or set sync.sshKey" % (
+                        address, s.remoteAuthority(conf)))
+        if ('no route to host' in low or
+                'connection timed out' in low or
+                'could not resolve' in low or
+                'name or service not known' in low or
+                'network is unreachable' in low):
+            return "host %s is unreachable or unknown" % address
+        if 'rsync: command not found' in low or 'rsync not found' in low:
+            return ("rsync is not installed on the server %s"
+                    % s.remoteAuthority(conf))
+        if ('no such file or directory' in low and
+                str(conf.get('storagePath', '')) in low):
+            return ("storage path %s does not exist on the server"
+                    % conf.get('storagePath', ''))
+        return ''
+
     def sshArgs(s, conf):
         args = ['ssh', '-o', 'BatchMode=yes',
-                '-o', 'StrictHostKeyChecking=accept-new']
+                '-o', 'StrictHostKeyChecking=accept-new',
+                '-o', 'ConnectTimeout=10']
         port = str(conf.get('port', '') or '').strip()
         if port:
             args += ['-p', port]
@@ -144,6 +211,35 @@ class Sync():
         if key:
             args += ['-i', os.path.expanduser(key)]
         return args
+
+    def checkSsh(s, conf):
+        # Quick SSH check before any transfer: gives a clear error
+        # (wrong port, rejected key, unreachable host) instead of a
+        # silent rsync hang when the port is not an SSH server
+        cmd = s.sshArgs(conf) + ['-o', 'ServerAliveInterval=5',
+                                 s.remoteAuthority(conf), 'echo ok']
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, text=True,
+                                 errors='replace', timeout=20)
+        except subprocess.TimeoutExpired:
+            raise SyncError(
+                "SSH connection to %s timed out: the host does not "
+                "answer as an SSH server - check sync.host and "
+                "sync.port (SSH is usually 22, the web port is not "
+                "SSH)" % s.sshAddress(conf))
+        except OSError as e:
+            raise SyncError("can't run ssh: %s" % e)
+        out = (res.stdout or '').strip()
+        if res.returncode != 0 or 'ok' not in out:
+            hint = s.sshHint(conf, out)
+            message = "SSH check to %s failed: %s" % (
+                s.sshAddress(conf), out[-300:])
+            if hint:
+                message += ". " + hint
+            raise SyncError(message)
+        s.log.info("sync: ssh %s ok" % s.sshAddress(conf))
 
     def rsyncBinary(s):
         found = shutil.which('rsync')
@@ -185,6 +281,17 @@ class Sync():
                 return True
         return False
 
+    def pushBytes(s, conf, files):
+        # Total size of the files going to the server (progress line)
+        local = s.localPath(conf)
+        total = 0
+        for rel in files:
+            try:
+                total += os.lstat(os.path.join(local, rel)).st_size
+            except OSError:
+                pass
+        return total
+
     def pushList(s, conf, since):
         # 13.7: only what appeared or changed on the client after the
         # previous synchronisation goes up to the server
@@ -222,7 +329,12 @@ class Sync():
         os.makedirs(local, exist_ok=True)
         if progress:
             progress.reset()
+            progress.setMessage("Проверка SSH-соединения: %s" % (
+                s.sshAddress(conf)))
+        s.checkSsh(conf)
+        if progress:
             progress.setMessage("Актуализация перед синхронизацией")
+        startedAt = now()
         s.albums.actualize(progress)
         state = s.readState()
         since = state.get('lastSync')
@@ -230,8 +342,18 @@ class Sync():
         if since:
             # 13.7: the server is the source of truth; we send up only what
             # appeared on the client after the previous synchronisation
+            if progress:
+                progress.setMessage("Отправка на сервер: поиск новых "
+                                    "файлов")
             filesFrom = s.pushList(conf, since)
             if filesFrom:
+                if progress:
+                    progress.setMessage(
+                        "Отправка на сервер: файлов %d (%s)" % (
+                            len(filesFrom),
+                            humanSize(s.pushBytes(conf, filesFrom))))
+                    progress.setTotal(len(filesFrom))
+                    progress.setCurrent(0)
                 push = s.runPhase("Отправка на сервер", conf,
                                   push=True, progress=progress,
                                   filesFrom=filesFrom)
@@ -246,6 +368,9 @@ class Sync():
         s.writeState(now())
         if push['files']:
             # 13.9: new files are picked up by the server itself
+            if progress:
+                progress.setMessage("Уведомление сервера о новых "
+                                    "файлах")
             s.notifyServer(conf)
         if progress:
             progress.reset()
@@ -259,18 +384,23 @@ class Sync():
             'deleted': pull['deleted'],
             'copied': pull['files'] + push['files'],
             'runs': 2,
+            'duration': now() - startedAt,
+            'allowDownloadVideo': s.allowDownloadVideo(conf),
             'host': str(conf.get('host', '')),
             'localPath': local,
             'storagePath': str(conf.get('storagePath', ''))}
         if progress:
             progress.setMessage(
-                "Синхронизация завершена: получено %d файлов (%s), "
-                "отправлено %d файлов (%s), удалено локально %d" % (
+                "Синхронизация завершена за %d с: получено %d файлов "
+                "(%s), отправлено %d файлов (%s), удалено локально %d%s" % (
+                    int(result['duration']),
                     result['downloadedFiles'],
                     humanSize(result['downloadedBytes']),
                     result['uploadedFiles'],
                     humanSize(result['uploadedBytes']),
-                    result['deleted']))
+                    result['deleted'],
+                    ('' if result['allowDownloadVideo'] else
+                     ', видео с сервера не скачиваются')))
         return result
 
     def notifyServer(s, conf):
@@ -315,7 +445,8 @@ class Sync():
         s.log.info("sync %s: %s" % (label, ' '.join(cmd)))
         if progress:
             progress.reset()
-            progress.setMessage("%s: подготовка..." % label)
+            progress.setMessage("%s: подключение к %s..." % (
+                label, s.sshAddress(conf)))
         state = {'percent': 0, 'total': 0, 'done': 0, 'files': 0,
                  'speed': '', 'eta': ''}
         stats = {'files': 0, 'bytes': 0, 'deleted': 0, 'total': 0,
@@ -351,8 +482,15 @@ class Sync():
         stats['rc'] = rc
         if rc != 0:
             tail = '; '.join(stats['lines'][-3:])
-            raise SyncError("rsync (%s) exited with code %d: %s" % (
-                label, rc, tail))
+            hint = s.sshHint(conf, '\n'.join(stats['lines']))
+            message = "rsync (%s) exited with code %d: %s" % (
+                label, rc, tail)
+            if hint:
+                message += ". " + hint
+            if progress:
+                progress.setMessage("%s: ошибка (%s)" % (
+                    label, hint or ("код %d" % rc)))
+            raise SyncError(message)
         if progress:
             progress.setMessage(
                 "%s: готово — файлов %d (%s), удалено %d" % (
@@ -396,6 +534,8 @@ class Sync():
         parts = ["%s: %d%%" % (label, state['percent'])]
         if state['total']:
             parts.append("файлов %d из %d" % (state['done'], state['total']))
+            left = max(state['total'] - state['done'], 0)
+            parts.append("осталось файлов %d" % left)
         if state['files']:
             parts.append("передано %d" % state['files'])
         if state['speed']:
