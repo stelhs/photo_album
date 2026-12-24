@@ -15,9 +15,12 @@ class Sync():
     #           there is no "Synchronize" button;
     #   "role": "client" - client: takes the storage from the server
     #           and sends up what the server does not have yet.
-    # The server is the source of truth: on pull local files are
-    # brought to the server state (extra ones are deleted), on push
-    # only files missing on the server are sent.
+    # The server is the source of truth: on pull local files get the
+    # server content, on push only the files the server has no such
+    # file for are sent. Nothing is deleted locally just because the
+    # server does not have it: local data goes up to the server, only
+    # the deletions the server made since the last sync are mirrored
+    # (SyncFiles.plan()).
     ROLES = ('server', 'client')
     # Not synchronised: local derived and service files
     # (video posters live in .cache/posters, 4.7)
@@ -29,6 +32,7 @@ class Sync():
         s.conf = pa.conf
         s.log = pa.log
         s.albums = pa.albums
+        s.files = Sync.Files(s)
 
     def syncConf(s):
         conf = s.conf.photoalbum.get('sync', {})
@@ -127,11 +131,18 @@ class Sync():
             return {}
         return data if isinstance(data, dict) else {}
 
-    def writeState(s, lastSync):
+    def writeState(s, lastSync, files=None):
+        # The state keeps the time of the sync and the manifest: every
+        # file the server had at that moment. A later run mirrors only
+        # the deletions of these files, so a file that was never on the
+        # server is never deleted locally.
+        data = {'lastSync': lastSync}
+        if isinstance(files, dict):
+            data['files'] = files
         try:
             os.makedirs(s.albums.cacheDirPath(), exist_ok=True)
             with open(s.statePath(), 'w', encoding='utf-8') as f:
-                json.dump({'lastSync': lastSync}, f)
+                json.dump(data, f)
         except OSError as e:
             s.log.err("can't write sync state: %s" % e)
 
@@ -248,9 +259,12 @@ class Sync():
         return found
 
     def buildCommand(s, conf, push=False):
-        # push=True: local -> server (only new local files, the list
-        #   goes through --files-from); push=False: server -> local
-        #   (extra local files are deleted)
+        # push=True: local -> server (only the files the server has no
+        #   such file for, the list goes through --files-from);
+        # push=False: server -> local. The pull uses no --delete: a
+        #   local file the server does not have must never disappear
+        #   by itself, the mirrored deletions are explicit
+        #   (SyncFiles.deleteLocal()).
         rsync = s.rsyncBinary()
         remote = "%s:%s/" % (s.remoteAuthority(conf),
                              str(conf.get('storagePath', '')).rstrip('/'))
@@ -263,23 +277,10 @@ class Sync():
                '--stats', '-e', ' '.join(s.sshArgs(conf))]
         if push:
             cmd += ['--ignore-existing']
-        else:
-            cmd += ['--delete']
         for item in s.excludes(conf, push=push):
             cmd += ['--exclude=%s' % item]
         cmd += [src, dst]
         return cmd
-
-    def excludedRel(s, rel, excludes):
-        # rel - path inside the storage with '/' separators
-        parts = rel.split('/')
-        for item in excludes:
-            item = item.strip('/')
-            if rel == item or rel.startswith(item + '/'):
-                return True
-            if len(parts) > 1 and parts[0] == item:
-                return True
-        return False
 
     def pushBytes(s, conf, files):
         # Total size of the files going to the server (progress line)
@@ -291,31 +292,6 @@ class Sync():
             except OSError:
                 pass
         return total
-
-    def pushList(s, conf, since):
-        # 13.7: only what appeared or changed on the client after the
-        # previous synchronisation goes up to the server
-        local = s.localPath(conf)
-        excludes = s.excludes(conf, push=True)
-        rows = []
-        if not os.path.isdir(local):
-            return rows
-        for root, dirs, files in os.walk(local):
-            dirs[:] = [d for d in dirs if d != '.git']
-            for name in files:
-                path = os.path.join(root, name)
-                rel = os.path.relpath(path, local).replace(os.sep, '/')
-                if s.excludedRel(rel, excludes):
-                    continue
-                try:
-                    mtime = os.lstat(path).st_mtime
-                except OSError:
-                    continue
-                if mtime <= since:
-                    continue
-                rows.append(rel)
-        rows.sort()
-        return rows
 
     def run(s, progress=None):
         conf = s.syncConf()
@@ -337,35 +313,49 @@ class Sync():
         startedAt = now()
         s.albums.actualize(progress)
         state = s.readState()
-        since = state.get('lastSync')
-        push = {'files': 0, 'bytes': 0, 'deleted': 0}
-        if since:
-            # 13.7: the server is the source of truth; we send up only what
-            # appeared on the client after the previous synchronisation
+        manifest = state.get('files')
+        if not isinstance(manifest, dict):
+            # an old state file has no manifest: nothing is deleted
+            # locally on this run, the local files go up instead
+            manifest = {}
+        if progress:
+            progress.setMessage("Сравнение файлов: локально и на сервере")
+        pushExcludes = s.excludes(conf, push=True)
+        remote = s.files.remoteList(conf, pushExcludes)
+        localFiles = s.files.localList(conf, pushExcludes)
+        plan = s.files.plan(conf, remote, localFiles, manifest)
+        for warning in plan['warnings']:
             if progress:
-                progress.setMessage("Отправка на сервер: поиск новых "
-                                    "файлов")
-            filesFrom = s.pushList(conf, since)
-            if filesFrom:
-                if progress:
-                    progress.setMessage(
-                        "Отправка на сервер: файлов %d (%s)" % (
-                            len(filesFrom),
-                            humanSize(s.pushBytes(conf, filesFrom))))
-                    progress.setTotal(len(filesFrom))
-                    progress.setCurrent(0)
-                push = s.runPhase("Отправка на сервер", conf,
-                                  push=True, progress=progress,
-                                  filesFrom=filesFrom)
-            elif progress:
-                progress.setMessage("Отправка на сервер: нечего "
-                                    "отправлять")
+                progress.addWarning(warning)
+        if progress:
+            progress.setMessage(
+                "Файлов: локально %d, на сервере %d, к отправке %d, "
+                "удалено на сервере %d" % (
+                    len(localFiles), len(remote), len(plan['push']),
+                    len(plan['gone'])))
+        push = {'files': 0, 'bytes': 0, 'deleted': 0}
+        if plan['push']:
+            if progress:
+                progress.setMessage(
+                    "Отправка на сервер: файлов %d (%s)" % (
+                        len(plan['push']),
+                        humanSize(s.pushBytes(conf, plan['push']))))
+                progress.setTotal(len(plan['push']))
+                progress.setCurrent(0)
+            push = s.runPhase("Отправка на сервер", conf, push=True,
+                              progress=progress, filesFrom=plan['push'])
         elif progress:
-            progress.setMessage("Первая синхронизация: только "
-                                "получение с сервера")
+            progress.setMessage("Отправка на сервер: на сервере уже "
+                                "есть все локальные файлы")
         pull = s.runPhase("Получение с сервера", conf, push=False,
                           progress=progress)
-        s.writeState(now())
+        if plan['gone'] and progress:
+            progress.setMessage(
+                "Удалено на сервере файлов: %d — переношу в корзину "
+                ".cache/sync_trash" % len(plan['gone']))
+        deleted = s.files.deleteLocal(conf, plan['gone'])
+        s.writeState(now(), s.files.manifest(conf,
+                                             s.excludes(conf, push=False)))
         if push['files']:
             # 13.9: new files are picked up by the server itself
             if progress:
@@ -381,9 +371,9 @@ class Sync():
             'downloadedBytes': pull['bytes'],
             'uploadedFiles': push['files'],
             'uploadedBytes': push['bytes'],
-            'deleted': pull['deleted'],
+            'deleted': deleted,
             'copied': pull['files'] + push['files'],
-            'runs': 2,
+            'runs': 1 + (1 if plan['push'] else 0),
             'duration': now() - startedAt,
             'allowDownloadVideo': s.allowDownloadVideo(conf),
             'host': str(conf.get('host', '')),
@@ -561,3 +551,7 @@ class Sync():
             stats['bytes'] = value
         elif text.startswith('Number of files:'):
             stats['total'] = value
+
+
+from Sync_Files import SyncFiles
+Sync.Files = SyncFiles

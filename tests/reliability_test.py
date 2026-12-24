@@ -408,6 +408,79 @@ check('ssh hint for rejected key',
           syncConf, 'photoalbum@192.168.0.3: Permission denied (publickey).'),
       sync.sshHint(syncConf, 'Permission denied (publickey)'))
 
+# ----- sync: the plan never deletes a local file the server never had -----
+from Sync import SyncFiles
+files = Sync.Files(sync)
+planConf = {'role': 'client', 'host': '192.168.0.3', 'user': 'photoalbum',
+            'port': '', 'storagePath': '/x',
+            'allowDownloadVideo': False, 'excludes': []}
+plan = files.plan(planConf, {}, {'albums/a/x.jpg': [10, 100]}, {})
+check('first sync pushes local files and deletes nothing',
+      plan['push'] == ['albums/a/x.jpg'] and plan['gone'] == [] and
+      not plan['warnings'], plan)
+plan = files.plan(planConf, {},
+                  {'albums/a/x.jpg': [10, 1577836800]},
+                  {'albums/a/y.jpg': [10, 1577836800]})
+check('local file with an old mtime goes up',
+      plan['push'] == ['albums/a/x.jpg'] and plan['gone'] == [], plan)
+manifest = {'albums/a/x.jpg': [10, 100], 'albums/a/y.jpg': [10, 100],
+            'albums/a/z.jpg': [10, 100]}
+remote = {'albums/a/y.jpg': 10}
+local = {'albums/a/x.jpg': [10, 100], 'albums/a/y.jpg': [10, 100],
+         'albums/a/z.jpg': [14, 200]}
+plan = files.plan(planConf, remote, local, manifest)
+check('server deletion is mirrored, local change is pushed',
+      plan['gone'] == ['albums/a/x.jpg'] and
+      plan['push'] == ['albums/a/z.jpg'], plan)
+plan = files.plan(planConf, {}, {'albums/a/x.jpg': [10, 100]},
+                  {'albums/a/x.jpg': [10, 100]})
+check('empty server deletes nothing and warns',
+      plan['gone'] == [] and plan['push'] == ['albums/a/x.jpg'] and
+      len(plan['warnings']) == 1, plan)
+videos = {'albums/a/clip.mp4': [10, 100],
+          'blob_video/abc.mp4': [20, 100],
+          'albums/a/x.jpg': [10, 100],
+          'albums/a/y.jpg': [10, 100]}
+remote = {'albums/a/y.jpg': 10}
+plan = files.plan(planConf, remote, dict(videos), dict(videos))
+check('video deleted on the server stays locally',
+      plan['gone'] == ['albums/a/x.jpg'] and
+      plan['push'] == ['albums/a/clip.mp4', 'blob_video/abc.mp4'], plan)
+planConf['allowDownloadVideo'] = True
+plan = files.plan(planConf, remote, dict(videos), dict(videos))
+check('allowDownloadVideo=true mirrors video deletions',
+      sorted(plan['gone']) == ['albums/a/clip.mp4',
+                               'albums/a/x.jpg',
+                               'blob_video/abc.mp4'] and
+      plan['push'] == [], plan)
+rows = files.parseList(
+    '-rw-r--r--            781 2026/12/24 04:27:00 users.json\n'
+    'drwxrwxr-x          4,096 2026/12/24 13:38:05 albums\n'
+    'lrwxrwxrwx             85 2026/12/24 13:41:00 albums/one/l.jpg\n'
+    '-rw-rw-r--              3 2026/12/24 13:38:05 '
+    'albums/\u043f\u0430\u043f\u043a\u0430 \u0441 \u043f\u0440\u043e\u0431\u0435\u043b\u043e\u043c/f 1.jpg\n'
+    'sent 209 bytes  received 12 bytes\n')
+check('rsync --list-only output is parsed',
+      sorted(rows) == sorted(['users.json', 'albums/one/l.jpg',
+                             'albums/\u043f\u0430\u043f\u043a\u0430 \u0441 '
+                             '\u043f\u0440\u043e\u0431\u0435\u043b\u043e\u043c/f 1.jpg']) and
+      rows['users.json'] == 781, rows)
+check('pull never passes --delete',
+      '--delete' not in sync.buildCommand(planConf, push=False),
+      sync.buildCommand(planConf, push=False))
+trashRoot = os.path.join(WORK, 'sync_trash_probe')
+shutil.rmtree(trashRoot, ignore_errors=True)
+os.makedirs(os.path.join(trashRoot, 'albums', 'a'))
+with open(os.path.join(trashRoot, 'albums', 'a', 'x.jpg'), 'wb') as f:
+    f.write(b'12345')
+moved = files.deleteLocal({'localPath': trashRoot}, ['albums/a/x.jpg'])
+trashDirs = os.listdir(os.path.join(trashRoot, '.cache', 'sync_trash'))
+check('mirrored deletion goes to the trash', moved == 1 and
+      len(trashDirs) == 1 and
+      os.path.isfile(os.path.join(trashRoot, '.cache', 'sync_trash',
+                                  trashDirs[0], 'albums', 'a', 'x.jpg')) and
+      not os.path.exists(os.path.join(trashRoot, 'albums', 'a')), trashDirs)
+
 print()
 print('reliability checks: %d, failed: %d' % (COUNTER[0], len(FAILED)))
 for name in FAILED:
