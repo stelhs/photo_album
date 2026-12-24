@@ -592,6 +592,11 @@ textarea {
     background: linear-gradient(#3fb7a4, #2b7670);
 }
 
+/* the clipboard is not available (an old browser, a denied permission) */
+.share_copy_btn.copy_failed {
+    background: linear-gradient(#b7544b, #7d3a35);
+}
+
 .copy_icon {
     display: block;
 }
@@ -1189,13 +1194,36 @@ textarea {
 
 .status_warnings_list {
     margin: 0px;
-    padding-left: 20px;
+    padding-left: 0px;
+    list-style: none;
     font-size: 14px;
     word-break: break-word;
 }
 
-.status_warnings_list li {
-    margin-bottom: 3px;
+/* 17.10: every warning is a frame: the text and, for a bad file, the
+   full path in a frame with a copy button */
+.status_warnings_list li.warning_row {
+    margin-bottom: 8px;
+    padding: 8px 10px;
+    border: 1px solid #4d6a86;
+    border-radius: 10px;
+    background-color: #101a24;
+    box-sizing: border-box;
+}
+
+.warning_text {
+    word-break: break-word;
+}
+
+.warning_path_row {
+    margin-top: 6px;
+}
+
+.warning_path {
+    font-size: 13px;
+    margin-top: 0px;
+    user-select: all;
+    -webkit-user-select: all;
 }
 
 .btn_disabled {

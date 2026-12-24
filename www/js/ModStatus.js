@@ -86,6 +86,20 @@ export class ModStatus extends ModuleBase {
         }
     }
 
+    // 17.10: the page is polled every 1.5 s; a block is rebuilt only
+    // when its data changed, otherwise the text selection and the open
+    // menus inside it would be dropped every time. The HTML cannot be
+    // compared as it is (the browser normalizes attributes), so the
+    // element keeps the signature of the data it was drawn from
+    blockChanged(el, sig) {
+        if (!el)
+            return false
+        if (el.dataset.signature === sig)
+            return false
+        el.dataset.signature = sig
+        return true
+    }
+
     async refresh() {
         if (this.refreshing)
             return
@@ -115,6 +129,8 @@ export class ModStatus extends ModuleBase {
         this.renderVideosTop(state['videosTop'] || [])
         this.renderArchives(state['archives'] || [])
         this.renderShares(state['shares'] || [])
+        // busy is false for a background task (8.7): the buttons stay
+        // enabled and a click stops the background task first
         const busy = !!state['busy']
         for (let id of ['status_actualize', 'status_sync',
                         'status_restore', 'status_integrity']) {
@@ -126,11 +142,38 @@ export class ModStatus extends ModuleBase {
             else
                 btn.classList.remove('btn_disabled')
         }
+        this.renderBackgroundTask(state['background'] || null)
+    }
+
+    renderBackgroundTask(task) {
+        // 8.7: the background task does not disable the buttons, the
+        // line only tells what is going on
+        const el = $$('status_bg_task')
+        if (!el)
+            return
+        if (!task) {
+            if (el.textContent)
+                el.textContent = ''
+            return
+        }
+        const title = task['title'] || 'Фоновая задача'
+        const total = task['total']
+        const current = Number(task['current'] || 0)
+        let text = 'Идёт «' + title + '»'
+        if (total !== null && total !== undefined && total !== '') {
+            text += ': ' + current + ' из ' + Number(total)
+        }
+        text += ' — кнопками можно запустить задачу, она остановит ' +
+                'фоновую'
+        if (el.textContent != text)
+            el.textContent = text
     }
 
     renderLastSync(lastSync) {
         const el = $$('status_sync_block')
         if (!el)
+            return
+        if (!this.blockChanged(el, JSON.stringify(lastSync)))
             return
         const tpl = this.ui.tplOpen('w_status_sync.html')
         tpl.assign(null)
@@ -171,6 +214,8 @@ export class ModStatus extends ModuleBase {
         const el = $$('status_summary')
         if (!el)
             return
+        if (!this.blockChanged(el, JSON.stringify(summary)))
+            return
         const photos = summary['photos'] || {}
         const videos = summary['videos'] || {}
         const photoSize = summary['blobPhotoSize'] || photos['size'] || 0
@@ -203,37 +248,52 @@ export class ModStatus extends ModuleBase {
         el.innerHTML = html
     }
 
-    // Warnings: [{level, text, code}] (13.1)
+    // Warnings: [{level, text, code, path}] (13.1, 17.10)
     renderWarnings(summary) {
         const el = $$('status_warnings')
         if (!el)
             return
         const warnings = summary['warnings'] || []
+        if (!this.blockChanged(el, JSON.stringify(warnings)))
+            return
         const tpl = this.ui.tplOpen('w_status_warnings.html')
         tpl.assign(null)
         if (!warnings.length) {
             tpl.assign('warnings_empty')
         } else {
             tpl.assign('warnings')
-            for (let warning of warnings) {
-                let level = 'warning'
-                let text = ''
-                let code = ''
-                if (typeof warning === 'string') {
-                    text = warning
-                } else {
-                    level = warning['level'] || 'warning'
-                    text = warning['text'] || ''
-                    code = warning['code'] || ''
-                }
+            for (let i = 0; i < warnings.length; i++) {
                 tpl.assign('warning', {
-                    'level_class': 'status_warning_' +
-                                   escapeHtml(level),
-                    'code': escapeHtml(code),
-                    'text': escapeHtml(text)})
+                    'html': this.warningRowHtml(warnings[i], i)})
             }
         }
         el.innerHTML = tpl.result()
+    }
+
+    warningRowHtml(warning, index) {
+        const tpl = this.ui.tplOpen('w_status_warning_row.html')
+        let level = 'warning'
+        let text = ''
+        let code = ''
+        let path = ''
+        if (typeof warning === 'string') {
+            text = warning
+        } else {
+            level = warning['level'] || 'warning'
+            text = warning['text'] || ''
+            code = warning['code'] || ''
+            path = warning['path'] || ''
+        }
+        tpl.assign(null, {
+            'level_class': 'status_warning_' + escapeHtml(level),
+            'code': escapeHtml(code),
+            'text': escapeHtml(text)})
+        if (path) {
+            tpl.assign('warning_path', {
+                'path_id': 'warning_path_' + index,
+                'path': escapeHtml(path)})
+        }
+        return tpl.result()
     }
 
     // The 20 heaviest video files (13.2)
@@ -241,8 +301,10 @@ export class ModStatus extends ModuleBase {
         const el = $$('status_videos_top')
         if (!el)
             return
-        const tpl = this.ui.tplOpen('w_status_videos_top.html')
         const isAdmin = !!(this.ui.userInfo && this.ui.userInfo['isAdmin'])
+        if (!this.blockChanged(el, JSON.stringify([videosTop, isAdmin])))
+            return
+        const tpl = this.ui.tplOpen('w_status_videos_top.html')
         tpl.assign(null)
         if (!videosTop.length) {
             tpl.assign('videos_empty')
@@ -311,6 +373,8 @@ export class ModStatus extends ModuleBase {
     renderArchives(archives) {
         const el = $$('status_archives')
         if (!el)
+            return
+        if (!this.blockChanged(el, JSON.stringify(archives)))
             return
         const tpl = this.ui.tplOpen('w_status_archives.html')
         tpl.assign(null)
@@ -405,6 +469,8 @@ export class ModStatus extends ModuleBase {
     renderShares(shares) {
         const el = $$('status_shares')
         if (!el)
+            return
+        if (!this.blockChanged(el, JSON.stringify(shares)))
             return
         const tpl = this.ui.tplOpen('w_status_shares.html')
         tpl.assign(null)

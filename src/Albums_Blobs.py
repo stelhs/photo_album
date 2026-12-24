@@ -800,6 +800,18 @@ class AlbumsBlobs():
             except OSError:
                 pass
 
+    @staticmethod
+    def warnCbCall(warnCb, text, path=None):
+        # 17.10: a warning callback may take the absolute path of the
+        # bad file as a second argument; a plain list.append still works
+        if not warnCb:
+            return
+        try:
+            warnCb(text, path)
+        except TypeError:
+            warnCb(text)
+
+
     def importFile(s, srcPath, origName=None, warnCb=None, checkLimit=False):
         # Import a real media file from albums (actualization).
         # Returns tuple (hash, blobName) or None if file is not imported.
@@ -808,8 +820,9 @@ class AlbumsBlobs():
             with open(srcPath, 'rb') as f:
                 body = f.read()
         except OSError as e:
-            if warnCb:
-                warnCb("не удалось прочитать файл %s: %s" % (srcPath, e))
+            AlbumsBlobs.warnCbCall(
+                warnCb, "не удалось прочитать файл %s: %s" % (srcPath, e),
+                srcPath)
             return None
         if not body:
             return None
@@ -837,15 +850,15 @@ class AlbumsBlobs():
                     meta['unknownContainer'] = True
                     s.saveMeta(hash, meta, kind=kind)
             except Exception as e:
-                if warnCb:
-                    warnCb("ошибка импорта %s: %s" % (srcPath, e))
+                AlbumsBlobs.warnCbCall(
+                    warnCb, "ошибка импорта %s: %s" % (srcPath, e), srcPath)
                 return None
             try:
                 os.remove(srcPath)
             except OSError as e:
-                if warnCb:
-                    warnCb("не удалось удалить исходный файл %s: %s" % (
-                           srcPath, e))
+                AlbumsBlobs.warnCbCall(
+                    warnCb, "не удалось удалить исходный файл %s: %s" % (
+                        srcPath, e), srcPath)
         return hash, blobName
 
     # ----- video info and posters (see 4.7) -----
@@ -1084,11 +1097,12 @@ class AlbumsBlobs():
                     s.log.err("can't apply conflict resolution for %s: %s" % (
                               hash, e))
                     continue
-            if warnCb:
-                warnCb("разрешён конфликт метаданных %s %s: "
-                       "оставлена запись с updated=%s" % (
-                           'видео' if kind == 'video' else 'фото',
-                           hash, best[0]))
+            AlbumsBlobs.warnCbCall(
+                warnCb,
+                "разрешён конфликт метаданных %s %s: оставлена запись "
+                "с updated=%s" % ('видео' if kind == 'video' else 'фото',
+                                  hash, best[0]),
+                s.metaPath(hash, kind))
 
     def cleanupOrphans(s, usedPhoto, usedVideo=None, warnCb=None,
                        progress=None):
@@ -1313,14 +1327,16 @@ class AlbumsBlobs():
                 if (warnCb and
                         result['warnings'] < AlbumsBlobs.MAX_META_WARNINGS):
                     result['warnings'] += 1
-                    warnCb(message)
+                    AlbumsBlobs.warnCbCall(warnCb, message,
+                                           s.blobPath(blobName, kind=kind))
                 else:
                     result['suppressed'] += 1
             if progress:
                 progress.step()
         if warnCb and result['suppressed']:
-            warnCb("и ещё %d ошибок чтения метаданных" %
-                   result['suppressed'])
+            AlbumsBlobs.warnCbCall(
+                warnCb, "и ещё %d ошибок чтения метаданных" %
+                result['suppressed'])
         s.log.info("fillMeta: total %d, read %d, errors %d" % (
             total, result['read'], result['errors']))
         return result

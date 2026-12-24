@@ -20,7 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 from testlib import (start_photoalbum, Checker, Client, read_bytes,
-                     read_json, dir_names, wait_idle, wait_archive)
+                     read_json, write_bytes, dir_names, wait_idle,
+                     wait_archive)
 
 WORK = os.environ.get('PA_TEST_WORK') or os.path.join(
     tempfile.gettempdir(), 'photoalbum_features_test')
@@ -1080,6 +1081,25 @@ ck.check('status summary counts storage and folders',
          out.get('summary', {}).get('folderCount', 0) >= 1 and
          isinstance(out.get('summary', {}).get('warnings'), list),
          out.get('summary'))
+# 17.10: a warning about a bad file in albums/ carries its full path
+badFolder = sorted(pa.albums.folders.keys())[0]
+badPath = os.path.join(pa.albums.dirPath(), badFolder, 'bad-file.txt')
+write_bytes(badPath, b'not media')
+pa.albums.actualize()
+st, out = admin.json('GET', '/api/status')
+badRows = [w for w in (out.get('summary', {}).get('warnings') or [])
+           if 'bad-file.txt' in (w.get('text') or '')]
+ck.check('a status warning about a bad file has its full path',
+         len(badRows) == 1 and badRows[0].get('path') == badPath and
+         os.path.isabs(badRows[0].get('path')) and
+         badRows[0].get('code') == 'actualize' and
+         badRows[0].get('level') == 'warning', badRows)
+os.remove(badPath)
+pa.albums.actualize()
+st, out = admin.json('GET', '/api/status')
+ck.check('the warning goes away with the bad file',
+         not [w for w in (out.get('summary', {}).get('warnings') or [])
+              if 'bad-file.txt' in (w.get('text') or '')])
 ck.check('status security events include the failed login',
          any(e.get('kind') in ('loginFail', 'loginBlocked')
              for e in (out.get('security', {}).get('events') or [])),

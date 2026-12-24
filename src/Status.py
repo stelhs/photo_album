@@ -19,6 +19,9 @@ class Status():
     # running the site is closed for everybody but the one who started
     # it (the site would only wait for the albums lock otherwise)
     MAINTENANCE_TASKS = ('actualize', 'sync', 'restore', 'integrity')
+    # 8.7: background tasks that do not close the site and do not block
+    # the buttons: a task started by the user stops them first
+    BACKGROUND_TASKS = ('meta',)
 
     def __init__(s, pa):
         s.pa = pa
@@ -127,7 +130,16 @@ class Status():
                         (fileSync.get('finished') or 0) >
                         (lastSync.get('finished') or 0)):
                     lastSync = fileSync
-        busy = s.isRunning()
+        # 8.7: the background metadata fill keeps the buttons enabled:
+        # starting a task stops it (startTask). A finished or stale
+        # task from the status file is not a background task
+        running = s.isRunning()
+        background = None
+        if (running and isinstance(task, dict) and
+                task.get('state') == 'running' and
+                task.get('name') in Status.BACKGROUND_TASKS):
+            background = task
+        busy = running and background is None
         try:
             summary = s.pa.albums.summary(access=access)
         except Exception as e:
@@ -161,6 +173,7 @@ class Status():
                   'lastSync': lastSync,
                   'summary': summary,
                   'busy': busy,
+                  'background': background,
                   'disk': disk,
                   'videosTop': videosTop,
                   'heavyFolders': heavyFolders,
@@ -207,6 +220,9 @@ class Status():
                   details=details)
 
     def startTask(s, name, title, fn, user=None):
+        # 8.7: a background task (metadata fill) lets the user's task
+        # go first: it is stopped and the task starts at once
+        s.stopBackground()
         with s.lock:
             if s.isRunning():
                 raise StatusBusy("task \"%s\" is already running"
@@ -334,6 +350,39 @@ class Status():
             s._writeState()
         s.log.info("stale task %s marked as interrupted" %
                    task.get('name'))
+
+
+    def stopBackground(s, timeout=15):
+        # 8.7: stop the background task before a task of the user; the
+        # blobs it did not read are read by the new task itself
+        # (actualize reads the pending blocks, 8.7)
+        with s.lock:
+            task = s.task if isinstance(s.task, dict) else None
+            job = s.job
+            if (task is None or task.get('state') != 'running' or
+                    task.get('name') not in Status.BACKGROUND_TASKS):
+                return False
+            if job is None or task is not s.jobTask:
+                # the background task of a process that is gone (the
+                # status file kept it): it is not alive any more
+                s.markInterrupted("the task was interrupted: its "
+                                  "process is gone")
+                return True
+            task['cancelling'] = True
+        try:
+            job.stop()
+        except Exception as e:
+            s.log.err("can't stop the background task: %s" % e)
+        end = time.time() + timeout
+        while time.time() < end:
+            if job.state() not in ('running', 'paused', 'stopping'):
+                s.log.info("background task %s stopped for a new task" %
+                           task.get('name'))
+                return True
+            time.sleep(0.02)
+        s.log.err("background task %s did not stop in %d s" %
+                  (task.get('name'), timeout))
+        return True
 
 
     def maintenanceTask(s):

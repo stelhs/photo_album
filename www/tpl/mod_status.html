@@ -9,7 +9,8 @@
      w_status_archives.html, w_status_shares.html.
      Blocks:
        admin_btns    - the operation buttons: administrators only
-                       (17.9)
+                       (17.9); a background task (8.7) does not
+                       disable them, #status_bg_task tells about it
        sync_btn      - the "Synchronize" button: only for the
                        client role (in the "sync" config section)
        sync_section  - the "Last synchronisation" block: only for
@@ -39,6 +40,9 @@
         </div>
     <!-- END BLOCK: admin_btns -->
     <div class="error_msg" id="status_error"></div>
+    <!-- Background task (metadata fill, 8.7): the buttons stay
+         enabled, the line tells what is going on -->
+    <div class="empty_note" id="status_bg_task"></div>
 
     <!-- Last synchronisation: client only -->
     <!-- START BLOCK: sync_section -->

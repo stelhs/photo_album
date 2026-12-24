@@ -652,6 +652,83 @@ check('the silent external task is marked as interrupted',
       out.get('task'))
 pa.status.task = None
 
+# ----- 8.7: the background metadata fill does not block the buttons -----
+fastFillMeta = pa.albums.blobs.fillMeta
+slowState = {'active': True}
+
+
+def slowFillMeta(*args, **kwargs):
+    progress = kwargs.get('progress')
+    if slowState['active'] and progress:
+        for i in range(60):
+            progress.setMessage('Чтение метаданных: %d из 60' % i)
+            time.sleep(0.1)
+        return {'total': 60, 'read': 60, 'errors': 0, 'warnings': 0}
+    if slowState['active']:
+        time.sleep(3)
+    return fastFillMeta(*args, **kwargs)
+
+
+pa.albums.blobs.fillMeta = slowFillMeta
+try:
+    bgTask = pa.status.startTask('meta', 'Дозаполнение метаданных',
+                                 pa.status._taskMetaFill)
+    check('background metadata task is started',
+          bgTask.get('name') == 'meta' and
+          bgTask.get('state') == 'running', bgTask)
+    st, out = admin.json('GET', '/api/status')
+    check('a background task keeps the buttons enabled',
+          st == 200 and out.get('busy') is False and
+          (out.get('task') or {}).get('name') == 'meta', out.get('task'))
+    st, out = admin.json('GET', '/api/task')
+    check('a background task does not close the site',
+          st == 200 and out.get('maintenance') is False, (st, out))
+    st, out = admin.json('GET', '/api/folders')
+    check('the site works while the metadata task runs',
+          st == 200, (st, str(out)[:120]))
+    st, out = admin.json('POST', '/api/status/actualize')
+    check('a task of the user stops the background task and starts',
+          st == 200 and (out.get('task') or {}).get('name') == 'actualize'
+          and (out.get('task') or {}).get('state') == 'running',
+          (st, out.get('task')))
+    slowState['active'] = False
+    waitIdle(admin)
+    # a background task left in status.json by a process that is gone
+    # must not block the buttons either
+    with open(statePath, encoding='utf-8') as f:
+        bgFile = json.load(f)
+    bgFile['task'] = {'name': 'meta', 'title': 'Дозаполнение метаданных',
+                      'state': 'running', 'started': int(time.time()),
+                      'finished': None, 'message': 'Чтение метаданных',
+                      'current': 1, 'total': 10, 'warnings': [],
+                      'error': None, 'result': None, 'userId': None,
+                      'cancelling': False}
+    bgFile['updated'] = int(time.time())
+    with open(statePath, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(bgFile, ensure_ascii=False))
+    pa.status.task = None
+    pa.status.jobTask = None
+    pa.status.load()
+    st, out = admin.json('GET', '/api/status')
+    check('a stale background task does not disable the buttons',
+          st == 200 and out.get('busy') is False and
+          (out.get('background') or {}).get('name') == 'meta',
+          (out.get('busy'), out.get('background')))
+    st, out = admin.json('POST', '/api/status/actualize')
+    check('a task starts over a stale background task',
+          st == 200 and (out.get('task') or {}).get('name') == 'actualize',
+          (st, out))
+    slowState['active'] = False
+    waitIdle(admin)
+    st, out = admin.json('GET', '/api/status')
+    check('the user task finishes after the background one was stopped',
+          st == 200 and out.get('busy') is False and
+          (out.get('task') or {}).get('state') == 'done', out.get('task'))
+finally:
+    slowState['active'] = False
+    pa.albums.blobs.fillMeta = fastFillMeta
+    waitIdle(admin)
+
 # ----- several simultaneous sessions (login from several devices) -----
 mobile = Client()
 st, out = mobile.json('POST', '/api/login',

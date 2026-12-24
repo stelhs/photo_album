@@ -604,6 +604,24 @@ ck.check('duplicate content uses one blob and two links',
          list(blobs.physical.values()).count('%s.jpg' % manualHash) == 1)
 ck.check('actualize warns about a non-media file',
          any('ignore.txt' in w for w in warnings), warnings)
+# 17.10: the warning keeps the full path of the bad file, so the
+# status page can show it with a copy button
+badFileWarnings = [w for w in warnings if 'ignore.txt' in str(w)]
+ck.check('a warning carries the absolute path of the bad file',
+         len(badFileWarnings) == 1 and
+         getattr(badFileWarnings[0], 'path', '') ==
+         os.path.join(STORAGE, 'albums', 'ruchnaya-papka', 'ignore.txt')
+         and os.path.isabs(getattr(badFileWarnings[0], 'path', '')),
+         [getattr(w, 'path', None) for w in warnings])
+summaryWarnings = albums.summary().get('warnings') or []
+badFileRow = [w for w in summaryWarnings if 'ignore.txt' in w.get('text', '')]
+ck.check('status warnings carry the absolute path for the page',
+         len(badFileRow) == 1 and
+         badFileRow[0].get('path') == os.path.join(
+             STORAGE, 'albums', 'ruchnaya-papka', 'ignore.txt') and
+         badFileRow[0].get('level') == 'warning' and
+         badFileRow[0].get('code') == 'actualize',
+         badFileRow)
 ck.check('manual metadata is kept after actualize',
          albums.folders['ruchnaya-papka'].name() == 'Ручная папка' and
          albums.folders['ruchnaya-papka'].description() == 'из диска' and

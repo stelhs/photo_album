@@ -1,10 +1,13 @@
 <!-- ============================================================
      The "Warnings" block of the status page (ModStatus).
-     Rows come from summary.warnings: [{level, text, code}].
+     Rows come from summary.warnings: [{level, text, code, path}]
+     and are drawn by w_status_warning_row.html (17.10: the full path
+     of a bad file in a frame with a copy button).
      Blocks:
        warnings_empty - no warnings
        warnings       - the warning list; the warning subblock
-                        repeats (marks level_class, code, text)
+                        repeats (ready HTML from
+                        w_status_warning_row.html)
      Embedded into: mod_status.html (#status_warnings element).
      ============================================================ -->
 
@@ -17,7 +20,7 @@
 <!-- START BLOCK: warnings -->
     <ul class="status_warnings_list">
         <!-- START BLOCK: warning -->
-            <li class="{level_class}" data-code="{code}">{text}</li>
+            {html}
         <!-- END BLOCK: warning -->
     </ul>
 <!-- END BLOCK: warnings -->

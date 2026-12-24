@@ -355,6 +355,22 @@ class Albums():
                 return candidate
             n += 1
 
+    class Warning(str):
+        # 17.10: one actualize warning: the text stays a string (log,
+        # status.json, tests) and the absolute path of the file or the
+        # folder it is about goes with it, so the status page can show
+        # the path with a copy button
+        def __new__(cls, text, path=None):
+            item = str.__new__(cls, str(text))
+            item.path = path or ''
+            return item
+
+    @staticmethod
+    def warn(warnings, text, path=None):
+        item = Albums.Warning(text, path)
+        warnings.append(item)
+        return item
+
     def uniqueDirName(s, parentAbs, title, excludeDirName=None):
         baseName = Albums.titleToDirName(title)
         dirName = baseName
@@ -575,7 +591,9 @@ class Albums():
             if progress:
                 progress.setMessage("Сверка метаданных блобов")
                 progress.step()
-            s.blobs.resolveConflicts(warnCb=warnings.append)
+            s.blobs.resolveConflicts(
+                warnCb=lambda text, path=None: Albums.warn(
+                    warnings, text, path))
             used = {'photo': set(), 'video': set()}
             for folder in folders.values():
                 for blobName in folder.links.values():
@@ -585,9 +603,11 @@ class Albums():
             # treated as orphans
             for kind in ('photo', 'video'):
                 used[kind] |= s._keepHashes.get(kind, set())
-            s.blobs.cleanupOrphans(used['photo'], used['video'],
-                                   warnCb=warnings.append,
-                                   progress=progress)
+            s.blobs.cleanupOrphans(
+                used['photo'], used['video'],
+                warnCb=lambda text, path=None: Albums.warn(
+                    warnings, text, path),
+                progress=progress)
             # 8.7: the exif/video blocks of the blobs that have
             # none are read here, one step per blob
             if meta:
@@ -596,7 +616,9 @@ class Albums():
                     total += len(rows) - pendingMeta
                     progress.setTotal(total)
                 s.metaStats = s.blobs.fillMeta(
-                    progress=progress, warnCb=warnings.append)
+                    progress=progress,
+                    warnCb=lambda text, path=None: Albums.warn(
+                        warnings, text, path))
             if progress:
                 progress.setMessage("Пересчёт метаданных блобов")
                 progress.step()
@@ -713,7 +735,8 @@ class Albums():
         linkPath = "%s/%s" % (folderAbs, linkName)
         if os.path.lexists(linkPath):
             if warnings is not None:
-                warnings.append("файл %s уже существует" % linkPath)
+                Albums.warn(warnings, "файл %s уже существует" % linkPath,
+                            linkPath)
             return False
         return s._replaceSymlink(folderAbs, linkName, blobName, warnings)
 
@@ -736,8 +759,8 @@ class Albums():
             except OSError:
                 pass
             if warnings is not None:
-                warnings.append("can't create link %s: %s" % (
-                                linkPath, e))
+                Albums.warn(warnings, "can't create link %s: %s" % (
+                    linkPath, e), linkPath)
             return False
         return True
 
@@ -788,9 +811,9 @@ class Albums():
                     s.migration['renames'] = (
                         s.migration.get('renames', 0) + 1)
                 except OSError as e:
-                    warnings.append("не удалось переименовать папку "
-                                    "%s в %s: %s" % (
-                                        dirName, newName, e))
+                    Albums.warn(warnings, "не удалось переименовать папку "
+                                "%s в %s: %s" % (dirName, newName, e),
+                                currentAbs)
         newDirName = os.path.basename(currentAbs)
         if isRoot:
             newRel = ''
@@ -813,8 +836,8 @@ class Albums():
         try:
             entries = sorted(os.scandir(currentAbs), key=lambda e: e.name)
         except OSError as e:
-            warnings.append("не удалось прочитать папку /%s: %s" % (
-                            relPath, e))
+            Albums.warn(warnings, "не удалось прочитать папку /%s: %s" % (
+                relPath, e), currentAbs)
             return
         links = {}
         subdirs = []
@@ -822,12 +845,13 @@ class Albums():
             entryName = entry.name
             if entryName == 'metadata.json':
                 continue
-            if entryName.startswith('metadata.json.conflict'):
-                warnings.append("конфликт метаданных папки /%s: %s "
-                                "(требуется ручное решение)" % (
-                                    relPath, entryName))
-                continue
             path = "%s/%s" % (currentAbs, entryName)
+            if entryName.startswith('metadata.json.conflict'):
+                Albums.warn(warnings,
+                            "конфликт метаданных папки /%s: %s "
+                            "(требуется ручное решение)" % (
+                                relPath, entryName), path)
+                continue
             if entry.is_symlink():
                 target = s._linkTargetBlobName(currentAbs, path)
                 if target is None:
@@ -835,10 +859,10 @@ class Albums():
                         rawTarget = os.readlink(path)
                     except OSError:
                         rawTarget = ''
-                    warnings.append(
-                        "симлинк %s в папке /%s повреждён: цель «%s» "
-                        "не является файлом блоба" % (
-                            entryName, relPath, rawTarget))
+                    Albums.warn(warnings,
+                                "симлинк %s в папке /%s повреждён: "
+                                "цель «%s» не является файлом блоба" % (
+                                    entryName, relPath, rawTarget), path)
                     continue
                 blobName = target['blobName']
                 hash = blobName.split('.')[0]
@@ -846,10 +870,12 @@ class Albums():
                 exists = s.blobs.exists(hash, kind=target['kind'])
                 if target['place'] == 'ok':
                     if not exists:
-                        warnings.append(
-                            "симлинк %s в папке /%s: файл блоба %s "
-                            "отсутствует, ожидает синхронизации" % (
-                                entryName, relPath, blobName))
+                        Albums.warn(warnings,
+                                    "симлинк %s в папке /%s: файл блоба "
+                                    "%s отсутствует, ожидает "
+                                    "синхронизации" % (
+                                        entryName, relPath, blobName),
+                                    path)
                 elif exists:
                     # 4.5.3: the link points to an old place (blob/ or a
                     # directory of a wrong level) - relink it to the blob
@@ -858,9 +884,10 @@ class Albums():
                         s.migration['refs'] = (
                             s.migration.get('refs', 0) + 1)
                 else:
-                    warnings.append(
-                        "симлинк %s в папке /%s повреждён: файл блоба %s "
-                        "не найден" % (entryName, relPath, blobName))
+                    Albums.warn(warnings,
+                                "симлинк %s в папке /%s повреждён: файл "
+                                "блоба %s не найден" % (
+                                    entryName, relPath, blobName), path)
                     continue
                 links[entryName] = blobName
             elif entry.is_dir(follow_symlinks=False):
@@ -875,9 +902,11 @@ class Albums():
                                     state['entriesTotal']))
                         else:
                             progress.setMessage("Импорт %s" % entryName)
-                    result = s.blobs.importFile(path, origName=entryName,
-                                                warnCb=warnings.append,
-                                                checkLimit=True)
+                    result = s.blobs.importFile(
+                        path, origName=entryName,
+                        warnCb=lambda text, warnPath=None: Albums.warn(
+                            warnings, text, warnPath or path),
+                        checkLimit=True)
                     if result:
                         hash, blobName = result
                         linkName = Albums.uniqueLinkName(entryName, links)
@@ -885,11 +914,14 @@ class Albums():
                                             warnings):
                             links[linkName] = blobName
                     else:
-                        warnings.append("не удалось импортировать файл %s "
-                                        "в папке /%s" % (entryName, relPath))
+                        Albums.warn(warnings,
+                                    "не удалось импортировать файл %s "
+                                    "в папке /%s" % (entryName, relPath),
+                                    path)
                 elif not entryName.startswith('.'):
-                    warnings.append("файл %s в папке /%s не является фото "
-                                    "или видео" % (entryName, relPath))
+                    Albums.warn(warnings,
+                                "файл %s в папке /%s не является фото "
+                                "или видео" % (entryName, relPath), path)
             if progress:
                 progress.step()
                 if state:
@@ -923,8 +955,10 @@ class Albums():
                              'createdBy': meta.get('createdBy'),
                              'privacy': meta.get('privacy', 'public')})
             except Exception as e:
-                warnings.append("не удалось записать metadata.json в "
-                                "/%s: %s" % (relPath, e))
+                Albums.warn(warnings,
+                            "не удалось записать metadata.json в /%s: %s" % (
+                                relPath, e),
+                            "%s/metadata.json" % currentAbs)
         folder = Albums.Folder(s, newRel, meta)
         folder.links = links
         folders[newRel] = folder
@@ -1904,8 +1938,8 @@ class Albums():
                 try:
                     os.makedirs(folderAbs, exist_ok=True)
                 except OSError as e:
-                    warnings.append("can't create folder /%s: %s" % (
-                                    path, e))
+                    Albums.warn(warnings, "can't create folder /%s: %s" % (
+                        path, e), folderAbs)
                     continue
                 rows = (foldersData[path]
                         if isinstance(foldersData[path], list) else [])
@@ -1920,9 +1954,11 @@ class Albums():
                     if (not linkName or '/' in linkName or '..' in linkName or
                             not blobRow or
                             blobRow.group(2) not in mediaExts):
-                        warnings.append("пропущена неверная запись tree.json "
-                                        "в /%s: %s -> %s" % (
-                                            path, linkName, blobName))
+                        Albums.warn(warnings,
+                                    "пропущена неверная запись tree.json "
+                                    "в /%s: %s -> %s" % (
+                                        path, linkName, blobName),
+                                    folderAbs)
                         continue
                     linkPath = "%s/%s" % (folderAbs, linkName)
                     if os.path.lexists(linkPath):
@@ -1934,8 +1970,8 @@ class Albums():
                         os.symlink(target, linkPath)
                         restored += 1
                     except OSError as e:
-                        warnings.append("can't create link %s: %s" % (
-                                        linkPath, e))
+                        Albums.warn(warnings, "can't create link %s: %s" % (
+                            linkPath, e), linkPath)
                 if progress:
                     progress.step()
             if progress:
@@ -2330,8 +2366,12 @@ class Albums():
         free = s.blobs.freeSpace()
         warnings = s.statusWarnings(free, limit, videoSize)
         for text in folderWarnings[:50]:
+            # 17.10: the path of the bad file or folder is the absolute
+            # one (from the storage root), the status page shows it in
+            # a frame with a copy button
             warnings.append({'level': 'warning', 'code': 'actualize',
-                             'text': text})
+                             'text': str(text),
+                             'path': getattr(text, 'path', '') or ''})
         total = s.blobs.diskTotal()
         result = {'blobCount': photoCount + videoCount,
                 'blobSize': photoSize + videoSize,

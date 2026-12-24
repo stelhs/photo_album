@@ -371,21 +371,23 @@ while time.time() < deadline:
 check('external request flag triggers actualize',
       started and seen and not os.path.isfile(flagPath),
       (started, seen, os.path.isfile(flagPath), pa.albums.warnings))
-# the watcher can be stopped and started again (PhotoAlbum.destroy)
+# the watcher can be stopped and started again (PhotoAlbum.destroy);
+# the actualize started above has to finish first, otherwise tick()
+# sees a running task and does nothing
 pa.externalChanges.stop()
 stopped = pa.externalChanges.task is None
 pa.externalChanges.stop()
 pa.externalChanges.start()
 restarted = pa.externalChanges.task is not None
+pa.status.wait(60)
 with open(flagPath, 'w', encoding='utf-8') as f:
     f.write('1')
+tickStarted = pa.externalChanges.tick()
 check('external changes watcher can be stopped and started again',
-      stopped and restarted and pa.externalChanges.tick() and
-      not os.path.isfile(flagPath), (stopped, restarted))
-deadline = time.time() + 15
-while time.time() < deadline and pa.status.isRunning():
-    time.sleep(0.1)
-pa.status.wait(30)
+      stopped and restarted and tickStarted and
+      not os.path.isfile(flagPath),
+      (stopped, restarted, tickStarted, os.path.isfile(flagPath)))
+pa.status.wait(60)
 
 # ----- 9.x: a browser session survives a server restart -----
 adminUser = pa.users.list[0]

@@ -1,0 +1,31 @@
+<!-- ============================================================
+     One warning row of the "Warnings" block of the status page
+     (17.10): the warning text and, when the warning is about a file
+     or a folder, the full path from the storage root in a frame with
+     a copy button (the path is selected with one click too).
+     Marks: level_class, code, text.
+     Blocks:
+       warning_path - the path frame with the "Copy" button: only
+                      when the warning has a path
+     Embedded into: w_status_warnings.html (warning block).
+     ============================================================ -->
+<li class="warning_row {level_class}" data-code="{code}">
+    <div class="warning_text">{text}</div>
+    <!-- START BLOCK: warning_path -->
+        <div class="share_link_row warning_path_row">
+            <div class="share_link warning_path" id="{path_id}">{path}</div>
+            <a class="btn btn_small btn_gray share_copy_btn"
+               title="Скопировать путь"
+               onclick="ui.copyShareLink('{path_id}', this)">
+                <svg class="copy_icon" viewBox="0 0 24 24"
+                     width="16" height="16" fill="none"
+                     stroke="currentColor"
+                     stroke-width="2">
+                    <rect x="9" y="9" width="11"
+                          height="11" rx="2"/>
+                    <path d="M5 15V5a2 2 0 0 1 2-2h10"/>
+                </svg>
+            </a>
+        </div>
+    <!-- END BLOCK: warning_path -->
+</li>
