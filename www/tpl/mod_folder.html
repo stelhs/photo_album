@@ -1,49 +1,51 @@
 <!-- ============================================================
-     Страница папки (ModFolder): просмотр и редактирование папки.
-     Блоки:
-       edit_btn          - кнопка «Редактировать папку»
-       upload_btn          - кнопка «Добавить медиа» в тулбаре,
-                             правее «Назад» (режим правки)
-       archive_photo_pack  - кнопка «Запаковать фото» (есть фото)
-       archive_photo_ready - рамка готового архива: имя, размер, «✕»
-       archive_video_pack  - кнопка «Запаковать видео» (есть видео)
-       archive_video_ready - рамка готового видео-архива
-       download_subfolders - галочка «с подпапками» (для упаковки)
-       share_create      - галочка «с подпапками» и кнопка
-                           «Поделиться» (если ссылки ещё нет)
-       description       - описание папки
-       tags / tag        - теги папки
-       privacy_badge     - метка приватности (если не public)
-       hidden_warning    - в папке есть скрытое содержимое (без цифр!)
-       share_box         - блок ссылки для просмотра (подблоки ниже)
-       edit_box          - форма редактирования папки
-       folders_section   - подпапки (folder_tile повторяется)
-       selection_toolbar - панель массовых операций (режим правки)
-       photo_edit_section - отдельный раздел редактирования
-                           фотографии (адрес с photo=<hash>);
-                           подблоки photo_privacy_field и
+     The folder page (ModFolder): view and edit a folder.
+     Blocks:
+       edit_btn          - the "Edit folder" button
+       upload_btn          - the "Add media" button in the toolbar,
+                             right of "Back" (edit mode)
+       archive_frame       - the packing frame: "Pack" buttons, ready
+                             archive frames and the "with subfolders" checkbox
+       archive_photo_pack  - the "Pack photos" button (has photos)
+       archive_photo_ready - a ready archive frame: name, size, "X"
+       archive_video_pack  - the "Pack videos" button (has videos)
+       archive_video_ready - a ready video archive frame
+       download_subfolders - the "with subfolders" checkbox (packing)
+       share_create      - the "Share" frame with the "with
+                           subfolders" checkbox (when there is no link yet)
+       description       - folder description
+       tags / tag        - folder tags
+       privacy_badge     - privacy badge (when not public)
+       hidden_warning    - the folder has hidden content (no numbers!)
+       share_box         - the view link block (subblocks below)
+       edit_box          - the folder edit form
+       folders_section   - subfolders (folder_tile repeats)
+       selection_toolbar - bulk operations bar (edit mode)
+       photo_edit_section - the separate photo edit section
+                           (address with photo=<hash>);
+                           subblocks photo_privacy_field and
                            photo_privacy_option
-       photo_grid        - сетка фото (photo_row повторяется)
-       photo_edit_grid   - сетка фото в режиме правки (photo_edit_row)
-       video_grid        - сетка видео (video_row повторяется)
-       video_edit_grid   - сетка видео в режиме правки (video_edit_row)
-       no_photos         - заглушка «нет фотографий и видео»
-       no_folder         - папка не выбрана (пустой адрес)
-     HTML плиток/карточек формируется шаблонами w_photo_tile.html,
+       photo_grid        - photo grid (photo_row repeats)
+       photo_edit_grid   - photo grid in edit mode (photo_edit_row)
+       video_grid        - video grid (video_row repeats)
+       video_edit_grid   - video grid in edit mode (video_edit_row)
+       no_photos         - stub "no photos and videos"
+       no_folder         - no folder selected (empty address)
+     Tile/card HTML is made by w_photo_tile.html,
      w_photo_edit_tile.html, w_video_tile.html, w_video_edit_tile.html
-     и w_folder_tile.html.
-     Подставляется в: body.html (блок module_html).
+     and w_folder_tile.html.
+     Embedded into: body.html (module_html block).
      ============================================================ -->
 <div class="page">
-    <!-- Папка не выбрана (пустой адрес или раздел без параметров) -->
+    <!-- No folder selected (empty address or a section without params) -->
     <!-- START BLOCK: no_folder -->
         <div class="empty_note">Папка не выбрана.
             <a href="#album_tree">К списку папок</a></div>
     <!-- END BLOCK: no_folder -->
 
-    <!-- Тело страницы папки: показывается, когда папка выбрана -->
+    <!-- Folder page body: shown when a folder is selected -->
     <!-- START BLOCK: page_body -->
-    <!-- Панель инструментов -->
+    <!-- Toolbar -->
     <div class="toolbar">
         <a class="btn btn_small btn_gray" href="{back_link}">Назад</a>
         <!-- START BLOCK: upload_btn -->
@@ -55,69 +57,82 @@
             <a class="btn btn_small" href="{edit_link}">Редактировать папку</a>
         <!-- END BLOCK: edit_btn -->
         <!-- START BLOCK: share_create -->
-            <label class="check_label">
-                <input type="checkbox" id="share_subfolders" checked>
-                с подпапками</label>
-            <a class="btn btn_small btn_gray"
-               onclick="ui.pushUiEvent('shareEnable')">Поделиться</a>
+            <div class="toolbar_frame">
+                <a class="btn btn_small btn_gray"
+                   onclick="ui.pushUiEvent('shareEnable')">
+                    Поделиться</a>
+                <label class="check_label">
+                    <input type="checkbox" id="share_subfolders"
+                           checked>
+                    с подпапками</label>
+            </div>
         <!-- END BLOCK: share_create -->
     </div>
 
-    <!-- Архивы папки (14.2): пока архива нет — «Запаковать», когда
-         архив готов — «Скачать» и «✕» (удалить архив) -->
+    <!-- Folder archives (14.2): "Pack" while there is no archive,
+         a ready one - an archive frame with "X" (delete) -->
     <div class="toolbar archive_toolbar">
-        <!-- START BLOCK: archive_photo_pack -->
-            <a class="btn btn_small"
-               onclick="ui.pushUiEvent('downloadPhotos')">
-                Запаковать фото</a>
-        <!-- END BLOCK: archive_photo_pack -->
-        <!-- START BLOCK: archive_photo_ready -->
-            <div class="archive_chip">
-                <a class="archive_chip_link" href="{photo_archive_url}"
-                   title="Скачать архив фотографий">
-                    <span class="archive_chip_label">архив:</span>
-                    <span class="archive_chip_name">
-                        {photo_archive_name}</span>
-                    <span class="archive_chip_size">
-                        {photo_archive_size}</span>
-                </a>
-                <a class="archive_chip_del" title="Удалить архив"
-                   onclick="ui.pushUiEvent('archiveDelete',
-                       {kind: 'photos'})">&#10005;</a>
-            </div>
-        <!-- END BLOCK: archive_photo_ready -->
-        <!-- START BLOCK: archive_video_pack -->
-            <a class="btn btn_small"
-               onclick="ui.pushUiEvent('downloadVideos')">
-                Запаковать видео</a>
-        <!-- END BLOCK: archive_video_pack -->
-        <!-- START BLOCK: archive_video_ready -->
-            <div class="archive_chip">
-                <a class="archive_chip_link" href="{video_archive_url}"
-                   title="Скачать архив видео">
-                    <span class="archive_chip_label">архив:</span>
-                    <span class="archive_chip_name">
-                        {video_archive_name}</span>
-                    <span class="archive_chip_size">
-                        {video_archive_size}</span>
-                </a>
-                <a class="archive_chip_del" title="Удалить архив"
-                   onclick="ui.pushUiEvent('archiveDelete',
-                       {kind: 'videos'})">&#10005;</a>
-            </div>
-        <!-- END BLOCK: archive_video_ready -->
-        <!-- START BLOCK: download_subfolders -->
-            <label class="check_label">
-                <input type="checkbox" id="download_subfolders" checked>
-                с подпапками</label>
-        <!-- END BLOCK: download_subfolders -->
+        <!-- Packing frame: "Pack" buttons on top, ready archives
+             and the "with subfolders" checkbox below -->
+        <!-- START BLOCK: archive_frame -->
+        <div class="toolbar_frame">
+            <!-- START BLOCK: archive_photo_pack -->
+                <a class="btn btn_small"
+                   onclick="ui.pushUiEvent('downloadPhotos')">
+                    Запаковать фото</a>
+            <!-- END BLOCK: archive_photo_pack -->
+            <!-- START BLOCK: archive_video_pack -->
+                <a class="btn btn_small"
+                   onclick="ui.pushUiEvent('downloadVideos')">
+                    Запаковать видео</a>
+            <!-- END BLOCK: archive_video_pack -->
+            <!-- START BLOCK: archive_photo_ready -->
+                <div class="archive_chip">
+                    <a class="archive_chip_link"
+                       href="{photo_archive_url}"
+                       title="Скачать архив фотографий">
+                        <span class="archive_chip_label">архив:</span>
+                        <span class="archive_chip_name">
+                            {photo_archive_name}</span>
+                        <span class="archive_chip_size">
+                            {photo_archive_size}</span>
+                    </a>
+                    <a class="archive_chip_del" title="Удалить архив"
+                       onclick="ui.pushUiEvent('archiveDelete',
+                           {kind: 'photos'})">&#10005;</a>
+                </div>
+            <!-- END BLOCK: archive_photo_ready -->
+            <!-- START BLOCK: archive_video_ready -->
+                <div class="archive_chip">
+                    <a class="archive_chip_link"
+                       href="{video_archive_url}"
+                       title="Скачать архив видео">
+                        <span class="archive_chip_label">архив:</span>
+                        <span class="archive_chip_name">
+                            {video_archive_name}</span>
+                        <span class="archive_chip_size">
+                            {video_archive_size}</span>
+                    </a>
+                    <a class="archive_chip_del" title="Удалить архив"
+                       onclick="ui.pushUiEvent('archiveDelete',
+                           {kind: 'videos'})">&#10005;</a>
+                </div>
+            <!-- END BLOCK: archive_video_ready -->
+            <!-- START BLOCK: download_subfolders -->
+                <label class="check_label">
+                    <input type="checkbox" id="download_subfolders"
+                           checked>
+                    с подпапками</label>
+            <!-- END BLOCK: download_subfolders -->
+        </div>
+        <!-- END BLOCK: archive_frame -->
     </div>
     <div id="archive_status" style="display: none"></div>
 
-    <!-- Адресная строка (хлебные крошки): крупная для пальца -->
+    <!-- Address line (breadcrumbs): large for a finger -->
     <div class="breadcrumbs" id="breadcrumbs">{breadcrumbs_html}</div>
 
-    <!-- Заголовок папки: название, описание, теги, счётчики -->
+    <!-- Folder header: name, description, tags, counters -->
     <div class="folder_header">
         <h1>{name}</h1>
         <!-- START BLOCK: description -->
@@ -136,15 +151,15 @@
         <!-- END BLOCK: privacy_badge -->
     </div>
 
-    <!-- Предупреждение: в папке есть скрытое содержимое.
-         Количество скрытых объектов не показывается. -->
+    <!-- Warning: the folder has hidden content.
+         The number of hidden objects is never shown. -->
     <!-- START BLOCK: hidden_warning -->
         <div class="hidden_warning">В папке есть скрытое содержимое</div>
     <!-- END BLOCK: hidden_warning -->
 
-    <!-- Ссылка для просмотра папки без авторизации -->
-    <!-- Рамка ссылки: сама ссылка с кнопкой копирования и крестик
-         «закрыть доступ» внутри рамки -->
+    <!-- Folder view link without authorization -->
+    <!-- The link frame: the link with a copy button and a
+         "close access" cross inside the frame -->
     <!-- START BLOCK: share_box -->
         <div class="share_box">
             <div class="share_chip">
@@ -168,23 +183,23 @@
                         </a>
                     </div>
                     <div class="share_expired">{share_mode}</div>
-                    <!-- Ссылка без ограничения срока действия -->
+                    <!-- Link without an expiry date -->
                     <!-- START BLOCK: share_unlimited -->
                         <div class="share_expired">Срок действия
                             не ограничен</div>
                     <!-- END BLOCK: share_unlimited -->
-                    <!-- Ссылка ограничена датой -->
+                    <!-- Link limited by a date -->
                     <!-- START BLOCK: share_expired -->
                         <div class="share_expired">
                             {share_expired_text}</div>
                     <!-- END BLOCK: share_expired -->
-                    <!-- Срок действия ссылки истёк -->
+                    <!-- The link has expired -->
                     <!-- START BLOCK: share_inactive -->
                         <div class="share_expired">Срок действия
                             ссылки истёк</div>
                     <!-- END BLOCK: share_inactive -->
                 </div>
-                <!-- Кнопка закрытия доступа (для тех, кто может менять) -->
+                <!-- Close access button (for those who may modify) -->
                 <!-- START BLOCK: share_close -->
                     <a class="archive_chip_del share_chip_del"
                        title="Закрыть доступ"
@@ -195,7 +210,7 @@
         </div>
     <!-- END BLOCK: share_box -->
 
-    <!-- Форма редактирования папки (открывается по ?edit=1) -->
+    <!-- Folder edit form (opened by ?edit=1) -->
     <!-- START BLOCK: edit_box -->
         <div id="folder_edit_box">
             <div class="field">
@@ -212,7 +227,7 @@
                 <input type="text" class="input_text" id="edit_folder_tags"
                        value="{tags_text}">
             </div>
-            <!-- Выбор приватности (только для администратора) -->
+            <!-- Privacy select (administrator only) -->
             <!-- START BLOCK: privacy_field -->
                 <div class="field">
                     <label>Приватность</label>
@@ -244,7 +259,7 @@
         </div>
     <!-- END BLOCK: edit_box -->
 
-    <!-- Подпапки -->
+    <!-- Subfolders -->
     <!-- START BLOCK: folders_section -->
         <div class="section_title">Подпапки</div>
         <div class="folder_tiles">
@@ -254,7 +269,7 @@
         </div>
     <!-- END BLOCK: folders_section -->
 
-    <!-- Панель массовых операций над фотографиями (режим правки) -->
+    <!-- Bulk photo operations bar (edit mode) -->
     <!-- START BLOCK: selection_toolbar -->
         <div class="toolbar selection_toolbar">
             <a class="btn btn_small btn_gray"
@@ -272,8 +287,8 @@
         <div class="error_msg" id="selection_error"></div>
     <!-- END BLOCK: selection_toolbar -->
 
-    <!-- Отдельный раздел редактирования фотографии (photo=<hash>):
-         показывается вместо сетки плиток, как карточка пользователя -->
+    <!-- The separate photo edit section (photo=<hash>): shown
+         instead of the tile grid, like a user card -->
     <!-- START BLOCK: photo_edit_section -->
         <div class="section_title">Редактирование фотографии: {name}</div>
         <div id="photo_meta_box">
@@ -287,7 +302,7 @@
                 <input type="text" class="input_text" id="photo_meta_tags"
                        value="{tags_text}">
             </div>
-            <!-- Выбор приватности (только для администратора) -->
+            <!-- Privacy select (administrator only) -->
             <!-- START BLOCK: photo_privacy_field -->
                 <div class="field">
                     <label>Приватность</label>
@@ -312,7 +327,7 @@
         </div>
     <!-- END BLOCK: photo_edit_section -->
 
-    <!-- Сетка фотографий (режим просмотра) -->
+    <!-- Photo grid (view mode) -->
     <!-- START BLOCK: photo_grid -->
         <div class="section_title">Фотографии</div>
         <div class="photo_grid" id="photo_grid">
@@ -322,7 +337,7 @@
         </div>
     <!-- END BLOCK: photo_grid -->
 
-    <!-- Сетка видео (режим просмотра) -->
+    <!-- Video grid (view mode) -->
     <!-- START BLOCK: video_grid -->
         <div class="section_title">Видео</div>
         <div class="photo_grid video_grid" id="video_grid">
@@ -332,7 +347,7 @@
         </div>
     <!-- END BLOCK: video_grid -->
 
-    <!-- Сетка фотографий (режим правки): выбор, удаление, метаданные -->
+    <!-- Photo grid (edit mode): select, delete, metadata -->
     <!-- START BLOCK: photo_edit_grid -->
         <div class="photo_grid" id="photo_edit_grid">
             <!-- START BLOCK: photo_edit_row -->
@@ -341,7 +356,7 @@
         </div>
     <!-- END BLOCK: photo_edit_grid -->
 
-    <!-- Сетка видео (режим правки): выбор, удаление, метаданные -->
+    <!-- Video grid (edit mode): select, delete, metadata -->
     <!-- START BLOCK: video_edit_grid -->
         <div class="photo_grid video_grid" id="video_edit_grid">
             <!-- START BLOCK: video_edit_row -->
@@ -350,7 +365,7 @@
         </div>
     <!-- END BLOCK: video_edit_grid -->
 
-    <!-- Заглушка: в папке нет фотографий и видео -->
+    <!-- Stub: the folder has no photos and videos -->
     <!-- START BLOCK: no_photos -->
         <div class="empty_note">В этой папке пока нет фотографий и видео</div>
     <!-- END BLOCK: no_photos -->

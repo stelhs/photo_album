@@ -1,12 +1,12 @@
 <!-- ============================================================
-     Строка списка «Расшаренные папки» страницы статуса
-     (13.4): путь, ссылка, срок действия, режим шаринга, автор и
-     кнопка «Закрыть доступ» (администратору или автору шаринга).
-     Метки: path_text, link, expired_text, mode_text, created_text,
+     A "Shared folders" row of the status page
+     (13.4): path, link, expiry, share mode, author and
+     the "Close access" button (to the administrator or author).
+     Marks: path_text, link, expired_text, mode_text, created_text,
             author_text, path.
-     Блоки:
-       close_btn - кнопка «Закрыть доступ»
-     Подставляется в: w_status_shares.html (блок share_row).
+     Blocks:
+       close_btn - the "Close access" button
+     Embedded into: w_status_shares.html (share_row block).
      ============================================================ -->
 <div class="share_row">
     <div class="share_row_path">{path_text}</div>
@@ -15,7 +15,7 @@
     <div class="share_row_meta">Режим: {mode_text}
         &middot; срок: {expired_text} &middot; создан: {created_text}
         &middot; автор: {author_text}</div>
-    <!-- Кнопка закрытия доступа -->
+    <!-- Close access button -->
     <!-- START BLOCK: close_btn -->
         <div class="share_row_actions">
             <a class="btn btn_small btn_gray" data-path="{path}"

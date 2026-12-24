@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# Синхронизация хранилища клиента с сервером (13.7, 13.8): актуализация,
-# отправка на сервер, получение с сервера, актуализация. Работает только
-# при "role": "client" в секции "sync" конфигурации; прогресс и результат
-# пишутся в storage/.cache/status.json (и видны на странице «Статус»).
+# Sync of the client storage with the server (13.7, 13.8):
+# actualize, push, pull, actualize. Works only with "role":
+# "client" in the "sync" section of the config; progress and result
+# go to storage/.cache/status.json and are shown in "Status".
 import os
 import sys
 import time

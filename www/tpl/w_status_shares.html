@@ -1,19 +1,19 @@
 <!-- ============================================================
-     Блок «Расшаренные папки» страницы статуса (ModStatus),
-     данные - state.shares (13.4).
-     Блоки:
-       shares_empty - расшаренных папок нет
-       shares       - список; подблок share_row повторяется
-                      (готовый HTML из w_status_share_row.html)
-     Подставляется в: mod_status.html (элемент #status_shares).
+     The "Shared folders" block of the status page (ModStatus),
+     data - state.shares (13.4).
+     Blocks:
+       shares_empty - no shared folders
+       shares       - the list; the share_row subblock repeats
+                      (ready HTML from w_status_share_row.html)
+     Embedded into: mod_status.html (#status_shares element).
      ============================================================ -->
 
-<!-- Расшаренных папок нет -->
+<!-- No shared folders -->
 <!-- START BLOCK: shares_empty -->
     <div class="empty_note">Расшаренных папок нет</div>
 <!-- END BLOCK: shares_empty -->
 
-<!-- Список расшаренных папок -->
+<!-- The shared folder list -->
 <!-- START BLOCK: shares -->
     <div class="shares_list">
         <!-- START BLOCK: share_row -->

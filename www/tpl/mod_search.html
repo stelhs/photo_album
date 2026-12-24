@@ -1,21 +1,21 @@
 <!-- ============================================================
-     Страница результатов поиска (ModSearch). Поиск ищет и видео
-     (11.1); результаты: папки, фотографии, видео (11.2).
-     Блоки:
-       results          - есть результаты
-       folders_results  - секция найденных папок (folder_row повторяется)
-       photos_results   - секция найденных фотографий (photo_row повторяется)
-       videos_results   - секция найденных видео (video_row повторяется)
-       empty            - ничего не найдено (текст в {empty_text})
-     Строки списков получают готовый HTML из шаблонов
-     w_folder_card.html, w_photo_result.html и w_video_result.html.
-     Подставляется в: body.html (блок module_html).
+     The search results page (ModSearch). Search finds videos too
+     (11.1); results: folders, photos, videos (11.2).
+     Blocks:
+       results          - there are results
+       folders_results  - found folders section (folder_row repeats)
+       photos_results   - found photos section (photo_row repeats)
+       videos_results   - found videos section (video_row repeats)
+       empty            - nothing found (text in {empty_text})
+     The list rows take ready HTML from the templates
+     w_folder_card.html, w_photo_result.html and w_video_result.html.
+     Embedded into: body.html (module_html block).
      ============================================================ -->
 <div class="page">
     <div class="section_title">Результаты поиска</div>
-    <!-- Результаты поиска: папки, фотографии и видео -->
+    <!-- Search results: folders, photos and videos -->
     <!-- START BLOCK: results -->
-        <!-- Найденные папки -->
+        <!-- Found folders -->
         <!-- START BLOCK: folders_results -->
             <div class="section_title">Найденные папки</div>
             <div class="album_list">
@@ -24,7 +24,7 @@
                 <!-- END BLOCK: folder_row -->
             </div>
         <!-- END BLOCK: folders_results -->
-        <!-- Найденные фотографии -->
+        <!-- Found photos -->
         <!-- START BLOCK: photos_results -->
             <div class="section_title">Найденные фотографии</div>
             <div class="photo_grid">
@@ -33,7 +33,7 @@
                 <!-- END BLOCK: photo_row -->
             </div>
         <!-- END BLOCK: photos_results -->
-        <!-- Найденные видео -->
+        <!-- Found videos -->
         <!-- START BLOCK: videos_results -->
             <div class="section_title">Найденные видео</div>
             <div class="photo_grid video_grid">
@@ -43,7 +43,7 @@
             </div>
         <!-- END BLOCK: videos_results -->
     <!-- END BLOCK: results -->
-    <!-- Ничего не найдено -->
+    <!-- Nothing found -->
     <!-- START BLOCK: empty -->
         <div class="empty_note">{empty_text}</div>
     <!-- END BLOCK: empty -->

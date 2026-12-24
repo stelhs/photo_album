@@ -211,8 +211,8 @@ class Archives():
                     code='noFreeSpace')
         s.cleanExpired()
         if source != 'share':
-            # 14.2: для папки бывает только один фото-архив и один
-            # видео-архив: готовый или собирающийся отдаётся как есть
+            # 14.2: a folder has only one photo archive and one video
+            # archive: a ready or building one is returned as it is
             userId = user.id() if user else None
             folderPath = tree.get('path', '')
             for oldId in s._listIds():

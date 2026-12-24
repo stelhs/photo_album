@@ -1,18 +1,18 @@
 <!-- ============================================================
-     Плитка видеофайла (раздел «Альбомы», страница папки, публичная
-     страница по ссылке).
-     Клик по плитке открывает просмотрщик видео (PhotoViewer_Video.js
-     ловит клик по .video_tile по data-атрибутам).
-     Метки: hash, url, poster, poster_url, duration, duration_text,
+     A video tile (the "Albums" section, the folder page, the public
+     share page).
+     A click on the tile opens the video viewer (PhotoViewer_Video.js
+     handles clicks on .video_tile by data attributes).
+     Marks: hash, url, poster, poster_url, duration, duration_text,
             name, size_text, description, tags_text.
-     Блоки:
-       poster_img         - постер видео (если есть)
-       poster_placeholder - заглушка со значком ▶ (постера нет)
-       duration           - длительность видео
-       description        - описание видео (если задано)
-       tags               - теги видео (если заданы)
-     Подставляется в: mod_album_tree.html (блок video_tile),
-     mod_folder.html (блок video_row), share_page.html (video_tile).
+     Blocks:
+       poster_img         - the video poster (when present)
+       poster_placeholder - a stub with the play icon (no poster)
+       duration           - the video duration
+       description        - video description (when set)
+       tags               - video tags (when set)
+     Embedded into: mod_album_tree.html (video_tile block),
+     mod_folder.html (video_row block), share_page.html (video_tile).
      ============================================================ -->
 <div class="video_tile" data-hash="{hash}" data-url="{url}"
      data-poster="{poster}" data-duration="{duration}"
@@ -32,11 +32,11 @@
     </div>
     <div class="video_name">{name}</div>
     <div class="video_size">{size_text}</div>
-    <!-- Описание видео (если задано) -->
+    <!-- Video description (when set) -->
     <!-- START BLOCK: description -->
         <div class="photo_desc">{description}</div>
     <!-- END BLOCK: description -->
-    <!-- Теги видео (если заданы) -->
+    <!-- Video tags (when set) -->
     <!-- START BLOCK: tags -->
         <div class="photo_tags">{tags_text}</div>
     <!-- END BLOCK: tags -->

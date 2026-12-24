@@ -195,9 +195,9 @@ class HttpServer():
 
     def setReqHandler(s, method, url, cb, requiredFields=[], retJson=True,
                       errLog=False, streamBody=False):
-        # streamBody=True: обработчик сам читает тело запроса
-        # (readChunk), поэтому общий лимит maxBodySize на него не
-        # распространяется - свой лимит проверяет обработчик
+        # streamBody=True: the handler reads the request body itself
+        # (readChunk), so the common maxBodySize limit does not
+        # apply - the handler checks its own limit
         reqHandler = HttpServer.ReqHandler(method, url, cb, requiredFields,
                                            retJson, errLog, streamBody)
         s._reqHandlers.append(reqHandler)
@@ -1299,8 +1299,8 @@ class HttpServer():
 
 
         def streamingHandler(s, method, page):
-            # 7.4.2, 21.5.5: обработчики, читающие тело потоком (загрузка
-            # фото и видео), сами проверяют размер файла
+            # 7.4.2, 21.5.5: handlers reading the body as a stream (photo
+            # and video uploads) check the file size themselves
             for reqHandler in s._server.reqHandlers():
                 if reqHandler.streamBody and reqHandler.match(method, page):
                     return True

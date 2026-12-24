@@ -264,8 +264,8 @@ check('keep-alive 2 answers',
       d1.count(b'HTTP/1.1 200') == 1 and
       (d1 + d2).count(b'HTTP/1.1 200') == 2, (d1[:40], d2[:40]))
 
-# 11a. HTTP/1.1 keep-alive by default (RFC 7230 6.3): без заголовка
-# Connection соединение не закрывается после ответа
+# 11a. HTTP/1.1 keep-alive by default (RFC 7230 6.3): without a
+# Connection header the connection stays open after a response
 s = socket.create_connection(('127.0.0.1', PORT), timeout=5)
 s.sendall(b'GET /api/json HTTP/1.1\r\nHost: x\r\n\r\n')
 d1 = s.recv(65536)
@@ -286,13 +286,13 @@ check('keep-alive is default for HTTP/1.1',
       b'Connection: Keep-Alive' in d1 and
       (d1 + d2).count(b'HTTP/1.1 200') == 2, (d1[:80], d2[:80]))
 
-# 11b. Connection: close закрывает соединение и отвечает close
+# 11b. Connection: close closes the connection and answers close
 r = req(b'GET /api/json HTTP/1.1\r\nHost: x\r\nConnection: close'
         b'\r\n\r\n')
 check('Connection: close is honored',
       b'Connection: close' in head(r), head(r)[-60:])
 
-# 11c. gzip для больших текстовых ответов (по Accept-Encoding)
+# 11c. gzip for big text answers (by Accept-Encoding)
 r = req(b'GET /api/bigjson HTTP/1.1\r\nHost: x\r\n'
         b'Accept-Encoding: gzip\r\nConnection: close\r\n\r\n')
 h = head(r).decode('latin-1')
@@ -310,8 +310,8 @@ h = head(r).decode('latin-1')
 check('no gzip without Accept-Encoding',
       'Content-Encoding: gzip' not in h, h[-120:])
 
-# 12. maxBodySize: обычный обработчик получает 413, потоковый
-# (streamBody=True) читает тело сам и лимитом не ограничен
+# 12. maxBodySize: a regular handler gets 413, a streaming one
+# (streamBody=True) reads the body itself and has no such limit
 PORT2 = PORT + 1
 srv2 = HttpServer('127.0.0.1', PORT2, wwwDir='www',
                    maxBodySize=1000000)
@@ -381,9 +381,9 @@ check('streaming handler body over limit',
       ok and json.loads(body.decode())['total'] == len(bigBody),
       (head(r)[:80], body[:80]))
 
-# 13. Потоковое тело не копится в памяти: в bodyBytes() остаётся
-# только голова (streamHeadSize), иначе загрузка большого видео
-# становится квадратичной по времени и съедает память
+# 13. A streamed body is not kept in memory: bodyBytes() keeps
+# only the head (streamHeadSize), otherwise a big video upload
+# becomes quadratic in time and eats memory
 t0 = time.time()
 r = req2(b'POST /api/streamhead HTTP/1.1\r\nHost: x\r\n'
          b'X-Requested-With: XMLHttpRequest\r\n'

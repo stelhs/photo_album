@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-# Интеграционная проверка API медиа-хранилища (todo3): видео, квота,
-# архивы, публичные ссылки, Range-запросы, безопасность.
+# Integration test of the media storage API (todo3): video, quota,
+# archives, public links, Range requests, security.
 #
-# Запуск:  python3 tests/it_test.py
-# Тест поднимает собственный сервер в изолированной рабочей папке
-# (PA_TEST_WORK, по умолчанию /tmp/photoalbum_it_test) на порту
-# PA_TEST_PORT (18095) и не касается рабочего storage/.
+# Run:  python3 tests/it_test.py
+# The test starts its own server in an isolated working directory
+# (PA_TEST_WORK, /tmp/photoalbum_it_test by default) on port
+# PA_TEST_PORT (18095) and never touches the real storage/.
 import io
 import json
 import os
@@ -25,7 +25,7 @@ PORT = int(os.environ.get('PA_TEST_PORT', '18095'))
 
 
 def prepare():
-    # рабочая папка: симлинки на код проекта + своя конфигурация
+    # working directory: symlinks to the project code + own config
     os.makedirs(WORK, exist_ok=True)
     for name in ('lib', 'src', 'www'):
         dst = os.path.join(WORK, name)
@@ -189,8 +189,8 @@ st, out = admin.json('POST', '/api/folder/photo?name=img.png&path=alb1',
 check('photo upload', st == 200 and out.get('kind') == 'photo' and
       len(out.get('hash') or '') == 64, (st, out))
 photoHash = out.get('hash')
-# 4.4: размеры снимка считаются и при потоковой загрузке (без тела
-# в памяти) - иначе просмотрщик растягивает фото на квадрат
+# 4.4: photo sizes are computed also on a streamed upload (no
+# body in memory) - otherwise the viewer stretches the photo
 photoMedia = out.get('photo') or {}
 check('photo size after streaming upload',
       photoMedia.get('width') == 16 and photoMedia.get('height') == 16,
@@ -204,7 +204,7 @@ st, out = admin.json('POST', '/api/folder/photo?name=bad.txt&path=alb1',
 check('unsupported type', st == 415 and
       out.get('errCode') == 'unsupportedType', (st, out))
 
-# 22.12: приём большого файла не блокирует остальные запросы
+# 22.12: receiving a big file does not block other requests
 import socket
 import threading
 slow = socket.create_connection(('127.0.0.1', PORT), timeout=30)
@@ -232,7 +232,8 @@ def feedSlow():
         pass
 
 
-threading.Thread(target=feedSlow, daemon=True).start()
+from Task import Task
+Task('it_feed_slow', feedSlow).start()
 time.sleep(0.4)
 t0 = time.time()
 st, out = admin.json('GET', '/api/user')
@@ -300,6 +301,22 @@ st, hdrs, data = admin.req('GET', '/api/poster/%s' % videoHash)
 check('poster jpeg', st == 200 and
       hdrs.get('content-type') == 'image/jpeg' and data[:2] == b'\xff\xd8',
       (st, hdrs, data[:20]))
+# 4.7: posters are derived data in .cache/posters: the directory
+# may be removed, posters are recreated (on request and by Actualize)
+posterDir = pa.albums.blobs.postersDirPath()
+check('poster lives in .cache/posters',
+      posterDir == os.path.join(pa.albums.cacheDirPath(), 'posters') and
+      os.path.isfile(pa.albums.blobs.posterPath(videoHash)), posterDir)
+shutil.rmtree(posterDir, ignore_errors=True)
+st, hdrs, data = admin.req('GET', '/api/poster/%s' % videoHash)
+check('poster recreated on request',
+      st == 200 and data[:2] == b'\xff\xd8' and
+      os.path.isfile(pa.albums.blobs.posterPath(videoHash)), st)
+shutil.rmtree(posterDir, ignore_errors=True)
+res = pa.albums.ensurePosters()
+check('actualize recreates posters',
+      res.get('created', 0) >= 1 and res.get('errors', 0) == 0 and
+      os.path.isfile(pa.albums.blobs.posterPath(videoHash)), res)
 st, hdrs, data = admin.req('GET', '/api/media/%s?size=thumb' % photoHash)
 check('photo thumb', st == 200 and
       hdrs.get('content-type') in ('image/png', 'image/jpeg') and
@@ -436,8 +453,8 @@ check('share page html', st == 200 and b'<html' in data.lower()[:400],
       (st, hdrs))
 st, hdrs, data = anon.req('GET', '/api/share/%s/../../etc/passwd' % token)
 check('share traversal rejected', st in (400, 403, 404), (st, data[:100]))
-# 20.3: истёкшая ссылка: страница открывается (HTML), API отдаёт
-# причину, а в папке снова доступна кнопка «Поделиться»
+# 20.3: expired link: the page opens (HTML), the API answers
+# with the reason, and the folder offers "Share" again
 shareFolder = pa.albums.folderByPath('alb1')
 shareFolder.setShareExpired(int(time.time()) - 10)
 shareFolder.saveMeta()
@@ -506,7 +523,7 @@ st, out = admin.json('GET', '/api/folder?path=alb1')
 check('photo removed from folder',
       len(out.get('folder', {}).get('photos', [])) == 0, out)
 
-# ----- несколько одновременных сессий (вход с разных устройств) -----
+# ----- several simultaneous sessions (login from several devices) -----
 mobile = Client()
 st, out = mobile.json('POST', '/api/login',
                       {'login': 'admin', 'password': 'admin'})
@@ -518,14 +535,14 @@ check('second device has own auth code',
 st, out = admin.json('GET', '/api/user')
 check('first device still logged in after second login', st == 200 and
       out.get('userInfo', {}).get('login') == 'admin', (st, out))
-# загрузка видео со второго устройства не выкидывает первое
+# a video upload from the second device does not drop the first
 st, out = mobile.json('POST', '/api/folder/photo?name=clip2.mp4&path=alb1',
                       CLIP, headers={'Content-Type': 'video/mp4'})
 check('upload from second device', st == 200 and
       out.get('kind') == 'video', (st, out))
 st, out = admin.json('GET', '/api/user')
 check('first device alive after upload from second', st == 200, (st, out))
-# выход на втором устройстве завершает только его сессию
+# logout on the second device finishes only its own session
 st, hdrs, data = mobile.req('GET', '/api/logout')
 check('logout second device', st == 200, (st, hdrs))
 st, out = mobile.json('GET', '/api/user')

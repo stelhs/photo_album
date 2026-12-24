@@ -1,27 +1,27 @@
 <!-- ============================================================
-     Элементы просмотрщика медиафайлов (PhotoViewer.js и
-     PhotoViewer_Video.js): иконки кнопок панели, подпись под
-     файлом и разметка просмотрщика видео.
-     Блоки:
-       download_icon - иконка кнопки «Скачать»
-       share_icon    - иконка кнопки «Поделиться»
-       caption       - подпись под фото; подблоки:
-         caption_text - «Имя — описание» (переносы строк сохраняются)
-         caption_tags - теги фотографии
-       video_viewer  - разметка просмотрщика видео (10.10):
-         video      - элемент <video controls playsinline>
-         error_text - текст ошибки воспроизведения (10.9)
-         error_download_btn - кнопка «Скачать» в сообщении об ошибке
-         download_btn - кнопка «Скачать» на панели
-         share_btn  - кнопка «Поделиться» на панели
-         nav_left   - стрелка «предыдущее видео»
-         nav_right  - стрелка «следующее видео»
-         duration   - длительность видео в подписи
-     Подставляется в: PhotoViewer.js (панель и подпись PhotoSwipe),
-     PhotoViewer_Video.js (просмотрщик видео).
+     Media viewer parts (PhotoViewer.js and PhotoViewer_Video.js):
+     panel button icons, the caption under a file and the video
+     viewer markup.
+     Blocks:
+       download_icon - the "Download" button icon
+       share_icon    - the "Share" button icon
+       caption       - the caption under a photo; subblocks:
+         caption_text - "Name - description" (line breaks kept)
+         caption_tags - photo tags
+       video_viewer  - the video viewer markup (10.10):
+         video      - the <video controls playsinline> element
+         error_text - playback error text (10.9)
+         error_download_btn - the "Download" button in the error message
+         download_btn - the "Download" button in the bar
+         share_btn  - the "Share" button in the bar
+         nav_left   - the "previous video" arrow
+         nav_right  - the "next video" arrow
+         duration   - the video duration in the caption
+     Embedded into: PhotoViewer.js (PhotoSwipe bar and caption),
+     PhotoViewer_Video.js (the video viewer).
      ============================================================ -->
 
-<!-- Иконка кнопки «Скачать» -->
+<!-- The "Download" button icon -->
 <!-- START BLOCK: download_icon -->
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
          fill="none" stroke="currentColor" stroke-width="2"
@@ -32,7 +32,7 @@
     </svg>
 <!-- END BLOCK: download_icon -->
 
-<!-- Иконка кнопки «Поделиться» -->
+<!-- The "Share" button icon -->
 <!-- START BLOCK: share_icon -->
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
          fill="none" stroke="currentColor" stroke-width="2"
@@ -44,7 +44,7 @@
     </svg>
 <!-- END BLOCK: share_icon -->
 
-<!-- Подпись под фотографией: название — описание, ниже теги -->
+<!-- The caption under a photo: name - description, tags below -->
 <!-- START BLOCK: caption -->
     <!-- START BLOCK: caption_text -->
         <span class="pswp__caption_text">{caption}</span>
@@ -54,8 +54,8 @@
     <!-- END BLOCK: caption_tags -->
 <!-- END BLOCK: caption -->
 
-<!-- Просмотрщик видео (10.3-10.10): затемнение, плеер, подпись,
-     стрелки листания, кнопки «Скачать» и «Поделиться» -->
+<!-- The video viewer (10.3-10.10): shading, player, caption,
+     navigation arrows, "Download" and "Share" buttons -->
 <!-- START BLOCK: video_viewer -->
 <div class="video_viewer" id="video_viewer">
     <a class="video_viewer_close" id="video_viewer_close"
@@ -105,7 +105,7 @@
             <!-- END BLOCK: share_btn -->
         </div>
     </div>
-    <!-- Подсказка для большого файла (10.7.3) -->
+    <!-- The hint for a big file (10.7.3) -->
     <div class="video_viewer_note" id="video_viewer_note"
          style="display: none">
         Файл слишком большой для отправки через меню «Поделиться» -

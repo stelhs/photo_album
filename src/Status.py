@@ -2,6 +2,7 @@ import os
 import json
 import time
 import threading
+from Task import Task
 from Exceptions import *
 from common import *
 from Archives import Archives
@@ -22,7 +23,7 @@ class Status():
         s.lock = threading.RLock()
         s.task = None
         s.lastSync = None
-        s.thread = None
+        s.job = None
         s.lastWrite = 0
         s.archives = Archives(pa)
         s.archives.startCleaner()
@@ -69,7 +70,9 @@ class Status():
     def isRunning(s):
         with s.lock:
             if s.task and s.task.get('state') == 'running':
-                if s.thread is not None and s.thread.is_alive():
+                job = s.job
+                if job is not None and job.state() in ('running',
+                                                       'paused'):
                     return True
         fileData = s._readStateFile()
         if isinstance(fileData, dict):
@@ -162,7 +165,7 @@ class Status():
         return result
 
     def _taskReset(s, task, total=None):
-        # Новая фаза задачи: счётчики начинаются заново
+        # New task phase: the counters start from zero
         with s.lock:
             task['current'] = 0
             task['total'] = total
@@ -210,10 +213,28 @@ class Status():
             s.lastWrite = 0
             s._writeState()
             s.auditLog(user, 'taskStart', {'name': name, 'title': title})
-            thread = threading.Thread(target=s._run, args=(task, fn, user),
-                                      name="status_%s" % name, daemon=True)
-            s.thread = thread
-            thread.start()
+            # every status task is a Task: visible in Task.listTasks,
+            # it can be stopped and removed like any other task
+            jobName = "status_%s" % name
+            old = Task.taskByName(jobName)
+            if old is not None:
+                try:
+                    old.remove()
+                except Task.Err:
+                    pass
+
+            def do():
+                s._run(task, fn, user)
+
+            try:
+                job = Task(jobName, do, autoremove=True)
+            except Task.AlreadyExistErr:
+                with s.lock:
+                    s.task = None
+                raise StatusBusy("task \"%s\" is already running"
+                                  % title)
+            s.job = job
+            job.start()
             return dict(task)
 
     def _run(s, task, fn, user=None):
@@ -251,14 +272,24 @@ class Status():
         warnings = s.pa.albums.actualize(progress)
         for warning in warnings:
             progress.addWarning(warning)
+        # 4.7: video posters are derived data in .cache/posters, so they
+        # are made here: calling ffmpeg for every video is not fast
+        posters = {'total': 0, 'created': 0, 'errors': 0, 'skipped': 0}
+        try:
+            progress.reset()
+            posters = s.pa.albums.ensurePosters(progress)
+        except Exception as e:
+            s.log.err("posters error: %s" % e)
         progress.setMessage("Актуализация завершена: папок %d, "
-                            "предупреждений %d" % (
-                                len(s.pa.albums.folders), len(warnings)))
+                            "постеров создано %d, предупреждений %d" % (
+                                len(s.pa.albums.folders),
+                                posters.get('created', 0), len(warnings)))
         return {'folders': len(s.pa.albums.folders),
                 'blobs': (len(s.pa.albums.blobs.physical) +
                           len(s.pa.albums.blobs.physicalVideo)),
                 'photos': len(s.pa.albums.blobs.physical),
                 'videos': len(s.pa.albums.blobs.physicalVideo),
+                'posters': posters,
                 'warnings': len(warnings)}
 
     def startRestore(s, user=None):
@@ -275,7 +306,7 @@ class Status():
         return result
 
     def startIntegrity(s, user=None):
-        # 22.10.2: "Проверить архив" task
+        # 22.10.2: "Check archive" task
         return s.startTask('integrity', 'Проверить архив',
                            s._taskIntegrity, user=user)
 
@@ -288,7 +319,7 @@ class Status():
         return result
 
     def syncInfo(s):
-        # 13.8: роль (server/client) и настройки синхронизации
+        # 13.8: role (server/client) and sync settings
         from Sync import Sync
         try:
             return Sync(s.pa).info()

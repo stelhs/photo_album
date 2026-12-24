@@ -74,7 +74,8 @@ class Task():
 
 
     def sendMessage(s, msg=""):
-        s._msgQueue.append(msg)
+        with s._msgQueueLock:
+            s._msgQueue.append(msg)
         s._ev.set()
 
 
@@ -114,9 +115,11 @@ class Task():
             if s.state() != "stopped":
                 return
             s.log.debug("start")
+            # the state is set before the thread starts: a short task
+            # could finish first and its 'stopped' would be overwritten
+            s.setState("running")
             t = threading.Thread(target=s.thread, daemon=True, args=(s._name, ))
             t.start()
-            s.setState("running")
 
 
     def setFn(s, cb, args=None):
@@ -154,7 +157,8 @@ class Task():
             s.setState("stopped")
             if s.isRemoving() or s.autoremove:
                 with Task.listTasksLock:
-                    Task.listTasks.remove(s)
+                    if s in Task.listTasks:
+                        Task.listTasks.remove(s)
                 s.setState("removed")
                 s.log.debug("removed by flag")
 
@@ -194,7 +198,8 @@ class Task():
         with s._apiLock:
             if s.state() == "stopped":
                 with Task.listTasksLock:
-                    Task.listTasks.remove(s)
+                    if s in Task.listTasks:
+                        Task.listTasks.remove(s)
                 s.setState("removed")
                 s.log.debug("removed immediately")
                 return
@@ -259,8 +264,13 @@ class Task():
                         t.setFreezed()
                         if t.exitCb:
                             t.exitCb()
-                        ot.log.info("task %d:%s is freezed" % (t.id(), t.name()))
-                        ot.telegram.send("task %d:%s is freezed. Task stopped." % (t.id(), t.name()))
+                        ot.log.info("task %d:%s is freezed" % (
+                            t.id(), t.name()))
+                        telegram = getattr(ot, 'telegram', None)
+                        if telegram:
+                            telegram.send(
+                                "task %d:%s is freezed. Task stopped." % (
+                                    t.id(), t.name()))
 
 
     @staticmethod
@@ -316,6 +326,10 @@ class Task():
 
             while(task.state() == "paused"):
                 time.sleep(1/10)
+                if task.state() == "stopping":
+                    task.log.debug("caught state stopping in sleep()")
+                    task._inSleep = None
+                    raise Task.StopException
 
             if t >= 100:
                 time.sleep(1/10)

@@ -443,8 +443,8 @@ class UiHttpHandlers():
 
 
     def logout(s, args, conn):
-        # завершаем только эту сессию: остальные устройства остаются
-        # авторизованными
+        # only this session is finished: other devices stay
+        # authorized
         user = s.userByConn(conn)
         try:
             authCode = conn.cookie("authCode")
@@ -1264,7 +1264,7 @@ class UiHttpHandlers():
 
 
     def statusIntegrity(s, args, conn):
-        # 22.10.2: "Проверить архив" - the administrator only
+        # 22.10.2: "Check archive" task - the administrator only
         user, access = s.userAccess(conn)
         s.adminOnly(user)
         try:

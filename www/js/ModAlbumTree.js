@@ -39,9 +39,9 @@ export class ModAlbumTree extends ModuleBase {
 
         if (folder['canCreate'])
             tpl.assign('create_btn')
-        // 20.3: ссылка живёт ограниченное время (shareLifetime).
-        // Отозванная или истёкшая ссылка не показывается - вместо
-        // неё снова кнопка «Поделиться» (создаст новую ссылку)
+        // 20.3: a link lives a limited time (shareLifetime). A revoked
+        // or expired link is not shown - the "Share" button appears
+        // again instead (it will create a new link)
         const shareActive = !!folder['shareToken'] &&
             !!folder['shareActive']
         if (this.path && folder['canModify']) {
@@ -57,7 +57,7 @@ export class ModAlbumTree extends ModuleBase {
             tpl.assign('hidden_warning')
         tpl.assign('share_box')
 
-        // 14.2.4: архивы папки - «Запаковать» или «Скачать» + «✕»
+        // 14.2.4: folder archives - "Pack" or a ready archive frame
         const archives = await this.loadArchives()
         this.archives = assignArchiveButtons(
             tpl, archives, this.path,
@@ -106,8 +106,8 @@ export class ModAlbumTree extends ModuleBase {
         return result
     }
 
-    // Счётчики папки (9.1.5): «N фото · M видео · K подпапок» и
-    // суммарный размер видео (6.7.2)
+    // Folder counters (9.1.5): "N photos · M videos · K subfolders"
+    // and the total video size (6.7.2)
     folderMeta(row) {
         let meta = sprintf('%d фото', row['photoCount'])
         if (row['videoCount'])
@@ -220,7 +220,7 @@ export class ModAlbumTree extends ModuleBase {
         }
     }
 
-    // 14.2.4: архивы текущей папки (один фото- и один видео-архив)
+    // 14.2.4: archives of the current folder (one photo and one video)
     async loadArchives() {
         try {
             const resp = await this.ui.requestGet('/api/archives')
@@ -230,7 +230,7 @@ export class ModAlbumTree extends ModuleBase {
         }
     }
 
-    // Прогресс уже собирающегося архива после перерисовки страницы
+    // Progress of an archive already being built after a page re-render
     attachArchive(boxEl, row) {
         if (!this.archiveBox)
             this.archiveBox = new ArchiveBox(boxEl, {
@@ -313,7 +313,7 @@ export class ModAlbumTree extends ModuleBase {
             window.location.hash = link
     }
 
-    // 14.2: экспорт текущей папки в ZIP через /api/archive
+    // 14.2: export the current folder to ZIP through /api/archive
     downloadArchive(kind) {
         const subfoldersEl = $$('download_subfolders')
         const subfolders = subfoldersEl ? !!subfoldersEl.checked : true
@@ -333,13 +333,13 @@ export class ModAlbumTree extends ModuleBase {
         return this.downloadArchive('videos')
     }
 
-    // Архив готов, отменён или удалён - перерисовать страницу,
-    // чтобы тулбар показал «Скачать» + «✕» или снова «Запаковать»
+    // The archive is ready, cancelled or deleted - re-render the page so
+    // the toolbar shows the archive frame or "Pack" again
     async onArchiveFinished() {
         await this.ui.render()
     }
 
-    // Крестик рядом с «Скачать»: удалить готовый архив
+    // The "X" next to the archive frame: delete the ready archive
     async onArchiveDelete(evData={}) {
         const kind = evData['kind'] || 'photos'
         const row = (this.archives || {})[kind]
@@ -361,8 +361,8 @@ export class ModAlbumTree extends ModuleBase {
         await this.ui.render()
     }
 
-    // 20.2.1, 20.3: «Поделиться» текущей папки (кнопка в тулбаре
-    // рядом с «Удалить» и «Изменить»)
+    // 20.2.1, 20.3: share the current folder (the button in the toolbar
+    // next to "Delete" and "Edit")
     async onFolderShare(evData={}) {
         const path = evData['path'] || this.path || ''
         if (!path)
@@ -380,8 +380,8 @@ export class ModAlbumTree extends ModuleBase {
             this.errorShow(err.message || err)
             return
         }
-        // После включения ссылки страница перерисовывается: блок
-        // ссылки и кнопка «Поделиться» приходят из шаблона
+        // After the link is enabled the page is re-rendered: the share
+        // block and the "Share" button come from the template
         await this.ui.render()
     }
 
@@ -406,7 +406,7 @@ export class ModAlbumTree extends ModuleBase {
             box.style.display = 'block'
     }
 
-    // 20.2.2, 20.1.3: закрытие доступа по ссылке
+    // 20.2.2, 20.1.3: close the access by link
     async onFolderShareClose() {
         if (!this.sharePath)
             return

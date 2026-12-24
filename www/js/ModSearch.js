@@ -112,8 +112,8 @@ export class ModSearch extends ModuleBase {
         return tpl.result()
     }
 
-    // 11.2, 11.3: плитка найденного видео открывает папку в
-    // просмотрщике видео на этом файле
+    // 11.2, 11.3: a found video tile opens the folder in the video
+    // viewer on that file
     videoResultHtml(row) {
         const desc = row['description'] ? row['description'] : ''
         const tagsText = (row['tags'] || []).map(t => '#' + t).join(' ')

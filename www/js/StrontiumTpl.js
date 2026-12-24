@@ -4,9 +4,9 @@ export class StrontiumTpl {
     constructor(srcContent="", defMarks={}) {
         this.resultContent = '';
         this.defMarks = defMarks;
-        // Метки, заданные ранее в этом же шаблоне: они действуют и
-        // внутри блоков, назначаемых позже (иначе метка внутри блока
-        // молча осталась бы пустой, например data-path="{path}")
+        // Marks given earlier in the same template also apply inside
+        // blocks assigned later (otherwise a mark inside a block would
+        // silently stay empty, for example data-path="{path}")
         this.marks = {...defMarks};
         this.open(srcContent)
     }

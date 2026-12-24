@@ -171,8 +171,8 @@ class Users():
 
 
     def userByAuthCode(s, authCode):
-        # у пользователя может быть несколько сессий (вход с разных
-        # устройств) - ищем код среди всех его сессий
+        # a user may have several sessions (logged in from different
+        # devices) - search the code among all of them
         if not authCode:
             raise UserNotAuthorized("User authCode incorrect")
         for user in s.enabledUsers():

@@ -90,9 +90,9 @@ class UiShareHandlers():
         try:
             s.folderByToken(token, conn)
         except HttpHandlerError:
-            # 12.2: ссылку могли отозвать или срок её действия истёк -
-            # страница откроется и покажет причину, а не сырой JSON
-            # (noteFail уже записал отказ и задержал ответ)
+            # 12.2: the link may be revoked or expired - the page opens
+            # and explains the reason instead of a raw JSON answer
+            # (noteFail has already logged the failure and delayed)
             pass
         shareFile = "%s/share.html" % s.conf.photoalbum['web_www']
         if not os.path.isfile(shareFile):
@@ -262,7 +262,7 @@ class UiShareHandlers():
 
 
     def archiveDelete(s, args, conn):
-        # 20.5.3: отмена сборки или удаление готового архива ссылки
+        # 20.5.3: cancelling a build or deleting a ready share archive
         root = s.folderByToken(args['shareToken'], conn)
         id = str(args.get('id', ''))
         archives = s.pa.status.archives

@@ -1607,3 +1607,356 @@
 - `git commit -q -F /tmp/pa8/commit_msg.txt` -> коммит `42b9cf9` «add
   video, archives, storage quotas, sync roles and a faster HTTP server»;
   после коммита `git status --short` -> только `?? .kodik/`.
+
+## 2026-12-23 — диагностика лагов видео в Telegram/YouTube (система, вне проекта)
+
+Запрос: определить причину сильных тормозов видео в Telegram и периодических
+в YouTube, предложить план починки до начала правок.
+
+- `lspci -nnk` -> Intel Skylake GT2 HD Graphics 520 (`i915`), Ubuntu 20.04.6,
+  X11 (Xorg 1.20.13), ядро 5.4.0-193-generic.
+- `glxinfo -B` -> `OpenGL renderer: llvmpipe`, `Accelerated: no` — весь GL в
+  системе программный.
+- `/var/log/Xorg.0.log` -> `modeset(0): Option "AccelMethod" "sna"` и
+  `modeset(0): glamor disabled`, `ShadowFB enabled`, `AIGLX: Screen 0 is not
+  DRI2 capable`; модуль `intel` не загружается (`xserver-xorg-video-intel`
+  не установлен).
+- Причина: `/usr/share/X11/xorg.conf.d/20-intel.conf` (от 23.10.2019) с
+  `Driver "intel"` и `Option "AccelMethod" "sna"`; modesetting читает
+  `AccelMethod sna` и отключает glamor.
+- `vainfo` -> `vaGetDriverNames() failed with unknown libva error`;
+  `LIBVA_DRIVER_NAME=i965 vainfo` -> init failed (i965_drv_video.so 2.4.0,
+  `DRM_IOCTL_I915_GEM_APERTURE failed: Bad file descriptor`);
+  `LIBVA_DRIVER_NAME=iHD vainfo` -> OK: iHD 20.1.1, H264/HEVC/VP8/MPEG2/VC1/
+  JPEG VLD, VP9 отсутствует. В системе смесь libva: libva2 2.23.0 (PPA
+  savoury1/ffmpeg4) и старые libva1* 1.7.1-0intel1 (2016).
+- `/proc/5666/maps` (Telegram) -> загружен `swrast_dri.so`;
+  `/proc/5415/maps` (Chrome GPU) -> `libvk_swiftshader.so`, запуск с
+  `--use-angle=swiftshader-webgl`. Load average 5.6, GPU-процесс Chrome 47% CPU.
+- Вывод: первопричина — отключённый glamor/llvmpipe; вторично — не работает
+  автоопределение VA-API (сломанный i965) и нет VP9 в iHD 20.1.1.
+- Правки не вносились (пользователь просил сначала предложить план).
+
+
+
+## 2026-12-23 — постеры в .cache, рамки в тулбаре, крошки, окно загрузки, опыты с синхронизацией
+
+Запрос: (1) папка постеров — такой же временный кэш, как `.cache`, лежит в
+`.cache/posters`, ключ `postersDir` убрать, постеры создаются заново, тяжёлую
+генерацию повесить на «Актуализировать»; (2) актуализировать README и
+написать инструкцию по установке и разворачиванию; (3) «Поделиться» с
+галочкой «с подпапками» и «Запаковать фото/видео» с галочкой — в отдельные
+рамки; (4) в корне хлебные крошки «Альбомы / /» — оставить один слэш;
+(5) окно загрузки — модальное, поверх сайта, список файлов с размерами,
+процентами и крестиком у каждого файла, общая «Отмена», окно не закрывается
+само, кнопка «Закрыть», пока окно открыто — сайтом пользоваться нельзя.
+Плюс ответить на 5 вопросов о синхронизации (проверить опытами, клиент на
+соседнем ПК оставить работающим).
+
+### Правки
+
+- Постеры: `Albums.postersDirPath()` -> `<storage>/.cache/posters`;
+  `ensureDirs()` больше не создаёт каталог постеров (он появляется при
+  первой же генерации); `Albums.ensurePosters(progress)` — проходит по
+  `blobs.physicalVideo`, делает отсутствующие постеры через `ensurePoster`,
+  с прогрессом «Постеры видео: N из M»; без `ffmpeg` возвращает
+  `skipped` (не ошибка); вызывается из `Status._taskActualize` после
+  `actualize` и попадает в результат задачи (`posters`); в сообщении итога
+  «постеров создано N». `Albums.migrateLegacyPosters()` при старте
+  переносит старый `storage/posters/*` в `.cache/posters` и удаляет пустой
+  старый каталог. `Sync.PUSH_EXCLUDES` удалён (`.cache` и так исключён).
+  `configs/photoalbum.conf`: ключ `postersDir` убран, комментарии про
+  `.cache/posters` и про `maxUploadSize` (не ограничивает фото и видео).
+- Крошки: `Albums.rootDict()` отдаёт `breadcrumbs: []` (было
+  `[{'name': '/', 'path': ''}]`), а `breadcrumbsHtml()` в `common.js` и
+  `Share.js` дополнительно отбрасывают пустые имена и «/».
+- Рамки: `mod_album_tree.html` — блок `share_btn` обёрнут в
+  `.toolbar_frame`, блоки архива — в новый внешний блок `archive_frame`
+  (сначала `archive_photo_pack`, `archive_video_pack`, затем рамки готовых
+  архивов и `download_subfolders`); `mod_folder.html` — так же для
+  `share_create` и `archive_frame`; `share_page.html` — рамка вокруг
+  «Скачать фото/видео» и галочки. `Archives_UI.assignArchiveButtons()`:
+  сначала `tpl.assign('archive_frame')` (если есть что показать), затем
+  вложенные блоки (вложенные блоки вне назначенной рамки не рендерятся).
+  CSS: `.toolbar_frame` (рамка-группа, колонка, галочка без отступа).
+- Загрузка: `w_upload_panel.html` переписан под модальное окно
+  (заголовок, `upload_total`, полоса, `upload_rows`, `upload_footer`,
+  ошибка, кнопки), новый шаблон `w_upload_row.html` (имя, размер,
+  состояние, крестик отмены файла); `Uploader.js` переписан: строки
+  состояния (`wait`/`upload`/`done`/`error`/`cancelled`), проценты и
+  скорость по каждому файлу, общая полоса и строка «Загружено X из Y (N%) ·
+  скорость · осталось ~M:SS», `cancelFile(i)` (крестик у файла — обрывается
+  только он, остальные продолжают), `cancel()` (общая отмена), итог не
+  пропадает сам — кнопка «Закрыть», переход в папку только после неё;
+  `Ui.uploadPhoto()` передаёт в `onProgress` ещё `loaded`/`total`. CSS:
+  `.upload_overlay` (затемнение на весь экран), `.upload_box`,
+  `.upload_row*`, `.upload_footer`.
+- `tests/it_test.py`: +3 проверки постеров (каталог в `.cache/posters`,
+  постер пересоздаётся по запросу после удаления каталога, `ensurePosters`
+  восстанавливает постер) — 84 проверки.
+- `README.md`: новый раздел «Установка и разворачивание» (пакеты,
+  настройка, первый запуск, systemd unit, обновление, второй экземпляр),
+  постеры в `.cache/posters`, ключ `postersDir` убран из таблиц, описание
+  модального окна загрузки, рамок в тулбаре, актуализация постеров, раздел
+  «Как идёт синхронизация» дополнен актуализацией перед передачей,
+  удалениями и конфликтами, числа проверок (84/48/31).
+
+### Проверки
+
+- `python3 -u tests/it_test.py` -> `checks: 84, failed: 0`;
+  `tests/http_test.py` -> 48 ok, `FAILS: []`; `tests/reliability_test.py` ->
+  31, 0. Шаблоны: 38 файлов, 0 ошибок блоков, 0 неизвестных меток.
+  Импорт JS (`$KODIK_NODE`) — только `window is not defined`.
+- Браузер: корень `#album_tree` — крошки «Альбомы» (без «/ /»), папка qa —
+  «Альбомы / qa»; рамки «Поделиться + с подпапками» и «Запаковать фото /
+  видео + с подпапками» видны (скриншот); загрузка 3 файлов через «+Медиа»
+  — модальное окно с затемнением, список (имя, размер, проценты/статус),
+  общая полоса, итог внизу «доступно для видео: 20.0 ГБ · Загружено 3 из 3
+  файлов (16.8 МБ)», кнопка «Закрыть», после неё переход в
+  `#folder?path=qa/23-12-2026-21-31&edit=1`; отмена отдельного файла
+  (крестик у второго файла, пока грузился первый) — «отменён», первый
+  «готово»; общая «Отмена» — все файлы «отменён», окно осталось,
+  «Загружено 0 из 3 файлов (0 Б) · отменено: 3», «Закрыть» ничего не
+  открывает.
+- Постеры: после удаления `.cache/posters` на клиенте «Актуализировать» ->
+  «Постеры видео: 0 из 1», «постеров создано 1».
+
+### Опыты по синхронизации (стенд: сервер здесь, клиент на соседе)
+
+Стенд оставлен работающим (пользователь просил не останавливать клиента):
+- сервер: эта машина, `http://192.168.20.102:18095` (`127.0.0.1:18095`),
+  рабочая папка `/tmp/pa_qa_server`, роль `server`, storage
+  `/tmp/pa_qa_server/storage`, логин admin/admin;
+- клиент: сосед, `http://192.168.20.106:18096`, папка
+  `/home/mkurochkin/photo_album_client`, роль `client`, `host
+  192.168.20.102`, `user stelhs`, `storagePath /tmp/pa_qa_server/storage`;
+  SSH с соседа на эту машину по ключу работает (`ssh -o BatchMode=yes
+  stelhs@192.168.20.102`).
+- Содержимое: папка `qa` (фото alpha/beta/delta/gamma, видео clip.mp4,
+  local_clip.mp4) и `copied_album` (photo1.jpg, sub/photo2.jpg).
+
+Опыты:
+1. На клиенте в `storage/albums/qa` положены обычные файлы `gamma.jpg`,
+   `delta.jpg`, `local_clip.mp4` -> «Актуализировать» (импорт: 4 фото,
+   1 видео, постер создан 1) -> «Синхронизировать»: «отправлено 4 файлов
+   (14994)»; на сервере появились блобы и симлинки, после «Актуализировать»
+   сервер видит `delta.jpg`, `gamma.jpg`, `local_clip.mp4` (на сервере
+   `photos: 4, videos: 1`).
+2. На клиенте скопирована целая папка `copied_album` с подкаталогом `sub`
+   (photo1.jpg, sub/photo2.jpg, sub/video2.mp4) обычными файлами, и сразу
+   (без «Актуализировать») запущена «Синхронизировать»: синхронизация сама
+   сделала актуализацию и отправила 6 файлов; на сервере после
+   «Актуализировать» видны `copied_album` и `copied_album/sub` с файлами.
+3. На клиенте удалены `qa/gamma.jpg` и папка `copied_album/sub` ->
+   «Синхронизировать»: «получено 6 файлов, отправлено 0, удалено
+   локально 0» — всё вернулось с сервера, на сервере ничего не удалилось.
+   Обратно: удаление `copied_album/sub/video2.mp4` на сервере ->
+   «Актуализировать» сервера -> синхронизация клиента: «удалено локально
+   1», файл исчез на клиенте.
+4. Конфликт: `qa/delta.jpg` заменён на клиенте (зелёная картинка,
+   актуализировано -> блоб `95941310…`) и одновременно на сервере (красная,
+   актуализировано -> блоб `61325cef…`). Синхронизация: «отправлено 2
+   файлов» (зелёный блоб и его json), «получено 3 файлов» (серверный
+   симлинк delta.jpg, красный блоб и json). Итог: на клиенте delta.jpg
+   смотрит на красный блоб, зелёного блоба на клиенте нет (удалён
+   актуализацией как сирота); на сервере зелёный блоб лежал сиротой и был
+   удалён при следующей «Актуализировать». `.cache/conflicts` пуст,
+   `lastSync.conflicts: []` — конфликт молча решается в пользу сервера,
+   локальная правка теряется.
+5. `maxUploadSize` = 40 МБ: загрузка видео 50 МБ на сервер -> 200 OK за
+   2.3 с (лимит на видео не действует; тело читается потоково одним
+   POST-запросом). Комментарий в `configs/photoalbum.conf` уточнён.
+   Тестовый файл 50 МБ удалён через `DELETE /api/media/<hash>?confirm=1`.
+- После опытов большие тестовые файлы (180 МБ) с сервера и клиента
+  удалены, стенд синхронизирован (по 250 КБ).
+
+
+## 2026-12-23 — сервер сам подхватывает файлы, отправленные клиентом
+
+Пользователь: на клиенте создал папку `22222`, загрузил туда фото, нажал
+«Синхронизировать» — на клиенте папка есть, а на сервере не появилась.
+
+### Что оказалось
+
+- Синхронизация сработала: на диске сервера
+  `/tmp/pa_qa_server/storage/albums/22222/` лежали `1.jpg` (симлинк на блоб
+  `dd7c4145…`) и `metadata.json` (время 22:05), т.е. push прошёл.
+- Но сервер держит структуру папок в памяти и видит изменения только после
+  «Актуализировать»: `GET /api/folders` сервера отдавал только
+  `copied_album` и `qa` — папки `22222` в интерфейсе не было. Раньше это
+  было задокументировано («после отправки нажать Актуализировать»), но
+  пользователь ждёт, что папка появится сама.
+
+### Правки
+
+- новый `src/ExternalChanges.py` (класс `ExternalChanges`): фоновый поток
+  (daemon) раз в 2 секунды смотрит файл-запрос
+  `<storage>/.cache/actualize.request`; если он есть и сервер не занят
+  другой задачей — удаляет файл и запускает `status.startActualize()`
+  («Актуализировать» видно в «Текущей операции» и в логе:
+  «external changes: storage changed from outside, starting actualize»);
+  если задача идёт — файл остаётся до следующего тика;
+- `src/PhotoAlbum.py`: `s.externalChanges = ExternalChanges(s)`,
+  `s.externalChanges.start()` (работает и без UI, `startUi=False`),
+  `destroy()` — `stop()`;
+- `src/Sync.py`: новый `notifyServer(conf)` — после фазы отправки, если
+  ушёл хотя бы один файл, кладёт через rsync (тем же ssh) файл
+  `<storagePath>/.cache/actualize.request` на сервер (локальная копия
+  файла в `.cache` клиента сразу удаляется); ошибка уведомления не ломает
+  синхронизацию, только пишется в лог;
+- `tests/reliability_test.py`: +1 проверка (32) — создать папку с фото на
+  диске, положить файл-запрос, `pa.externalChanges.tick()` -> задача
+  актуализации запущена, папка появляется в `pa.albums.folders`, файл-запрос
+  удалён;
+- `README.md`: раздел «Как идёт синхронизация» — сервер подхватывает
+  отправленное сам (файл-запрос раз в 2 с), «Актуализировать» на сервере
+  нужна только для изменений на его диске мимо программы;
+  `ExternalChanges.py` в структуре; число проверок надёжности 32.
+
+### Проверки
+
+- `python3 -u tests/it_test.py` -> 84, 0; `tests/http_test.py` -> 48 ok,
+  `FAILS: []`; `tests/reliability_test.py` -> 32, 0; шаблоны — 38 файлов,
+  0 ошибок, 0 неизвестных меток.
+- Стенд (сервер 192.168.20.102:18095 и клиент 192.168.20.106:18096) —
+  обновлён код и оба перезапущены (клиент оставлен работающим).
+  Сценарий пользователя целиком через API: на клиенте создана папка
+  `check_auto`, загружено фото, запущена синхронизация («отправлено 3
+  файлов») -> сервер увидел `check_auto` через 0.5 с сам, без нажатия
+  «Актуализировать» (`/api/folders` сервера: `22222`, `check_auto`,
+  `copied_album`, `copied_album/sub`, `qa`). Тестовая папка `check_auto`
+  затем удалена на сервере, клиент синхронизирован (удалено локально 5) —
+  на стенде остались `22222` (папка пользователя), `copied_album`, `qa`.
+
+
+## 2026-12-23 — только Task вместо threading.Thread, комментарии на английском
+
+Запрос: не использовать `threading.Thread` — для потоков есть своя
+библиотека `Task` (все треды видны, их можно останавливать и
+контролировать); заменить везде; ошибки в `Task` исправить, функционал
+сохранить; комментарии в коде перевести на английский и добавить правило в
+`AGENTS.md`.
+
+### Потоки: только Task
+
+- Найдены все создания потоков (`grep -rn "threading.Thread"`):
+  `src/Status.py` (задачи статуса), `src/ExternalChanges.py` (мой новый
+  наблюдатель), `tests/it_test.py` (поток-кормилец медленной загрузки).
+  Внутри самого `lib/Task.py` `threading.Thread` — его реализация.
+- `src/Status.py`: задача статуса теперь `Task("status_<name>", do,
+  autoremove=True)`; `s.thread` заменён на `s.job`, `isRunning()` смотрит
+  `job.state() in ('running', 'paused')`; перед созданием удаляется
+  одноимённая старая задача (если осталась); занятое имя ->
+  `StatusBusy`.
+- `src/ExternalChanges.py` переписан: `Task.setPeriodic('external_changes',
+  2000, s.tickSafe)` вместо `threading.Event`/`threading.Thread`; `stop()`
+  — `task.remove()`. Задача видна как `periodic_task_external_changes`.
+- `tests/it_test.py`: `Task('it_feed_slow', feedSlow).start()` вместо
+  `threading.Thread(...).start()`.
+- `lib/Task.py` (функционал сохранён, исправлены ошибки):
+  - `start()`: состояние `running` ставится ДО запуска потока (иначе
+    короткая задача успевала выставиться в `stopped`, а потом `start()`
+    перезаписывал его на `running`);
+  - `sendMessage()` пишет очередь под `_msgQueueLock`;
+  - `remove()` и удаление в `thread()` не падают, если задачи уже нет в
+    `Task.listTasks`;
+  - `Task.sleep()` в состоянии `paused` проверяет `stopping` и бросает
+    `Task.StopException` (раньше `remove()` такой задачи падал по
+    таймауту 3 с);
+  - `doObserveTasks()` не падает без `telegram` (проверка `getattr`).
+- Проверено отдельным процессом: `periodic_task_external_changes` видна в
+  `Task.listTasks`, `task.remove()` останавливает её за 0.10 с и убирает из
+  списка; `status_actualize` создаётся как `Task`, после `done` уходит из
+  списка (`autoremove`).
+
+### Комментарии на английском
+
+- `AGENTS.md`: новый раздел «Комментарии в коде» — все комментарии в коде
+  на английском (Python, JS, шаблоны, конфиги, тесты), тексты интерфейса
+  остаются на русском.
+- Переведены все русские комментарии: `src/*.py`, `lib/*.py`,
+  `tools/sync_cli.py`, `tests/*.py` (144 строки), `www/js/*.js`
+  (181 строка), `www/tpl/*.html` (468 уникальных строк комментариев в
+  шапках и внутри разметки), русские комментарии секции `sync` в
+  `configs/photoalbum.conf`. Тексты интерфейса (русские подписи в шаблонах
+  и JS) не менялись.
+- По пути нашлась и исправлена ошибка перевода: в `www/js/Archives_UI.js`
+  строка комментария с переносом осталась без `//` (`automatically.`) —
+  JS-модули не разбирались; после исправления все `www/js/*.js`
+  импортируются (`window is not defined` = синтаксис верный).
+- Проверка: в `www/js/*.js`, `src/*.py`, `lib/*.py`, `tests/*.py`,
+  `tools/*.py`, `www/tpl/*.html`, `configs/photoalbum.conf` не осталось
+  комментариев с кириллицей (кроме `README.md`, `AGENTS.md`,
+  `reliability.md`, `todo*.txt`, `agent_log.md` — документация).
+### Проверки
+
+- `python3 -u tests/it_test.py` -> 84, 0; `tests/http_test.py` -> 48 ok,
+  `FAILS: []`; `tests/reliability_test.py` -> 32, 0; шаблоны — 38 файлов,
+  0 ошибок блоков, 0 неизвестных меток; новые комментарии — в пределах
+  80 символов.
+- Стенд (сервер 192.168.20.102:18095, клиент 192.168.20.106:18096)
+  обновлён и перезапущен: в логах `Task.printList()` —
+  `main`, `periodic_task_archives_clean`, `periodic_task_external_changes`,
+  `http_server_...` на обеих машинах. Сценарий «папка на клиенте ->
+  синхронизировать -> сервер увидел сам» проверен ещё раз (`check_auto3`:
+  сервер увидел через 2.0 с), тестовая папка удалена; на стенде —
+  `22222`, `copied_album`, `copied_album/sub`, `qa`. Страницы `#album_tree`
+  и `#status` в браузере открываются (шаблоны после перевода комментариев
+  целы).
+- `README.md`: раздел «Фоновые задачи (lib/Task.py)» — какие задачи есть,
+  что исправлено в `Task`, правило про язык комментариев.
+
+
+## 2026-12-24 — разбор кнопок «Восстановить ссылки» и «Проверить архив»
+
+Вопрос пользователя: что делают кнопки «Восстановить ссылки» и
+«Проверить архив», и путь вызовов от JS-колбэка до HTTP-хэндлера.
+Код не менялся, только чтение и демонстрация на стенде.
+
+- Прочитано: `www/tpl/mod_status.html` (кнопки `status_restore`,
+  `status_integrity`), `www/js/ModStatus.js` (`uiEventHandler`,
+  `onRunRestore`, `onRunIntegrity`, `runOperation`), `www/js/Ui.js`
+  (`pushUiEvent`, `requestPost`, `request`), `lib/HttpServer.py`
+  (`setReqHandler`, `ReqHandler`, `Connection`), `src/Ui_HttpHandlers.py`
+  (`statusRestore`, `statusIntegrity`, `adminOnly`), `src/Status.py`
+  (`startRestore`, `_taskRestore`, `startIntegrity`, `_taskIntegrity`,
+  `startTask`, `_run`), `src/Albums.py` (`restoreLinks`, `checkIntegrity`,
+  `actualize`), `src/Albums_Blobs.py` (`verifyBlob`, `quarantineBlob`),
+  `src/Albums_Tree.py` (`load`).
+- Демонстрация на стенде (сервер 18095):
+  - `POST /api/status/restore` -> «Восстановление завершено: создано
+    ссылок 0» (всё было на месте);
+  - удалил симлинк `albums/qa/gamma.jpg`, снова restore -> «создано
+    ссылок 1», симлинк вернулся на блоб `54b5f8f1…` (из `tree.json`);
+  - `POST /api/status/integrity` -> «Проверка завершена: проверено 8,
+    проблем 0», результат `{'checked': 8, 'problemsCount': 0,
+    'quarantined': 0}`.
+- Демонстрация карантина на копии хранилища (`/tmp/pa_integ_probe`, порт
+  18098): дописал байт в `blob_photo/54b5f8f1….jpg`, `checkIntegrity()` ->
+  «size 8231 does not match metadata (8230)», 1 проблема, 1 в карантин,
+  файл из `blob_photo` исчез, лежит в `storage/.cache/quarantine/`.
+  Временная папка пробы удалена.
+
+
+## 2026-12-24 — коммит всех изменений с прошлого коммита
+
+Запрос: сделать коммит с английским сообщением о том, что изменилось по
+отношению к предыдущему коммиту.
+
+- `git log --oneline -3` -> предыдущий коммит `b2eb426` («add video,
+  archives, storage quotas, sync roles and a faster HTTP server»);
+  `git status --short` -> 70 изменённых файлов и 2 новых
+  (`src/ExternalChanges.py`, `www/tpl/w_upload_row.html`).
+- Состав, как и в прошлый раз: всё, кроме `.kodik/`
+  (`git add -A -- . ':(exclude).kodik'` -> в индексе 72 файла, `.kodik`
+  не попал).
+- Сообщение коммита (`/tmp/pa8/commit_msg2.txt`) — на английском, в стиле
+  предыдущего: вступление и разделы Storage and posters; Server picks up
+  changes made from the outside; Background jobs only through lib/Task;
+  Frontend: upload dialog; Frontend: toolbar frames and breadcrumbs; Code
+  comments in English; Tests.
+- `git commit -q -F /tmp/pa8/commit_msg2.txt` -> коммит `defa46b` «move
+  posters into the cache, rebuild the upload dialog, run every background
+  job as a Task and switch code comments to English», 72 files changed,
+  2296 insertions(+), 1109 deletions(-). После коммита `git status --short`
+  -> только `?? .kodik/`.

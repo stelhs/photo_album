@@ -2,12 +2,12 @@ import PhotoSwipeLightbox from '../vendor/photoswipe/photoswipe-lightbox.esm.js'
 import PhotoSwipe from '../vendor/photoswipe/photoswipe.esm.js'
 
 
-// PhotoSwipe берёт размеры из layout viewport
-// (document.documentElement.clientWidth и window.innerHeight). Но телефон
-// может показывать страницу в масштабе: режим
-// «Версия для ПК» или приближение двумя пальцами. Тогда видимая область — это
-// visual viewport, а не layout viewport: слайды разъезжаются, листание не
-// работает. Поэтому просмотрщик подгоняется под visual viewport.
+// PhotoSwipe takes its sizes from the layout viewport
+// (document.documentElement.clientWidth and window.innerHeight). A
+// phone may zoom the page: the "Desktop site" mode or a pinch
+// zoom. Then the visible area is the visual viewport, not the
+// layout viewport: slides fall apart and swiping does not work.
+// That is why the viewer is fitted to the visual viewport.
 function visualRect() {
     const vv = window.visualViewport
     if (!vv)
@@ -28,15 +28,15 @@ function applyViewport(pswp) {
         el.style.width = rect.width + 'px'
         el.style.height = rect.height + 'px'
     }
-    // координаты указателя (pageX/pageY) отсчитываются от layout viewport
+    // pointer coordinates (pageX/pageY) count from the layout viewport
     pswp.setScrollOffset(window.pageXOffset + rect.left,
                          window.pageYOffset + rect.top)
 }
 
 
-// gallery — элемент с ссылками a.photo_link, onRegister(lightbox, pswp) —
-// необязательный обработчик uiRegister (кнопки и т.п.)
-// provider — ui или страница Share: поставщик шаблонов (tplOpen)
+// gallery - the element with a.photo_link links, onRegister(lightbox, pswp) -
+// an optional uiRegister handler (buttons and so on)
+// provider - ui or the Share page: the template supplier (tplOpen)
 export function lightboxOpen(gallery, onRegister=null) {
     if (!gallery)
         return null
@@ -44,10 +44,10 @@ export function lightboxOpen(gallery, onRegister=null) {
         gallery: gallery,
         children: 'a.photo_link',
         pswpModule: PhotoSwipe,
-        // Палец по фону (там, где нет фотографии) закрывает просмотрщик.
-        // По умолчанию на мобильном тап по фону только переключал
-        // панели управления. Тап по самой фотографии по-прежнему
-        // показывает/скрывает панели.
+        // A tap on the background (where there is no photo) closes the viewer.
+        // By default a mobile tap on the background only toggled the
+        // control bars. A tap on the photo itself still shows and hides
+        // the bars.
         tapAction: function (point, originalEvent) {
             const pswp = this
             const target = originalEvent ? originalEvent.target : null
@@ -70,11 +70,11 @@ export function lightboxOpen(gallery, onRegister=null) {
         }
     })
 
-    // Описание и имя фотографии берутся из data-атрибутов ссылки
+    // The description and the photo name come from the link data
     lightbox.addFilter('domItemData', (itemData, element, linkEl) => {
-        // Если размеров снимка нет (data-pswp-width/height пустые),
-        // берём пропорции миниатюры: иначе PhotoSwipe растянет
-        // фотографию на квадрат 1200x1200
+        // When the photo sizes are missing (data-pswp-width/height empty),
+        // take the thumbnail proportions: otherwise PhotoSwipe stretches
+        // the photo into a 1200x1200 square
         if (!itemData.width || !itemData.height) {
             const img = linkEl ? linkEl.querySelector('img') : null
             if (img && img.naturalWidth && img.naturalHeight) {
@@ -99,7 +99,7 @@ export function lightboxOpen(gallery, onRegister=null) {
         const onViewportChange = () => {
             if (!pswp.isOpen)
                 return
-            // размеры пересчитываются в updateSize, после него — позиция
+            // sizes are recalculated in updateSize, the position follows it
             pswp.updateSize(true)
             applyViewport(pswp)
         }
@@ -147,8 +147,8 @@ function slideName(data) {
 }
 
 
-// Подпись «Имя — описание» (14.3): имя — название фото, описание — из
-// метаданных; теги в подпись не входят.
+// Caption "Name - description" (14.3): name is the photo title,
+// description comes from metadata; tags are not included.
 function slideCaption(data) {
     const name = slideName(data)
     const desc = String(data.caption || '').trim()
@@ -165,8 +165,8 @@ function safeFileName(text) {
 }
 
 
-// Осмысленное имя файла: «Имя — описание» с исходным расширением,
-// обрезанное до 120 символов.
+// A readable file name: "Name - description" with the original
+// extension, cut to 120 characters.
 function slideFileName(data) {
     const name = slideName(data)
     const desc = String(data.caption || '').trim()
@@ -183,7 +183,7 @@ function slideFileName(data) {
 }
 
 
-// Подпись под фотографией (описание из album.json)
+// The caption under the photo (description from album.json)
 export function registerCaption(lightbox, pswp, provider) {
     pswp.ui.registerElement({
         name: 'caption',
@@ -220,7 +220,7 @@ export function registerCaption(lightbox, pswp, provider) {
 }
 
 
-// Кнопка «Скачать» (иконка) в панели просмотрщика
+// The "Download" button (icon) in the viewer bar
 export function registerDownloadButton(lightbox, pswp, provider) {
     pswp.ui.registerElement({
         name: 'download-button',
@@ -243,11 +243,11 @@ export function registerDownloadButton(lightbox, pswp, provider) {
 }
 
 
-// Кнопка «Поделиться»: передаёт саму фотографию (файл), а не ссылку.
-// На Android, если сайт открыт по HTTPS, открывается системное меню
-// «Поделиться» (Telegram, мессенджеры и т.п.) с вложенным изображением;
-// иначе изображение копируется в буфер обмена (если браузер умеет),
-// иначе просто скачивается файл.
+// The "Share" button sends the photo itself (the file), not a link.
+// On Android, when the site is open over HTTPS, the system share
+// menu opens (Telegram, messengers, etc.) with the image attached;
+// otherwise the image is copied to the clipboard (if supported),
+// otherwise the file is downloaded.
 export function registerShareButton(lightbox, pswp, provider) {
     pswp.ui.registerElement({
         name: 'share-button',
@@ -269,7 +269,7 @@ export function registerShareButton(lightbox, pswp, provider) {
 }
 
 
-// Вся интерактивная часть просмотрщика: подпись, «Поделиться», «Скачать»
+// The whole interactive part of the viewer: caption, Share, Download
 export function registerViewerUi(lightbox, pswp, provider) {
     registerCaption(lightbox, pswp, provider)
     registerShareButton(lightbox, pswp, provider)
@@ -277,7 +277,7 @@ export function registerViewerUi(lightbox, pswp, provider) {
 }
 
 
-// Всплывающее уведомление просмотрщика (стили в ui.css: .photo_notify)
+// The viewer popup notification (styles in ui.css: .photo_notify)
 export function notify(text) {
     let box = document.getElementById('photo_notify')
     if (!box) {
@@ -359,7 +359,7 @@ async function shareCurrentPhoto(pswp) {
     const type = blob.type || data.type || 'image/jpeg'
     const file = new File([blob], name, {type: type})
 
-    // 1. Системное меню «Поделиться» (Android: Telegram, мессенджеры...)
+    // 1. The system share menu (Android: Telegram, messengers...)
     if (navigator.canShare && navigator.canShare({files: [file]})) {
         try {
             await navigator.share({files: [file], title: title,
@@ -371,7 +371,7 @@ async function shareCurrentPhoto(pswp) {
         }
     }
 
-    // 2. Буфер обмена: копируем саму картинку (нужен HTTPS/localhost)
+    // 2. Clipboard: copy the image itself (needs HTTPS/localhost)
     if (navigator.clipboard && navigator.clipboard.write &&
             window.ClipboardItem) {
         try {
@@ -382,12 +382,12 @@ async function shareCurrentPhoto(pswp) {
             notify('Фотография скопирована в буфер обмена')
             return
         } catch (err) {
-            // идём к запасному варианту
+            // fall back to the next variant
         }
     }
 
-    // 3. Запасной вариант: скачать файл (на Android — в «Загрузки»,
-    // оттуда можно поделиться через любое приложение)
+    // 3. Fallback: download the file (on Android into "Downloads",
+    // from where it can be shared through any application)
     downloadBlob(blob, name)
     notify('Файл сохранён в «Загрузки» — поделиться можно из галереи')
 }

@@ -8,6 +8,7 @@ from Users import Users
 from Albums import Albums
 from Audit import Audit
 from Status import Status
+from ExternalChanges import ExternalChanges
 from Ui import Ui
 from Exceptions import *
 
@@ -34,6 +35,10 @@ class PhotoAlbum():
                         details=migration)
             s.log.info("storage migrated: %s" % migration)
         s.status = Status(s)
+        # 13.9: the server picks up changes made from the outside
+        # (for example, after a client synchronisation)
+        s.externalChanges = ExternalChanges(s)
+        s.externalChanges.start()
         s.ui = Ui(s) if startUi else None
 
 
@@ -47,5 +52,7 @@ class PhotoAlbum():
 
     def destroy(s):
         print("destroy\n")
+        if getattr(s, 'externalChanges', None):
+            s.externalChanges.stop()
         if s.ui:
             s.ui.httpServer.destroy()

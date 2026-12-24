@@ -47,7 +47,7 @@ export class ModFolder extends ModuleBase {
         const folder = resp['folder']
         this.folder = folder
         this.editMode = args['edit'] == '1' && !!folder['canModify']
-        // Отдельный раздел редактирования фотографии: photo=<hash>
+        // A separate photo edit section: photo=<hash>
         this.photoEditHash = this.editMode ? (args['photo'] || '') : ''
         this.pathPick = folder['parentPath'] || ''
         const displayNames = (folder['displayPath'] || '').split(' / ')
@@ -83,21 +83,21 @@ export class ModFolder extends ModuleBase {
             'breadcrumbs_html': breadcrumbsHtml(this.ui, folder),
             'meta': escapeHtml(meta)})
 
-        // Карточка фотографии открывается отдельным разделом вместо
-        // сетки плиток (как карточка пользователя в ModUsers)
+        // The photo card opens as a separate section instead of the tile
+        // grid (like the user card in ModUsers)
         if (this.photoEditHash && await this.assignPhotoEdit(tpl))
             return tpl.result()
 
         if (!this.editMode && folder['canModify']) {
             tpl.assign('edit_btn', {'edit_link': escapeHtml(editLink)})
-            // 20.3: истёкшую ссылку тоже можно включить заново -
-            // кнопка «Поделиться» есть, пока нет действующей ссылки
+            // 20.3: an expired link can be enabled again - the "Share"
+            // button is shown while there is no active link
             if (!folder['shareActive'] &&
                     folder['privacy'] != 'superPrivate')
                 tpl.assign('share_create')
         }
-        // Кнопка «Добавить медиа» - правее «Назад», только в режиме
-        // редактирования папки (в просмотре есть «+Медиа» в шапке)
+        // The "Add media" button is right of "Back" and only in the folder
+        // edit mode (the view mode has "+Media" in the top bar)
         if (this.editMode && folder['canUpload'])
             tpl.assign('upload_btn')
         if (folder['description']) {
@@ -141,7 +141,7 @@ export class ModFolder extends ModuleBase {
             }
         }
 
-        // 14.2.4: архивы папки - «Запаковать» или «Скачать» + «✕»
+        // 14.2.4: folder archives - "Pack" or a ready archive frame
         const archives = await this.loadArchives()
         this.archives = assignArchiveButtons(
             tpl, archives, this.path,
@@ -289,7 +289,7 @@ export class ModFolder extends ModuleBase {
         return tpl.result()
     }
 
-    // Плитка видео в режиме правки (9.2.2): сведения о файле
+    // Video tile in edit mode (9.2.2): file details
     videoEditTileHtml(video) {
         const desc = video['description'] ? video['description'] : ''
         const tagsText = (video['tags'] || []).map(t => '#' + t).join(' ')
@@ -329,7 +329,7 @@ export class ModFolder extends ModuleBase {
         }
     }
 
-    // Плитки видео и клик по ним (раздел 10)
+    // Video tiles and clicks on them (section 10)
     initVideos(videos, openVideoHash=null, shareMaxSize=0) {
         this.stopVideos()
         const grid = $$('video_grid')
@@ -346,7 +346,7 @@ export class ModFolder extends ModuleBase {
         }
     }
 
-    // 14.2.4: архивы текущей папки (один фото- и один видео-архив)
+    // 14.2.4: archives of the current folder (one photo and one video)
     async loadArchives() {
         try {
             const resp = await this.ui.requestGet('/api/archives')
@@ -356,7 +356,7 @@ export class ModFolder extends ModuleBase {
         }
     }
 
-    // Прогресс уже собирающегося архива после перерисовки страницы
+    // Progress of an archive already being built after a page re-render
     attachArchive(boxEl, row) {
         if (!this.archiveBox)
             this.archiveBox = new ArchiveBox(boxEl, {
@@ -365,7 +365,7 @@ export class ModFolder extends ModuleBase {
         this.archiveBox.attach(row['id'], row['name'], row['kind'])
     }
 
-    // 14.2: экспорт папки в ZIP через /api/archive
+    // 14.2: export the folder to ZIP through /api/archive
     downloadArchive(kind) {
         const subfoldersEl = $$('download_subfolders')
         const subfolders = subfoldersEl ? !!subfoldersEl.checked : true
@@ -385,12 +385,12 @@ export class ModFolder extends ModuleBase {
         return this.downloadArchive('videos')
     }
 
-    // Архив готов, отменён или удалён - перерисовать страницу
+    // The archive is ready, cancelled or deleted - re-render the page
     async onArchiveFinished() {
         await this.ui.render()
     }
 
-    // Крестик рядом с «Скачать»: удалить готовый архив
+    // The "X" next to the archive frame: delete the ready archive
     async onArchiveDelete(evData={}) {
         const kind = evData['kind'] || 'photos'
         const row = (this.archives || {})[kind]
@@ -737,8 +737,8 @@ export class ModFolder extends ModuleBase {
         }
     }
 
-    // Карандаш на плитке в режиме правки: открывает отдельный раздел
-    // редактирования фотографии
+    // The pencil on a tile in edit mode opens the separate photo
+    // edit section
     onPhotoMetaShow(evData) {
         const hash = evData['hash'] || ''
         if (!hash)
@@ -750,7 +750,7 @@ export class ModFolder extends ModuleBase {
         window.location.hash = link
     }
 
-    // Карточка фотографии: разметка формы вместо сетки плиток
+    // Photo card: the form markup instead of the tile grid
     async assignPhotoEdit(tpl) {
         const photos = this.folder ? (this.folder['photos'] || []) : []
         const photo = photos.find(p => p['hash'] == this.photoEditHash)
@@ -780,7 +780,7 @@ export class ModFolder extends ModuleBase {
         return true
     }
 
-    // HTML списка папок, в которых встречается фотография
+    // HTML of the list of folders holding the photo
     async photoFoldersHtml(hash) {
         const tpl = this.ui.tplOpen('w_photo_folders.html')
         tpl.assign(null)
@@ -808,7 +808,7 @@ export class ModFolder extends ModuleBase {
         return tpl.result()
     }
 
-    // Возврат из карточки фотографии к списку плиток
+    // Return from the photo card to the tile list
     photoEditBack() {
         const link = mklink('folder', {'path': this.path, 'edit': '1'})
         this.photoEditHash = ''
@@ -850,7 +850,7 @@ export class ModFolder extends ModuleBase {
             }
             return
         }
-        // После сохранения - обратно к списку плиток фотографий
+        // After saving - back to the photo tile list
         this.photoEditBack()
     }
 

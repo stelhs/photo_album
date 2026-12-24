@@ -1,46 +1,48 @@
 <!-- ============================================================
-     Страница раздела «Альбомы» (ModAlbumTree): список подпапок,
-     фотографий и видео текущего уровня.
-     Порядок: адресная строка (хлебные крошки) → папки, фото, видео →
-     кнопки управления и архивы.
-     Блоки:
-       create_btn          - кнопка «Создать папку» (есть право создания)
-       delete_btn          - кнопка «Удалить» (для вложенных папок)
-       edit_btn            - ссылка «Редактировать»
-       share_btn           - кнопка «Поделиться» и галочка
-                             «с подпапками» для текущей папки
-       hidden_warning      - в уровне есть скрытое содержимое (без цифр!)
-       share_box           - ссылка для просмотра папки-подпапки,
-                             открытая кнопкой «Поделиться»
-       archive_photo_pack  - кнопка «Запаковать фото» (архива ещё нет,
-                             в папке есть фото)
-       archive_photo_ready - рамка готового архива: имя, размер, «✕»
-       archive_video_pack  - кнопка «Запаковать видео»
-       archive_video_ready - рамка готового видео-архива
-       download_subfolders - галочка «с подпапками» (для упаковки)
-       folders_section     - секция подпапок, блок folder_row повторяется
-       photos_section      - секция фотографий, блок photo_row повторяется
-       videos_section      - секция видео, блок video_row повторяется
-       empty_folder        - заглушка «в папке пока нет медиафайлов»
-       empty_root          - заглушка для пустого корня
-     Блоки folder_row / photo_row / video_row получают готовый HTML
-     карточки (см. шаблоны w_folder_card.html, w_photo_tile.html и
+     The "Albums" section page (ModAlbumTree): subfolders,
+     photos and videos of the current level.
+     Order: the address line (breadcrumbs) -> folders, photos, videos ->
+     the action buttons and the archives.
+     Blocks:
+       create_btn          - the "New folder" button (when allowed)
+       delete_btn          - the "Delete" button (for nested folders)
+       edit_btn            - the "Edit" link
+       share_btn           - the "Share" frame with the "with
+                             subfolders" checkbox for the current folder
+       hidden_warning      - the level has hidden content (no numbers!)
+       share_box           - the view link of the folder, opened
+                             by the "Share" button
+       archive_frame       - the packing frame: "Pack" buttons, ready
+                             archive frames and the "with subfolders" checkbox
+       archive_photo_pack  - the "Pack photos" button (no archive yet,
+                             the folder has photos)
+       archive_photo_ready - a ready archive frame: name, size, "X"
+       archive_video_pack  - the "Pack videos" button
+       archive_video_ready - a ready video archive frame
+       download_subfolders - the "with subfolders" checkbox (packing)
+       folders_section     - subfolders section, folder_row repeats
+       photos_section      - photos section, photo_row repeats
+       videos_section      - videos section, video_row repeats
+       empty_folder        - stub "the folder has no media yet"
+       empty_root          - stub for an empty root
+     Blocks folder_row / photo_row / video_row take ready HTML
+     of a card (see w_folder_card.html, w_photo_tile.html and
      w_video_tile.html).
-     Подставляется в: body.html (блок module_html).
+     Embedded into: body.html (module_html block).
      ============================================================ -->
 <div class="page">
-    <!-- Адресная строка (хлебные крошки): крупная, чтобы по ней было
-         удобно попадать пальцем с телефона -->
+    <!-- Address line (breadcrumbs): large enough to hit it with a
+         finger from a phone -->
     <div class="breadcrumbs" id="breadcrumbs">{breadcrumbs_html}</div>
     <div class="error_msg" id="album_tree_error"></div>
 
-    <!-- Предупреждение: в уровне есть скрытое содержимое.
-         Количество скрытых объектов не показывается. -->
+    <!-- Warning: the level has hidden content.
+         The number of hidden objects is never shown. -->
     <!-- START BLOCK: hidden_warning -->
         <div class="hidden_warning">В этом уровне есть скрытое содержимое</div>
     <!-- END BLOCK: hidden_warning -->
 
-    <!-- Подпапки -->
+    <!-- Subfolders -->
     <!-- START BLOCK: folders_section -->
         <div class="section_title">Папки</div>
         <div class="album_list" id="folder_list">
@@ -50,7 +52,7 @@
         </div>
     <!-- END BLOCK: folders_section -->
 
-    <!-- Фотографии -->
+    <!-- Photos -->
     <!-- START BLOCK: photos_section -->
         <div class="section_title">Фотографии</div>
         <div class="photo_grid" id="photo_grid">
@@ -60,7 +62,7 @@
         </div>
     <!-- END BLOCK: photos_section -->
 
-    <!-- Видео -->
+    <!-- Videos -->
     <!-- START BLOCK: videos_section -->
         <div class="section_title">Видео</div>
         <div class="photo_grid video_grid" id="video_grid">
@@ -70,19 +72,19 @@
         </div>
     <!-- END BLOCK: videos_section -->
 
-    <!-- Заглушка: в папке пока нет содержимого -->
+    <!-- Stub: the folder has no content yet -->
     <!-- START BLOCK: empty_folder -->
         <div class="empty_note">В этой папке пока нет
             фотографий, видео и подпапок</div>
     <!-- END BLOCK: empty_folder -->
 
-    <!-- Заглушка: корневой уровень пуст -->
+    <!-- Stub: the root level is empty -->
     <!-- START BLOCK: empty_root -->
         <div class="empty_note">Папок пока нет. Нажмите «+Медиа» в шапке,
             чтобы создать папку с текущей датой, или «Создать папку».</div>
     <!-- END BLOCK: empty_root -->
 
-    <!-- Кнопки управления папкой (ниже содержимого) -->
+    <!-- Folder action buttons (below the content) -->
     <div class="toolbar bottom_toolbar">
         <!-- START BLOCK: create_btn -->
             <a class="btn btn_small btn_gray"
@@ -97,69 +99,82 @@
                onclick="ui.pushUiEvent('folderDelete')">Удалить</a>
         <!-- END BLOCK: delete_btn -->
         <!-- START BLOCK: share_btn -->
-            <a class="btn btn_small btn_gray"
-               onclick="ui.pushUiEvent('folderShare')">Поделиться</a>
-            <label class="check_label">
-                <input type="checkbox" id="share_subfolders" checked>
-                с подпапками</label>
+            <div class="toolbar_frame">
+                <a class="btn btn_small btn_gray"
+                   onclick="ui.pushUiEvent('folderShare')">
+                    Поделиться</a>
+                <label class="check_label">
+                    <input type="checkbox" id="share_subfolders"
+                           checked>
+                    с подпапками</label>
+            </div>
         <!-- END BLOCK: share_btn -->
     </div>
 
-    <!-- Архивы папки (14.2): пока архива нет — «Запаковать»; когда
-         архив готов — рамка с именем файла, размером и крестиком.
-         Для папки существует только один фото- и один видео-архив. -->
+    <!-- Folder archives (14.2): "Pack" while there is no archive;
+         when it is ready - a frame with the file name, size and a cross.
+         A folder has only one photo and one video archive. -->
     <div class="toolbar archive_toolbar">
-        <!-- START BLOCK: archive_photo_pack -->
-            <a class="btn btn_small"
-               onclick="ui.pushUiEvent('downloadPhotos')">
-                Запаковать фото</a>
-        <!-- END BLOCK: archive_photo_pack -->
-        <!-- START BLOCK: archive_photo_ready -->
-            <div class="archive_chip">
-                <a class="archive_chip_link" href="{photo_archive_url}"
-                   title="Скачать архив фотографий">
-                    <span class="archive_chip_label">архив:</span>
-                    <span class="archive_chip_name">
-                        {photo_archive_name}</span>
-                    <span class="archive_chip_size">
-                        {photo_archive_size}</span>
-                </a>
-                <a class="archive_chip_del" title="Удалить архив"
-                   onclick="ui.pushUiEvent('archiveDelete',
-                       {kind: 'photos'})">&#10005;</a>
-            </div>
-        <!-- END BLOCK: archive_photo_ready -->
-        <!-- START BLOCK: archive_video_pack -->
-            <a class="btn btn_small"
-               onclick="ui.pushUiEvent('downloadVideos')">
-                Запаковать видео</a>
-        <!-- END BLOCK: archive_video_pack -->
-        <!-- START BLOCK: archive_video_ready -->
-            <div class="archive_chip">
-                <a class="archive_chip_link" href="{video_archive_url}"
-                   title="Скачать архив видео">
-                    <span class="archive_chip_label">архив:</span>
-                    <span class="archive_chip_name">
-                        {video_archive_name}</span>
-                    <span class="archive_chip_size">
-                        {video_archive_size}</span>
-                </a>
-                <a class="archive_chip_del" title="Удалить архив"
-                   onclick="ui.pushUiEvent('archiveDelete',
-                       {kind: 'videos'})">&#10005;</a>
-            </div>
-        <!-- END BLOCK: archive_video_ready -->
-        <!-- START BLOCK: download_subfolders -->
-            <label class="check_label">
-                <input type="checkbox" id="download_subfolders" checked>
-                с подпапками</label>
-        <!-- END BLOCK: download_subfolders -->
+        <!-- Packing frame: "Pack" buttons on top, ready archives
+             and the "with subfolders" checkbox below -->
+        <!-- START BLOCK: archive_frame -->
+        <div class="toolbar_frame">
+            <!-- START BLOCK: archive_photo_pack -->
+                <a class="btn btn_small"
+                   onclick="ui.pushUiEvent('downloadPhotos')">
+                    Запаковать фото</a>
+            <!-- END BLOCK: archive_photo_pack -->
+            <!-- START BLOCK: archive_video_pack -->
+                <a class="btn btn_small"
+                   onclick="ui.pushUiEvent('downloadVideos')">
+                    Запаковать видео</a>
+            <!-- END BLOCK: archive_video_pack -->
+            <!-- START BLOCK: archive_photo_ready -->
+                <div class="archive_chip">
+                    <a class="archive_chip_link"
+                       href="{photo_archive_url}"
+                       title="Скачать архив фотографий">
+                        <span class="archive_chip_label">архив:</span>
+                        <span class="archive_chip_name">
+                            {photo_archive_name}</span>
+                        <span class="archive_chip_size">
+                            {photo_archive_size}</span>
+                    </a>
+                    <a class="archive_chip_del" title="Удалить архив"
+                       onclick="ui.pushUiEvent('archiveDelete',
+                           {kind: 'photos'})">&#10005;</a>
+                </div>
+            <!-- END BLOCK: archive_photo_ready -->
+            <!-- START BLOCK: archive_video_ready -->
+                <div class="archive_chip">
+                    <a class="archive_chip_link"
+                       href="{video_archive_url}"
+                       title="Скачать архив видео">
+                        <span class="archive_chip_label">архив:</span>
+                        <span class="archive_chip_name">
+                            {video_archive_name}</span>
+                        <span class="archive_chip_size">
+                            {video_archive_size}</span>
+                    </a>
+                    <a class="archive_chip_del" title="Удалить архив"
+                       onclick="ui.pushUiEvent('archiveDelete',
+                           {kind: 'videos'})">&#10005;</a>
+                </div>
+            <!-- END BLOCK: archive_video_ready -->
+            <!-- START BLOCK: download_subfolders -->
+                <label class="check_label">
+                    <input type="checkbox" id="download_subfolders"
+                           checked>
+                    с подпапками</label>
+            <!-- END BLOCK: download_subfolders -->
+        </div>
+        <!-- END BLOCK: archive_frame -->
     </div>
     <div id="archive_status" style="display: none"></div>
 
-    <!-- Ссылка для просмотра папки без авторизации (20.2) -->
-    <!-- Рамка действующей ссылки: сама ссылка с кнопкой копирования
-         и крестик «закрыть доступ» внутри рамки -->
+    <!-- Folder view link without authorization (20.2) -->
+    <!-- The active link frame: the link with a copy button and
+         a "close access" cross inside the frame -->
     <!-- START BLOCK: share_box -->
         <div class="share_box" id="folder_share_box" style="display: none">
             <div class="share_chip">

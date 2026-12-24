@@ -38,6 +38,7 @@ class Albums():
         s.tree = Albums.Tree(s)
         s.migration = s.migrateBlobDir()
         s.ensureDirs()
+        s.migrateLegacyPosters()
         s.cleanupTmp()
         s.actualize()
         s.saveStatsSnapshot()
@@ -91,7 +92,9 @@ class Albums():
         return s._storageSubPath('archivesDir', 'archives')
 
     def postersDirPath(s):
-        return s._storageSubPath('postersDir', 'posters')
+        # 4.7: video posters are the same temporary cache as thumbs:
+        # the directory may be removed, posters are recreated
+        return "%s/posters" % s.cacheDirPath()
 
     def legacyBlobDirPath(s):
         return "%s/blob" % s.storageDir()
@@ -122,7 +125,7 @@ class Albums():
 
     def ensureDirs(s):
         paths = [s.dirPath(), s.blobPhotoDirPath(), s.blobVideoDirPath(),
-                 s.archivesDirPath(), s.postersDirPath(), s.tmpDirPath(),
+                 s.archivesDirPath(), s.tmpDirPath(),
                  s.thumbsDirPath(), s.conflictsDirPath(),
                  s.quarantineDirPath()]
         for path in paths:
@@ -182,6 +185,49 @@ class Albums():
         result['blobFiles'] = moved
         result['performed'] = True
         return result
+
+    def legacyPostersDirPath(s):
+        # before posters were moved to .cache/posters they lived in
+        # storage/posters (4.7)
+        return "%s/posters" % s.storageDir()
+
+    def migrateLegacyPosters(s):
+        # 4.7: the legacy storage/posters directory is moved to
+        # .cache/posters (idempotent, without calling ffmpeg)
+        legacy = s.legacyPostersDirPath()
+        target = s.postersDirPath()
+        if not os.path.isdir(legacy):
+            return 0
+        try:
+            os.makedirs(target, exist_ok=True)
+        except OSError as e:
+            s.log.err("can't create posters dir %s: %s" % (target, e))
+            return 0
+        moved = 0
+        try:
+            names = sorted(os.listdir(legacy))
+        except OSError:
+            return 0
+        for name in names:
+            src = "%s/%s" % (legacy, name)
+            dest = "%s/%s" % (target, name)
+            if not os.path.isfile(src) or os.path.exists(dest):
+                continue
+            try:
+                os.replace(src, dest)
+                moved += 1
+            except OSError as e:
+                s.log.err("can't move poster %s: %s" % (src, e))
+        # the legacy directory is removed when nothing is left in it
+        try:
+            if os.path.isdir(legacy) and not os.listdir(legacy):
+                os.rmdir(legacy)
+        except OSError as e:
+            s.log.info("can't remove legacy dir %s: %s" % (legacy, e))
+        if moved:
+            s.log.info("migrated %d posters: %s -> %s" % (
+                moved, legacy, target))
+        return moved
 
     def _moveLegacyFiles(s, legacy, target):
         moved = 0
@@ -460,8 +506,8 @@ class Albums():
                 for blobName in folder.links.values():
                     kind = s.blobs.kindOfBlob(blobName)
                     used[kind].add(blobName.split('.')[0])
-            # 22.11: блобы, на которые ссылаются даже повреждённые
-            # симлинки, сиротами не считаются
+            # 22.11: blobs referenced even by broken symlinks are not
+            # treated as orphans
             for kind in ('photo', 'video'):
                 used[kind] |= s._keepHashes.get(kind, set())
             s.blobs.cleanupOrphans(used['photo'], used['video'],
@@ -488,11 +534,55 @@ class Albums():
                                         len(folders), len(warnings)))
         return warnings
 
+    def ensurePosters(s, progress=None):
+        # 4.7: posters live in .cache/posters and are derived data:
+        # when the directory is gone, they are recreated.
+        # Calling ffmpeg for every video is heavy, so it is done
+        # by the "Actualize" task.
+        names = []
+        for hash, blobName in sorted(s.blobs.physicalVideo.items()):
+            names.append((hash, blobName))
+        created = 0
+        errors = 0
+        total = len(names)
+        s.blobs._probeTools()
+        if progress:
+            progress.setTotal(total)
+            progress.setCurrent(0)
+            progress.setMessage("Постеры видео: 0 из %d" % total)
+        if not s.blobs.ffmpeg:
+            # without ffmpeg no posters are made: this is not an error
+            return {'total': total, 'created': 0, 'errors': 0,
+                    'skipped': total}
+        for i, (hash, blobName) in enumerate(names):
+            if not os.path.isfile(s.blobs.posterPath(hash)):
+                info = s.blobs._readJsonFile(
+                    s.blobs.metaPath(hash, 'video'),
+                    renameBroken=False) or {}
+                try:
+                    poster = s.blobs.ensurePoster(
+                        hash, blobName, kind='video',
+                        duration=info.get('duration'))
+                except Exception as e:
+                    s.log.err("can't make poster %s: %s" % (hash, e))
+                    poster = None
+                if poster:
+                    created += 1
+                else:
+                    errors += 1
+            if progress:
+                progress.setCurrent(i + 1)
+                if (i + 1) % 5 == 0 or i + 1 == total:
+                    progress.setMessage("Постеры видео: %d из %d" % (
+                        i + 1, total))
+        return {'total': total, 'created': created, 'errors': errors,
+                'skipped': 0}
+
     def _linkTargetBlobName(s, dirAbs, linkPath):
-        # 4.3.3: ссылка относится к хранилищу, если её цель - файл блоба
-        # с допустимым именем. Путь к каталогу блобов может быть устаревшим
-        # (старая папка blob/ после миграции или перенос папки на другой
-        # уровень вложенности): такие ссылки чинятся при актуализации.
+        # 4.3.3: a link belongs to the storage when its target is a blob
+        # file with a valid name. The blob directory path may be
+        # outdated (the old blob/ dir after the migration, or a folder
+        # moved to another level): such links are repaired.
         try:
             target = os.readlink(linkPath)
         except OSError:
@@ -553,8 +643,8 @@ class Albums():
         return True
 
     def _keepHash(s, kind, hash):
-        # 22.11: блобы, на которые ссылаются даже повреждённые симлинки,
-        # не считаются сиротами и не удаляются
+        # 22.11: blobs referenced even by broken symlinks are not
+        # treated as orphans and are never removed
         keep = getattr(s, '_keepHashes', None)
         if keep is None:
             keep = {'photo': set(), 'video': set()}
@@ -567,8 +657,8 @@ class Albums():
         isRoot = parentNewRel is None
         if isRoot:
             parentNewRel = ''
-        # 4.5.4: метаданные читаются и папка переименовывается до обхода
-        # содержимого, чтобы предупреждения показывали её итоговый путь
+        # 4.5.4: metadata is read and the folder is renamed before its
+        # content is walked, so warnings show the final folder path
         meta = None
         name = os.path.basename(currentAbs)
         if not isRoot:
@@ -647,8 +737,8 @@ class Albums():
                             "отсутствует, ожидает синхронизации" % (
                                 entryName, relPath, blobName))
                 elif exists:
-                    # 4.5.3: ссылка смотрит в старое место (blob/ или
-                    # каталог неверного уровня) - привязываем к блобу
+                    # 4.5.3: the link points to an old place (blob/ or a
+                    # directory of a wrong level) - relink it to the blob
                     if s._replaceSymlink(currentAbs, entryName, blobName,
                                          warnings):
                         s.migration['refs'] = (
@@ -811,8 +901,8 @@ class Albums():
                         os.replace(oldAbs, newAbs)
                     except OSError as e:
                         raise AlbumError("can't move folder: %s" % e)
-                    # ссылки на блобы относительные: после смены уровня
-                    # вложенности их цель съезжает - пересоздаём
+                    # blob links are relative: when the nesting level
+                    # changes their target shifts - create them again
                     s._relinkTree(newAbs)
             folder.setName(newName)
             dirName = os.path.basename(newAbs)
@@ -825,8 +915,8 @@ class Albums():
             return folder
 
     def _relinkTree(s, folderAbs):
-        # 4.3.4: заново привязать симлинки папки и всех её подпапок к
-        # блобам (после переноса папки на другой уровень)
+        # 4.3.4: relink the folder and all its subfolders to their
+        # blobs (after the folder was moved to another level)
         fixed = 0
         for root, dirs, files in os.walk(folderAbs):
             for name in files + dirs:
@@ -876,9 +966,9 @@ class Albums():
         # 7.4/7.5: streaming upload of one media file into the folder.
         # Returns the media dict plus link and duplicate flags.
         linkNameOrig = Albums.cleanLinkName(origName or 'media')
-        # 22.12: приём файла (сеть + запись в .tmp) идёт БЕЗ общей
-        # блокировки: иначе на время загрузки большого видео
-        # повисают все остальные запросы к альбомам
+        # 22.12: receiving a file (network + writing to .tmp) goes
+        # WITHOUT the common lock: otherwise a big video upload
+        # would block every other albums request
         s.folderByPath(path)
         result = s.blobs.importStream(readChunk, contentLength,
                                       linkNameOrig, mime, createdBy)
@@ -911,7 +1001,8 @@ class Albums():
         # D1: the date folder is created only after a successful import
         parentPath = s.normalizePath(parentPath)
         linkNameOrig = Albums.cleanLinkName(origName or 'media')
-        # 22.12: приём файла без общей блокировки (см. uploadMedia)
+        # 22.12: the file is received without the common lock (see
+            # uploadMedia)
         if parentPath:
             s.folderByPath(parentPath)
         result = s.blobs.importStream(readChunk, contentLength,
@@ -1242,7 +1333,9 @@ class Albums():
                 'shareToken': None, 'shareExpired': None,
                 'shareSubfolders': True,
                 'shareActive': False,
-                'breadcrumbs': [{'name': '/', 'path': ''}],
+                # 12.3: the root has no crumb of its own, otherwise the
+                # address line showed "Albums / /"
+                'breadcrumbs': [],
                 'photoCount': 0, 'videoCount': 0, 'mediaCount': 0,
                 'videoSize': 0,
                 'childCount': len(children),

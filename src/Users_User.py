@@ -15,8 +15,8 @@ class UsersUser():
         s._name = name
         s._login = login
         s._encPassword = encPassword
-        # Сессии пользователя (может быть несколько одновременных
-        # входов: компьютер, телефон и т.д.). Список элементов
+        # User sessions (several simultaneous logins are possible:
+        # a computer, a phone, etc.). The list holds items
         # {'code': str, 'expired': float}.
         s._sessions = []
         s._isEnabled = isEnabled
@@ -55,7 +55,7 @@ class UsersUser():
 
 
     def authCode(s):
-        # последний выданный код (совместимость со старым форматом)
+        # the last issued code (compatibility with the old format)
         if not s._sessions:
             return None
         return s._sessions[-1]['code']
@@ -80,12 +80,12 @@ class UsersUser():
                 s._sessions.append({'code': str(code),
                                     'expired': item.get('expired')})
         elif authCode:
-            # старый формат users.json: один код
+            # old users.json format: a single code
             s._sessions.append({'code': authCode, 'expired': expiredTime})
 
 
     def pruneSessions(s):
-        # удаляет истёкшие сессии, не сохраняя файл
+        # drops expired sessions without saving the file
         timeNow = now()
         s._sessions = [item for item in s._sessions
                        if item.get('expired') and
@@ -128,14 +128,14 @@ class UsersUser():
 
 
     def removeAuthCode(s, authCode):
-        # завершает только одну сессию (выход на одном устройстве)
+        # finishes a single session (logout on one device)
         s._sessions = [item for item in s._sessions
                        if item.get('code') != authCode]
         s.users.save()
 
 
     def clearAuthCode(s):
-        # завершает все сессии пользователя
+        # finishes all sessions of the user
         s._sessions = []
         s.users.save()
 

@@ -26,8 +26,8 @@ export class ModStatus extends ModuleBase {
         }
         if (isAdmin)
             tpl.assign('integrity_btn')
-        // 13.8: синхронизировать может только клиентская версия
-        // (на сервере синхронизировать не с чем)
+        // 13.8: only the client version can synchronise (the server has
+        // nothing to synchronise with)
         if (this.syncIsClient())
             tpl.assign('sync_btn')
         if (this.syncIsClient())
@@ -40,7 +40,7 @@ export class ModStatus extends ModuleBase {
         return result
     }
 
-    // Роль синхронизации из конфигурации (config.syncRole)
+    // The sync role from the configuration (config.syncRole)
     syncIsClient() {
         const cfg = this.ui.config || {}
         return cfg['syncRole'] == 'client'
@@ -240,7 +240,7 @@ export class ModStatus extends ModuleBase {
         el.innerHTML = tpl.result()
     }
 
-    // Сводка хранилища (13.1): фото, видео, квота, место, папки
+    // Storage summary (13.1): photos, videos, quota, space, folders
     renderSummary(summary) {
         const el = $$('status_summary')
         if (!el)
@@ -277,7 +277,7 @@ export class ModStatus extends ModuleBase {
         el.innerHTML = html
     }
 
-    // Предупреждения: [{level, text, code}] (13.1)
+    // Warnings: [{level, text, code}] (13.1)
     renderWarnings(summary) {
         const el = $$('status_warnings')
         if (!el)
@@ -310,7 +310,7 @@ export class ModStatus extends ModuleBase {
         el.innerHTML = tpl.result()
     }
 
-    // Топ-20 тяжёлых видеофайлов (13.2)
+    // The 20 heaviest video files (13.2)
     renderVideosTop(videosTop) {
         const el = $$('status_videos_top')
         if (!el)
@@ -350,8 +350,8 @@ export class ModStatus extends ModuleBase {
         return tpl.result()
     }
 
-    // Ссылки на папки, где используется видео (13.2.3): первые три и
-    // «и ещё N», либо «нет ссылок (сирота)»
+    // Folders using the video (13.2.3): first three and "and N more",
+    // or "no links (orphan)"
     videoFoldersHtml(row) {
         const folders = row['folders'] || []
         const count = row['folderCount'] || folders.length
@@ -381,7 +381,7 @@ export class ModStatus extends ModuleBase {
         return html
     }
 
-    // Архивы сервера (13.3)
+    // Server archives (13.3)
     renderArchives(archives) {
         const el = $$('status_archives')
         if (!el)
@@ -475,7 +475,7 @@ export class ModStatus extends ModuleBase {
         return tpl.result()
     }
 
-    // Расшаренные папки (13.4)
+    // Shared folders (13.4)
     renderShares(shares) {
         const el = $$('status_shares')
         if (!el)
@@ -554,8 +554,8 @@ export class ModStatus extends ModuleBase {
         return this.runOperation('/api/status/integrity')
     }
 
-    // 13.2: клик по видео в «Самых тяжёлых видеофайлах» открывает
-    // просмотрщик видео, как в альбоме
+    // 13.2: a click on a video in "Heaviest video files" opens the
+    // video viewer, like in the album
     onVideoPlay(evData={}) {
         const hash = evData['hash'] || ''
         if (!hash)
@@ -575,7 +575,7 @@ export class ModStatus extends ModuleBase {
                         {'shareMaxSize': shareMaxSize})
     }
 
-    // 13.2.4: удаление видеофайла с подтверждением и перечнем папок
+    // 13.2.4: delete a video file with a confirmation and folder list
     async onVideoDelete(evData) {
         const hash = evData['hash']
         if (!hash)
@@ -607,7 +607,7 @@ export class ModStatus extends ModuleBase {
         await this.refresh()
     }
 
-    // 13.3.2: удаление архива (13.3.4 - только автор или админ)
+    // 13.3.2: delete an archive (13.3.4 - author or administrator only)
     async onArchiveDelete(evData) {
         const id = evData['id']
         if (!id)
@@ -627,7 +627,7 @@ export class ModStatus extends ModuleBase {
         await this.refresh()
     }
 
-    // 13.3.2: отмена сборки архива (архив помечается и удаляется)
+    // 13.3.2: cancel the archive build (it is marked and deleted)
     async onArchiveCancel(evData) {
         const id = evData['id']
         if (!id)
@@ -647,7 +647,7 @@ export class ModStatus extends ModuleBase {
         await this.refresh()
     }
 
-    // 13.4.2, 20.1.3: закрытие доступа по ссылке
+    // 13.4.2, 20.1.3: close the access by link
     async onShareClose(evData) {
         const path = evData['path'] || ''
         if (!confirm('Закрыть доступ по ссылке? Ссылка перестанет работать'))

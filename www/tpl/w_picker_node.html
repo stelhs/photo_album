@@ -1,9 +1,9 @@
 <!-- ============================================================
-     Узел дерева папок в диалоге выбора папки (FolderPicker).
-     Вложенные уровни рендерятся рекурсивно и подставляются в
-     блок children.
-     Метки: selected_cls, root_cls, path, padding, toggle, name, check.
-     Подставляется в: folder_picker.html (метка {tree_html}).
+     A folder tree node in the folder picker dialog (FolderPicker).
+     Nested levels are rendered recursively into the children
+     block.
+     Marks: selected_cls, root_cls, path, padding, toggle, name, check.
+     Embedded into: folder_picker.html ({tree_html} mark).
      ============================================================ -->
 <div class="fp_node">
     <div class="fp_node_row{selected_cls}{root_cls}" data-path="{path}"
@@ -12,7 +12,7 @@
         <span class="fp_name">{name}</span>
         <span class="fp_check">{check}</span>
     </div>
-    <!-- Вложенные папки -->
+    <!-- Nested folders -->
     <!-- START BLOCK: children -->
         {children_html}
     <!-- END BLOCK: children -->

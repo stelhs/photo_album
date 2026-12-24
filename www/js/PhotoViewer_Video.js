@@ -1,14 +1,14 @@
 import { notify, downloadBlob } from './PhotoViewer.js'
 
-// Просмотрщик видео (раздел 10 todo3). Фото и видео - два независимых
-// потока: в этот просмотрщик попадают только видеофайлы папки.
-// Разметка - в шаблоне photo_viewer.html (блок video_viewer).
+// The video viewer (section 10 todo3). Photos and videos are two
+// independent streams: only the folder video files get into it.
+// Markup - in photo_viewer.html (block video_viewer).
 
 const SWIPE_MIN = 50
 const EDGE = 20
 
 
-// Длительность видео: "1:23" или "1:02:03"
+// Video duration: "1:23" or "1:02:03"
 export function fmtDuration(seconds) {
     const total = Math.round(Number(seconds) || 0)
     if (total <= 0)
@@ -23,8 +23,8 @@ export function fmtDuration(seconds) {
 }
 
 
-// HTML плитки видео (шаблон w_video_tile.html). provider - ui или
-// страница Share (поставщик шаблонов).
+// HTML of a video tile (w_video_tile.html). provider - ui or the
+// Share page (the template supplier).
 export function videoTileHtml(provider, row) {
     const tpl = provider.tplOpen('w_video_tile.html')
     const desc = row['description'] ? row['description'] : ''
@@ -55,7 +55,7 @@ export function videoTileHtml(provider, row) {
 }
 
 
-// Список видео для просмотрщика из строк ответа API (folder.videos)
+// The video list for the viewer from the API answer rows (folder.videos)
 export function videoItemsFromRows(rows) {
     const items = []
     for (let row of rows || []) {
@@ -171,9 +171,9 @@ class VideoViewer {
                 e.stopPropagation()
                 this.next()
             })
-        // 10.10: как и в просмотрщике фото, тап по затенённой
-        // области (не по самому видео и не по кнопкам) закрывает
-        // просмотрщик
+        // 10.10: like in the photo viewer, a tap on the shaded area
+        // (not on the video itself and not on the buttons) closes the
+        // viewer
         this.el.addEventListener('click', (e) => {
             if (e.target === this.el || e.target === this.stage)
                 this.close()
@@ -215,7 +215,7 @@ class VideoViewer {
         const t = e.touches[0]
         const dx = Math.abs(t.clientX - this.touch.x)
         const dy = Math.abs(t.clientY - this.touch.y)
-        // 10.6: горизонтальный свайп не отдаётся странице
+        // 10.6: a horizontal swipe is not given to the page
         if (dx > 10 && dx > dy && e.cancelable)
             e.preventDefault()
     }
@@ -264,7 +264,7 @@ class VideoViewer {
         this.index = i
         const item = this.items[i]
         if (this.video) {
-            // 10.5: предыдущее видео останавливается и сбрасывается
+            // 10.5: the previous video is stopped and its source reset
             try {
                 this.video.pause()
                 this.video.removeAttribute('src')
@@ -363,8 +363,8 @@ class VideoViewer {
 }
 
 
-// Открыть просмотрщик видео на элементе index списка items.
-// options: {shareMaxSize: байты (10.7.3)}
+// Open the video viewer on item index of the items list.
+// options: {shareMaxSize: bytes (10.7.3)}
 export function openVideoViewer(items, index, provider, options={}) {
     if (!items || !items.length)
         return null
@@ -385,7 +385,7 @@ export function openVideoViewer(items, index, provider, options={}) {
 }
 
 
-// Клик по плитке .video_tile открывает просмотрщик на нужном видео
+// A click on a .video_tile opens the viewer on the right video
 export function bindVideoTiles(container, items, provider, options={}) {
     if (!container)
         return null

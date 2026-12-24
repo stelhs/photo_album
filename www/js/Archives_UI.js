@@ -1,13 +1,14 @@
 import { Ui } from './Ui.js'
 
-// Прогресс сборки архива в тулбаре/шапке папки (14.2.3, 19.17) и на
-// публичной странице (20.5). Один и тот же блок используется в
-// ModAlbumTree, ModFolder и Share.
-// Разметка - w_archive_progress.html.
+// Archive build progress in the folder toolbar (14.2.3, 19.17) and on
+// the public page (20.5). The same block is used by ModAlbumTree,
+// ModFolder and Share.
+// Markup - w_archive_progress.html.
 //
-// Кнопки архива в тулбаре (14.2.4) расставляет assignArchiveButtons():
-// пока архива нет - «Запаковать», когда архив готов - «Скачать» и «✕»
-// (удалить архив). Автоматического скачивания после сборки нет.
+// assignArchiveButtons() sets the archive blocks in the toolbar
+// (14.2.4): "Pack" while there is no archive, a ready archive frame
+// (name, size, "X") once it is built. Nothing is downloaded
+// automatically.
 
 export class ArchiveBox {
     // options: {provider, mode: 'user'|'share', shareToken}
@@ -63,7 +64,7 @@ export class ArchiveBox {
             deleteBtn.addEventListener('click', () => this.remove())
     }
 
-    // Подхватить уже собирающийся архив (например, после перерисовки)
+    // Attach to an archive that is being built (for example after a re-render)
     attach(id, name='', kind='') {
         if (!this.el || !id)
             return
@@ -74,7 +75,7 @@ export class ArchiveBox {
         this.poll()
     }
 
-    // kind: 'photos'|'videos', path - папка, subfolders - галочка
+    // kind: 'photos'|'videos', path - folder, subfolders - checkbox
     async start(kind, path, subfolders=true) {
         this.stop()
         const label = (kind == 'videos' ? 'видео' : 'фото')
@@ -170,9 +171,9 @@ export class ArchiveBox {
         }
     }
 
-    // Архив готов: на странице папки/альбома блок закрывается и
-    // страница перерисовывается (в тулбаре появляются «Скачать» и «✕»);
-    // на публичной странице кнопки показываются прямо в блоке
+    // The archive is ready: on the folder/album page the block closes
+    // and the page is re-rendered (the toolbar shows the archive frame);
+    // on the public page the buttons appear right in the block
     ready(state) {
         this.stop()
         if (this.mode == 'share') {
@@ -189,8 +190,8 @@ export class ArchiveBox {
         this.finish()
     }
 
-    // Сообщить владельцу блока (странице), что архив готов,
-    // отменён или удалён
+    // Tell the owner of the block (the page) that the archive is ready,
+    // cancelled or deleted
     finish() {
         if (!this.onFinish)
             return
@@ -211,7 +212,7 @@ export class ArchiveBox {
             '/api/archive/' + encodeURIComponent(this.id))
     }
 
-    // Отмена сборки (кнопка «Отмена» в блоке прогресса)
+    // Cancel the build ("Cancel" button in the progress block)
     async cancel() {
         this.stop()
         if (this.id) {
@@ -228,18 +229,18 @@ export class ArchiveBox {
         await this.finish()
     }
 
-    // Удаление готового архива (крестик рядом с «Скачать»)
+    // Delete a ready archive ("X" next to the archive frame)
     async remove() {
         await this.cancel()
     }
 }
 
 
-// Блоки тулбара архивов: «Запаковать» (если в папке есть такие файлы и
-// архива ещё нет), либо рамка готового архива: имя файла, размер и «✕».
-// rows - ответ GET /api/archives, path - папка страницы,
-// counts - {'photos': N, 'videos': M} в этой папке (0 - кнопку не надо).
-// Возвращает {'photos': row|null, 'videos': row|null}.
+// Archive toolbar blocks: "Pack" (when the folder has such files and
+// there is no archive yet) or a ready archive frame: file name, size
+// and "X". rows - GET /api/archives answer, path - page folder,
+// counts - {'photos': N, 'videos': M} of this folder (0 - no button).
+// Returns {'photos': row|null, 'videos': row|null}.
 export function assignArchiveButtons(tpl, rows, path=null, counts=null) {
     const ready = {}
     for (let row of (rows || [])) {
@@ -255,6 +256,14 @@ export function assignArchiveButtons(tpl, rows, path=null, counts=null) {
     }
     const photo = ready['photos'] || null
     const video = ready['videos'] || null
+    const photoCount = counts ? (counts['photos'] || 0) : 0
+    const videoCount = counts ? (counts['videos'] || 0) : 0
+    // the frame around "Pack photos/videos" and the "with subfolders"
+    // checkbox: assigned first, otherwise nested blocks are lost
+    const showPhoto = !!photo || !counts || photoCount > 0
+    const showVideo = !!video || !counts || videoCount > 0
+    if (showPhoto || showVideo)
+        tpl.assign('archive_frame')
     let packs = 0
     if (photo) {
         tpl.assign('archive_photo_ready', {
@@ -282,8 +291,8 @@ export function assignArchiveButtons(tpl, rows, path=null, counts=null) {
 }
 
 
-// Собирающийся сейчас архив этой папки (если есть) - чтобы показать
-// прогресс после перерисовки страницы
+// The archive of this folder being built now (if any) - to show the
+// progress after the page is re-rendered
 export function buildingArchive(rows, path=null) {
     for (let row of (rows || [])) {
         if (row['state'] != 'building')

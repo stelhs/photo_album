@@ -1,15 +1,15 @@
 <!-- ============================================================
-     Карточка подпапки (используется на странице альбома и в поиске).
-     Клик по всей карточке открывает папку.
-     Метки: link, title, meta.
-     Блоки:
-       cover_img      - превью папки (если есть)
-       no_cover       - заглушка «нет фото»
-       privacy_badge  - метка приватности (если не public)
-       description    - описание папки
-       tags / tag     - список тегов
-     Подставляется в: mod_album_tree.html (блок folder_row),
-     mod_search.html (блок folder_row).
+     A subfolder card (used on the album page and in search).
+     A click on the whole card opens the folder.
+     Marks: link, title, meta.
+     Blocks:
+       cover_img      - folder preview (when present)
+       no_cover       - the "no photo" stub
+       privacy_badge  - privacy badge (when not public)
+       description    - folder description
+       tags / tag     - the tag list
+     Embedded into: mod_album_tree.html (folder_row block),
+     mod_search.html (folder_row block).
      ============================================================ -->
 <div class="album_card" onclick="window.location.hash='{link}'">
     <div class="album_cover">

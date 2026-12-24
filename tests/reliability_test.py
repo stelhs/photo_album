@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-# Проверки надёжности (22.11 todo3): обрыв загрузки, нехватка места,
-# повреждённые метаданные, оборванная миграция, проверка архива.
+# Reliability checks (22.11 todo3): aborted upload, no free space,
+# broken metadata, interrupted migration, archive check.
 #
-# Запуск:  python3 tests/reliability_test.py
+# Run:  python3 tests/reliability_test.py
 import json
 import os
 import re
@@ -134,7 +134,7 @@ check('folder create', st == 200 and out.get('path') == 'rel',
       (st, out))
 TMP = os.path.join(STORAGE, '.tmp')
 
-# ----- 22.11.5: миграция blob/ -> blob_photo/ идемпотентна -----
+# ----- 22.11.5: blob/ -> blob_photo/ migration is idempotent -----
 legacy = os.path.join(STORAGE, 'blob')
 os.makedirs(legacy, exist_ok=True)
 with open(os.path.join(legacy, 'legacy1.png'), 'wb') as f:
@@ -145,7 +145,7 @@ check('migration moved legacy blob',
       res.get('blobFiles') == 1 and
       os.path.isfile(os.path.join(photoDir, 'legacy1.png')) and
       not os.path.exists(legacy), res)
-# повторный запуск: дубликат удаляется, новый файл переносится
+# second run: the duplicate is removed, the new file is moved
 os.makedirs(legacy, exist_ok=True)
 with open(os.path.join(legacy, 'legacy1.png'), 'wb') as f:
     f.write(PNG)
@@ -157,7 +157,7 @@ check('migration repeat is idempotent',
       os.path.isfile(os.path.join(photoDir, 'legacy2.png')) and
       not os.path.exists(legacy), res)
 
-# ----- 22.11.1: обрыв загрузки не оставляет мусора -----
+# ----- 22.11.1: an aborted upload leaves no garbage -----
 videoDir = os.path.join(STORAGE, 'blob_video')
 before = dirNames(videoDir)
 s = socket.create_connection(('127.0.0.1', PORT), timeout=20)
@@ -181,7 +181,7 @@ st, out = admin.json('GET', '/api/folder?path=rel')
 check('aborted upload leaves no link',
       len(out.get('folder', {}).get('videos', [])) == 0, out)
 
-# ----- 22.11.2: нехватка места -----
+# ----- 22.11.2: not enough free space -----
 origUsage = shutil.disk_usage
 
 
@@ -209,7 +209,7 @@ check('video upload after space restored',
       st == 200 and out.get('kind') == 'video', (st, out))
 videoHash = out.get('hash')
 
-# ----- 22.11.4: битый metadata.json папки -----
+# ----- 22.11.4: broken folder metadata.json -----
 metaPath = os.path.join(STORAGE, 'albums', 'rel', 'metadata.json')
 with open(metaPath, 'w', encoding='utf-8') as f:
     f.write('{broken json')
@@ -225,7 +225,7 @@ check('folder restored after broken metadata',
       st == 200 and len(out.get('folder', {}).get('videos', [])) == 1,
       out)
 
-# ----- 22.11.4: битый metadata.json блобов -----
+# ----- 22.11.4: broken blob metadata.json -----
 blobMeta = os.path.join(photoDir, 'metadata.json')
 with open(blobMeta, 'w', encoding='utf-8') as f:
     f.write('not a json at all')
@@ -245,7 +245,7 @@ check('blob metadata rebuilt',
       os.path.isfile(blobMeta) and
       os.path.getsize(blobMeta) > 2, dirNames(photoDir))
 
-# ----- 22.11.6 / 22.3.3: проверка архива -----
+# ----- 22.11.6 / 22.3.3: archive check -----
 report = pa.albums.checkIntegrity()
 check('integrity report ok', report.get('problemsCount') == 0 and
       report.get('checked', 0) >= 1, report)
@@ -268,7 +268,7 @@ if blobFile:
 else:
     check('corrupted blob detected', False, 'blob file not found')
 
-# ----- 22.11.3: отмена сборки архива не оставляет zip -----
+# ----- 22.11.3: cancelling an archive build leaves no zip -----
 st, out = admin.json('POST', '/api/archive',
                      {'kind': 'videos', 'path': 'rel'})
 archiveId = (out.get('archive') or {}).get('id')
@@ -282,7 +282,7 @@ check('archives dir has no tmp files',
       not [n for n in dirNames(archDir) if n.endswith('.tmp')],
       dirNames(archDir))
 
-# ----- 22.11.7: перенос папки на другой уровень не рвёт симлинки -----
+# ----- 22.11.7: moving a folder keeps its symlinks valid -----
 st, out = admin.json('POST', '/api/folder', {'name': 'movesrc'})
 movesrcPath = out.get('path')
 st, out = admin.json('POST', '/api/folder', {'name': 'movedst'})
@@ -299,7 +299,7 @@ srcNames = sorted(os.listdir(srcDir)) if os.path.isdir(srcDir) else []
 linksBefore = [n for n in srcNames if n.endswith('.png')]
 check('folder with photo for move', bool(moveHash) and bool(linksBefore),
       (moveHash, srcNames))
-# переносим папку верхнего уровня (=1) внутрь другой (=2)
+# move a top level folder (=1) into another one (=2)
 st, out = admin.json('POST', '/api/folder/update',
                      {'path': shotsPath, 'parentPath': movedstPath})
 newPath = out.get('path') or (movedstPath + '/' + shotsPath.split('/')[-1])
@@ -315,14 +315,14 @@ check('moved folder symlinks are valid',
 blobFile = os.path.join(STORAGE, 'blob_photo',
                         '%s.png' % str(moveHash))
 check('moved folder blob is in place', os.path.isfile(blobFile), blobFile)
-# актуализация после переноса ничего не теряет
+# actualize after the move loses nothing
 pa.albums.actualize()
 check('actualize keeps moved photo',
       os.path.isfile(blobFile) and
       not [w for w in pa.albums.warnings if 'move1.png' in w],
       pa.albums.warnings)
 
-# ----- 22.11.8: ссылка на неверный каталог блобов чинится, блоб цел -----
+# ----- 22.11.8: a link to a wrong blob dir is fixed, blob stays -----
 linkName = linksBefore[0]
 linkPath = os.path.join(newDir, linkName)
 os.unlink(linkPath)
@@ -337,8 +337,8 @@ check('broken symlink repaired by actualize', repaired,
 check('blob survives a broken link',
       os.path.isfile(blobFile), blobFile)
 
-# ссылка на блоб, которого нет: блоб не удаляется, если на него есть
-# ссылка (пусть и повреждённая), и есть понятное предупреждение с путём
+# a link to a missing blob: the blob is not removed while some
+# link (even broken) points to it, and a warning names the path
 ghost = 'f' * 64
 ghostLink = os.path.join(newDir, 'ghost.png')
 os.symlink('../../blob/%s.png' % ghost, ghostLink)
@@ -348,6 +348,26 @@ check('broken symlink warning names the folder',
       ('/%s' % newPath) in warningsText and 'повреждён' in warningsText,
       warningsText[:400])
 os.unlink(ghostLink)
+
+# ----- 13.9: outside changes are picked up by a request file -----
+extDir = os.path.join(pa.albums.dirPath(), 'external_new')
+os.makedirs(extDir, exist_ok=True)
+with open(os.path.join(extDir, 'ext.png'), 'wb') as f:
+    f.write(PNG)
+flagPath = pa.externalChanges.requestPath()
+with open(flagPath, 'w', encoding='utf-8') as f:
+    f.write('1')
+started = pa.externalChanges.tick()
+seen = False
+deadline = time.time() + 15
+while time.time() < deadline:
+    if 'external_new' in pa.albums.folders:
+        seen = True
+        break
+    time.sleep(0.1)
+check('external request flag triggers actualize',
+      started and seen and not os.path.isfile(flagPath),
+      (started, seen, os.path.isfile(flagPath), pa.albums.warnings))
 
 print()
 print('reliability checks: %d, failed: %d' % (COUNTER[0], len(FAILED)))

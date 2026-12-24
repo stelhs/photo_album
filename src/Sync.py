@@ -5,26 +5,25 @@ import shutil
 import subprocess
 from Exceptions import *
 from common import *
+from ExternalChanges import ExternalChanges
 
 
 class Sync():
-    # 13.7, 13.8: синхронизация хранилища по rsync через SSH.
-    # Роль задаётся в configs/photoalbum.conf, секция "sync":
-    #   "role": "server" (по умолчанию) - сервер: синхронизировать не с
-    #           чем, кнопки «Синхронизировать» нет;
-    #   "role": "client" - клиент: забирает хранилище с сервера и
-    #           отправляет на сервер то, чего там ещё нет.
-    # Сервер - источник правды: при получении локальные файлы
-    # приводятся к серверу (лишние удаляются), при отправке на сервер
-    # попадают только отсутствующие там файлы.
+    # 13.7, 13.8: storage synchronisation with rsync over SSH.
+    # The role is set in configs/photoalbum.conf, section "sync":
+    #   "role": "server" (default) - server: nothing to sync with,
+    #           there is no "Synchronize" button;
+    #   "role": "client" - client: takes the storage from the server
+    #           and sends up what the server does not have yet.
+    # The server is the source of truth: on pull local files are
+    # brought to the server state (extra ones are deleted), on push
+    # only files missing on the server are sent.
     ROLES = ('server', 'client')
-    # Не синхронизируются: локальные производные и служебные файлы
+    # Not synchronised: local derived and service files
+    # (video posters live in .cache/posters, 4.7)
     COMMON_EXCLUDES = ['.cache', '.tmp', 'archives', 'audit.log',
                        'tree.json', 'blob_photo/metadata.json',
                        'blob_video/metadata.json']
-    # Постеры видео делает сервер: клиенту они нужны, обратно не шлём
-    PUSH_EXCLUDES = ['posters']
-
     def __init__(s, pa):
         s.pa = pa
         s.conf = pa.conf
@@ -127,8 +126,6 @@ class Sync():
 
     def excludes(s, conf, push=False):
         items = list(Sync.COMMON_EXCLUDES)
-        if push:
-            items += Sync.PUSH_EXCLUDES
         if not s.includeVideo(conf):
             items.append('blob_video')
         for item in (conf.get('excludes') or []):
@@ -155,9 +152,9 @@ class Sync():
         return found
 
     def buildCommand(s, conf, push=False):
-        # push=True: локальное -> сервер (только новые локальные файлы,
-        #   список передаётся в --files-from); push=False: сервер ->
-        #   локальное (лишнее локально удаляется)
+        # push=True: local -> server (only new local files, the list
+        #   goes through --files-from); push=False: server -> local
+        #   (extra local files are deleted)
         rsync = s.rsyncBinary()
         remote = "%s:%s/" % (s.remoteAuthority(conf),
                              str(conf.get('storagePath', '')).rstrip('/'))
@@ -178,7 +175,7 @@ class Sync():
         return cmd
 
     def excludedRel(s, rel, excludes):
-        # rel - путь внутри хранилища через '/'
+        # rel - path inside the storage with '/' separators
         parts = rel.split('/')
         for item in excludes:
             item = item.strip('/')
@@ -189,8 +186,8 @@ class Sync():
         return False
 
     def pushList(s, conf, since):
-        # 13.7: на сервер уходит только то, что появилось или
-        # изменилось на клиенте после прошлой синхронизации
+        # 13.7: only what appeared or changed on the client after the
+        # previous synchronisation goes up to the server
         local = s.localPath(conf)
         excludes = s.excludes(conf, push=True)
         rows = []
@@ -231,8 +228,8 @@ class Sync():
         since = state.get('lastSync')
         push = {'files': 0, 'bytes': 0, 'deleted': 0}
         if since:
-            # 13.7: сервер - источник правды; наверх отправляем только
-            # то, что на клиенте появилось после прошлой синхронизации
+            # 13.7: the server is the source of truth; we send up only what
+            # appeared on the client after the previous synchronisation
             filesFrom = s.pushList(conf, since)
             if filesFrom:
                 push = s.runPhase("Отправка на сервер", conf,
@@ -247,6 +244,9 @@ class Sync():
         pull = s.runPhase("Получение с сервера", conf, push=False,
                           progress=progress)
         s.writeState(now())
+        if push['files']:
+            # 13.9: new files are picked up by the server itself
+            s.notifyServer(conf)
         if progress:
             progress.reset()
             progress.setMessage("Актуализация после синхронизации")
@@ -273,9 +273,42 @@ class Sync():
                     result['deleted']))
         return result
 
+    def notifyServer(s, conf):
+        # 13.9: tell the server that files changed - put a request file
+        # into its .cache/: the server will run "Actualize" itself.
+        # A notification error never breaks the synchronisation.
+        try:
+            rsync = s.rsyncBinary()
+            localFile = os.path.join(s.albums.cacheDirPath(),
+                                     ExternalChanges.REQUEST_NAME)
+            os.makedirs(s.albums.cacheDirPath(), exist_ok=True)
+            with open(localFile, 'w', encoding='utf-8') as f:
+                f.write(str(now()))
+            remote = "%s:%s/.cache/%s" % (
+                s.remoteAuthority(conf),
+                str(conf.get('storagePath', '')).rstrip('/'),
+                ExternalChanges.REQUEST_NAME)
+            cmd = [rsync, '-a', '-e', ' '.join(s.sshArgs(conf)),
+                   localFile, remote]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT,
+                                 text=True, errors='replace')
+            try:
+                os.remove(localFile)
+            except OSError:
+                pass
+            if res.returncode != 0:
+                s.log.err("can't notify server about changes: %s" %
+                          res.stdout.strip())
+                return False
+            return True
+        except Exception as e:
+            s.log.err("can't notify server about changes: %s" % e)
+            return False
+
     def runPhase(s, label, conf, push=False, progress=None,
                  filesFrom=None):
-        # Одна фаза rsync: разбираем --info=progress2 и --stats
+        # One rsync phase: parse --info=progress2 and --stats
         cmd = s.buildCommand(conf, push=push)
         if filesFrom is not None:
             cmd.append('--files-from=-')
@@ -330,7 +363,7 @@ class Sync():
         return stats
 
     def parseProgress(s, line, state):
-        # Строка rsync --info=progress2:
+        # An rsync --info=progress2 line:
         # "  1,234,567  42%   12.34MB/s    0:01:23 (xfr#12, to-chk=34/128)"
         if '%' not in line or 'B/s' not in line:
             return False
@@ -372,7 +405,7 @@ class Sync():
         progress.setMessage(', '.join(parts))
 
     def parseStat(s, line, stats):
-        # Итоги rsync --stats: числа могут быть с разделителями тысяч
+        # rsync --stats totals: numbers may have thousand separators
         # ("59,171 bytes")
         text = line.strip()
         try:

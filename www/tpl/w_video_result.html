@@ -1,15 +1,15 @@
 <!-- ============================================================
-     Плитка найденного видеофайла (ModSearch, 11.2).
-     Клик открывает папку с этим видео в просмотрщике видео.
-     Метки: link, name, meta_text, description, tags_text,
+     A found video tile (ModSearch, 11.2).
+     A click opens the folder with this video in the video viewer.
+     Marks: link, name, meta_text, description, tags_text,
             folder_display, poster.
-     Блоки:
-       poster_img         - постер видео (если есть)
-       poster_placeholder - заглушка со значком ▶
-       duration           - длительность видео
-       description        - описание видео
-       tags               - теги видео
-     Подставляется в: mod_search.html (блок video_row).
+     Blocks:
+       poster_img         - the video poster (when present)
+       poster_placeholder - a stub with the play icon
+       duration           - the video duration
+       description        - video description
+       tags               - video tags
+     Embedded into: mod_search.html (video_row block).
      ============================================================ -->
 <div class="video_tile video_result" data-link="{link}"
      onclick="window.location.hash=this.dataset.link">
@@ -27,11 +27,11 @@
     </div>
     <div class="video_name">{name}</div>
     <div class="video_size">{meta_text}</div>
-    <!-- Описание видео (если задано) -->
+    <!-- Video description (when set) -->
     <!-- START BLOCK: description -->
         <div class="photo_desc">{description}</div>
     <!-- END BLOCK: description -->
-    <!-- Теги видео (если заданы) -->
+    <!-- Video tags (when set) -->
     <!-- START BLOCK: tags -->
         <div class="photo_tags">{tags_text}</div>
     <!-- END BLOCK: tags -->

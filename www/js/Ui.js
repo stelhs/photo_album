@@ -74,9 +74,9 @@ export class Ui {
         return [mod, args]
     }
 
-    // Кнопка «+Медиа» в шапке работает из любого раздела: в папке -
-    // в текущую папку, в «Альбомах» и остальных разделах - в папку
-    // текущей даты (6.5)
+    // The "+Media" button in the top bar works from any section: in a
+    // folder into that folder, in "Albums" and other sections into a
+    // folder named by today date (6.5)
     uploadTarget() {
         const [module, args] = this.urlParse()
         if (module && module.name() == 'folder') {
@@ -94,8 +94,8 @@ export class Ui {
         this.uploader.open(this.uploadTarget())
     }
 
-    // Кнопка с пиктограммой рядом со ссылкой шаринга: копирует текст
-    // поля в буфер обмена и на секунду подсвечивает кнопку
+    // The icon button next to a share link: copies the field text
+    // to the clipboard and highlights the button for a second
     async copyShareLink(elId, btn=null) {
         const el = $$(elId)
         if (!el)
@@ -250,8 +250,8 @@ export class Ui {
 
     // upload photo by raw body (not multipart). Progress is available
     // because fetch doesn't report upload progress, XMLHttpRequest does.
-    // control - необязательный объект: в него кладётся abort(),
-    // которым загрузку можно прервать (кнопка «Отмена»)
+    // control - an optional object: abort() is put into it, so the
+    // upload can be interrupted (the "Cancel" button)
     uploadPhoto(url, file, onProgress, control=null) {
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest()
@@ -268,7 +268,7 @@ export class Ui {
             if (xhr.upload && onProgress) {
                 xhr.upload.onprogress = (e) => {
                     if (e.lengthComputable)
-                        onProgress(e.loaded / e.total)
+                        onProgress(e.loaded / e.total, e.loaded, e.total)
                 }
             }
             xhr.onload = () => {
@@ -375,7 +375,7 @@ export class Ui {
 
     // Render a template or one of its blocks straight away (for small
     // fragments, e.g. one table row or one card)
-    // Размер в двоичных единицах (12.2) - см. formatSize в common.js
+    // Size in binary units (12.2) - see formatSize in common.js
     formatSize(bytes) {
         return formatSize(bytes)
     }

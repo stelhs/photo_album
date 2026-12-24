@@ -1,22 +1,22 @@
 <!-- ============================================================
-     Строка списка «Архивы» страницы статуса (13.3.1, 13.3.2).
-     Метки: name, user_text, path_text, kind_text, state_text,
+     An "Archives" row of the status page (13.3.1, 13.3.2).
+     Marks: name, user_text, path_text, kind_text, state_text,
             percent, percent_text, size_text, created_text,
             expires_text, progress_class, id, download_url.
-     Блоки:
-       progress       - полоса прогресса и процент (идёт сборка)
-       download_btn   - кнопка «Скачать» (готовый архив)
-       delete_btn     - кнопка «Удалить» (готовый или ошибочный)
-       cancel_btn     - кнопка «Отменить» (идёт сборка)
-       error          - сообщение об ошибке
-     Подставляется в: w_status_archives.html (блок archive_row).
+     Blocks:
+       progress       - the progress bar and percent (building)
+       download_btn   - the "Download" button (ready archive)
+       delete_btn     - the "Delete" button (ready or failed)
+       cancel_btn     - the "Cancel" button (building)
+       error          - error message
+     Embedded into: w_status_archives.html (archive_row block).
      ============================================================ -->
 <div class="archive_row" data-id="{id}">
     <div class="archive_row_name">{name}</div>
     <div class="archive_row_meta">Запросил: {user_text}
         &middot; папка: {path_text} &middot; вид: {kind_text}
         &middot; состояние: {state_text}</div>
-    <!-- Прогресс сборки -->
+    <!-- Build progress -->
     <!-- START BLOCK: progress -->
         <div class="progress_outer visible">
             <div class="progress_inner" style="width: {percent}%"></div>
@@ -26,7 +26,7 @@
     <div class="archive_row_meta">Размер: {size_text}
         &middot; создан: {created_text}
         &middot; истекает: {expires_text}</div>
-    <!-- Ошибка сборки архива -->
+    <!-- Archive build error -->
     <!-- START BLOCK: error -->
         <div class="error_msg visible">{error}</div>
     <!-- END BLOCK: error -->

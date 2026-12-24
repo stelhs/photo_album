@@ -1,19 +1,19 @@
 <!-- ============================================================
-     Блок «Самые тяжёлые видеофайлы (топ-20)» страницы статуса
-     (ModStatus), данные - state.videosTop (13.2).
-     Блоки:
-       videos_empty - видеофайлов нет
-       videos       - список; подблок video_row повторяется
-                      (готовый HTML из w_status_video_row.html)
-     Подставляется в: mod_status.html (элемент #status_videos_top).
+     The "Heaviest video files (top 20)" block of the status page
+     (ModStatus), data - state.videosTop (13.2).
+     Blocks:
+       videos_empty - no video files
+       videos       - the list; the video_row subblock repeats
+                      (ready HTML from w_status_video_row.html)
+     Embedded into: mod_status.html (#status_videos_top element).
      ============================================================ -->
 
-<!-- Видеофайлов нет -->
+<!-- No video files -->
 <!-- START BLOCK: videos_empty -->
     <div class="empty_note">Видеофайлов нет</div>
 <!-- END BLOCK: videos_empty -->
 
-<!-- Список самых тяжёлых видеофайлов -->
+<!-- The heaviest video file list -->
 <!-- START BLOCK: videos -->
     <div class="videos_top_list">
         <!-- START BLOCK: video_row -->

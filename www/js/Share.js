@@ -6,8 +6,8 @@ import { ArchiveBox } from './Archives_UI.js'
 
 // Public folder page (share link /s/TOKEN/relpath, see shareUrl).
 // Works without login; navigation stays inside the shared folder (12.2).
-// Разметка страницы — в шаблонах share_page.html, w_folder_card_share.html,
-// w_photo_tile.html и w_breadcrumbs_share.html (получаются через /api/setup).
+// Page markup lives in share_page.html, w_folder_card_share.html,
+// w_photo_tile.html and w_breadcrumbs_share.html (from /api/setup).
 function parseLocation() {
     const parts = window.location.pathname.split('/').filter(x => x)
     let token = ''
@@ -75,7 +75,7 @@ class SharePage {
         await this.load()
     }
 
-    // Шаблоны страницы приходят с сервера (GET /api/setup, без авторизации)
+    // Page templates come from the server (GET /api/setup, no auth)
     async obtainTemplates() {
         if (this.templates)
             return
@@ -115,7 +115,7 @@ class SharePage {
             'body': JSON.stringify(params)})
     }
 
-    // 20.5: архив по ссылке (с ограничениями shareArchiveMaxSize)
+    // 20.5: the archive by link (limited by shareArchiveMaxSize)
     downloadArchive(kind) {
         const subEl = document.getElementById('download_subfolders')
         const subfolders = subEl ? !!subEl.checked : true
@@ -128,8 +128,8 @@ class SharePage {
         return this.archiveBox.start(kind, this.rel || '', subfolders)
     }
 
-    // Архив по ссылке готов, отменён или удалён - перечитать
-    // страницу (кнопки блока прогресса живут до перерисовки)
+    // The share archive is ready, cancelled or deleted - reload
+    // the page (progress block buttons live until a re-render)
     async onArchiveFinished() {
         await this.load()
     }
@@ -206,7 +206,11 @@ class SharePage {
     }
 
     breadcrumbsHtml() {
-        const crumbs = this.folder.breadcrumbs || []
+        // empty crumbs and "/" are not shown (the share root)
+        const crumbs = (this.folder.breadcrumbs || []).filter((crumb) => {
+            const name = String((crumb && crumb.name) || '').trim()
+            return name != '' && name != '/'
+        })
         let html = ''
         for (let i = 0; i < crumbs.length; i++) {
             const crumb = crumbs[i]

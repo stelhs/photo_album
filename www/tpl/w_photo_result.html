@@ -1,18 +1,18 @@
 <!-- ============================================================
-     Плитка найденной фотографии (ModSearch).
-     Клик открывает папку с этой фотографией в просмотрщике.
-     Метки: link, thumb, name, description, tags_text, folder_display.
-     Блоки: description, tags.
-     Подставляется в: mod_search.html (блок photo_row).
+     A found photo tile (ModSearch).
+     A click opens the folder with this photo in the viewer.
+     Marks: link, thumb, name, description, tags_text, folder_display.
+     Blocks: description, tags.
+     Embedded into: mod_search.html (photo_row block).
      ============================================================ -->
 <div class="photo_tile photo_result"
      onclick="window.location.hash='{link}'">
     <img src="{thumb}" loading="lazy" alt="{name}">
-    <!-- Описание фотографии (если задано) -->
+    <!-- Photo description (when set) -->
     <!-- START BLOCK: description -->
         <div class="photo_desc">{description}</div>
     <!-- END BLOCK: description -->
-    <!-- Теги фотографии (если заданы) -->
+    <!-- Photo tags (when set) -->
     <!-- START BLOCK: tags -->
         <div class="photo_tags">{tags_text}</div>
     <!-- END BLOCK: tags -->

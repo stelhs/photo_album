@@ -1,28 +1,28 @@
 <!-- ============================================================
-     Список папок, в которых встречается фотография
-     (блок «Фотография» в форме метаданных, ModFolder.js).
-     Блоки:
-       folders     - есть папки; подблок folder повторяется
-       folder      - одна папка со своим путём
-       folders_empty - фото не найдено ни в одной папке
-       folders_error - ошибка загрузки списка папок
-     Подставляется в: mod_folder.html (блок photo_meta_box,
-     элемент #photo_meta_folders).
+     The list of folders holding the photo
+     (the "Photo" block of the metadata form, ModFolder.js).
+     Blocks:
+       folders     - there are folders; the folder subblock repeats
+       folder      - one folder with its own path
+       folders_empty - the photo is in no folder
+       folders_error - can not load the folder list
+     Embedded into: mod_folder.html (photo_meta_box block,
+     #photo_meta_folders element).
      ============================================================ -->
 
-<!-- Список папок: строка на каждую папку -->
+<!-- The folder list: a row for every folder -->
 <!-- START BLOCK: folders -->
     <!-- START BLOCK: folder -->
         <div class="photo_meta_folder"><span>{display}</span></div>
     <!-- END BLOCK: folder -->
 <!-- END BLOCK: folders -->
 
-<!-- Заглушка: фотография не найдена ни в одной папке -->
+<!-- Stub: the photo is in no folder -->
 <!-- START BLOCK: folders_empty -->
     <div class="empty_note">Фото не найдено ни в одной папке</div>
 <!-- END BLOCK: folders_empty -->
 
-<!-- Ошибка загрузки списка папок -->
+<!-- Can not load the folder list -->
 <!-- START BLOCK: folders_error -->
     <div class="error_msg visible">{message}</div>
 <!-- END BLOCK: folders_error -->

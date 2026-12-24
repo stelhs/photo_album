@@ -1,7 +1,7 @@
 // Hierarchical folder picker widget (9.2.1). Opens as a modal dialog,
 // lets user expand/collapse folders, select one, create a new subfolder
 // inside the selected one and confirm or cancel.
-// Разметка диалога и узлов дерева — в шаблонах folder_picker.html и
+// The dialog and tree node markup lives in folder_picker.html and
 // w_picker_node.html.
 export class FolderPicker {
     static Error = class extends Error {}

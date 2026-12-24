@@ -1,14 +1,14 @@
 <!-- ============================================================
-     Плитка видео в режиме редактирования папки (ModFolder, 9.2.2):
-     выбор, удаление, метаданные и строка сведений (длительность,
-     размер, размер кадра), если они известны.
-     Метки: name, hash, description, tags_text, meta_text.
-     Блоки:
-       poster_img         - постер видео (если есть)
-       poster_placeholder - заглушка со значком ▶
-       description        - описание видео
-       tags               - теги видео
-     Подставляется в: mod_folder.html (блок video_edit_row).
+     A video tile in the folder edit mode (ModFolder, 9.2.2):
+     select, delete, metadata and an info line (duration, size,
+     frame size) when they are known.
+     Marks: name, hash, description, tags_text, meta_text.
+     Blocks:
+       poster_img         - the video poster (when present)
+       poster_placeholder - a stub with the play icon
+       description        - video description
+       tags               - video tags
+     Embedded into: mod_folder.html (video_edit_row block).
      ============================================================ -->
 <div class="photo_tile selectable video_edit_tile" data-name="{name}"
      onclick="ui.pushUiEvent('photoSelect', this.dataset)">
@@ -26,11 +26,11 @@
           onclick="event.stopPropagation();
               ui.pushUiEvent('photoMetaShow', this.dataset)">&#9998;</span>
     <div class="video_edit_meta">{meta_text}</div>
-    <!-- Описание видео (если задано) -->
+    <!-- Video description (when set) -->
     <!-- START BLOCK: description -->
         <div class="photo_desc">{description}</div>
     <!-- END BLOCK: description -->
-    <!-- Теги видео (если заданы) -->
+    <!-- Video tags (when set) -->
     <!-- START BLOCK: tags -->
         <div class="photo_tags">{tags_text}</div>
     <!-- END BLOCK: tags -->

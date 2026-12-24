@@ -62,9 +62,9 @@ function fmtSize(bytes) {
     return (bytes / (1024 * 1024)).toFixed(1) + ' МБ';
 }
 
-// Размер в двоичных единицах (12.2): меньше 1 ГБ - «N МБ» (целое,
-// округление вниз), меньше 1 ТБ - «N.N ГБ» (или целое от 100 ГБ),
-// иначе - «N.NN ТБ».
+// Size in binary units (12.2): below 1 GB - "N MB" (whole,
+// rounded down), below 1 TB - "N.N GB" (or whole from 100 GB),
+// otherwise - "N.NN TB".
 function formatSize(bytes) {
     const num = Number(bytes);
     if (bytes === null || bytes === undefined || isNaN(num))
@@ -82,7 +82,7 @@ function formatSize(bytes) {
     return (num / tb).toFixed(2) + ' ТБ';
 }
 
-// Значения приватности и их подписи для интерфейса
+// Privacy values and their labels for the interface
 const PRIVACY_VALUES = ['public', 'private', 'superPrivate'];
 
 const PRIVACY_LABELS = {'public': 'Видят все',
@@ -94,11 +94,17 @@ function privacyLabel(value) {
 }
 
 
-// Цепочка пути к папке: «Альбомы / alb1 / Sub». Последний уровень без
-// ссылки, промежуточные ведут в раздел «Альбомы» этого уровня.
-// provider - тот, у кого есть tplRender (модуль страницы или ui).
+// The folder path chain: "Albums / alb1 / Sub". The last level has
+// no link, the middle ones lead to "Albums" of that level.
+// provider - whoever has tplRender (the page module or ui).
 function breadcrumbsHtml(provider, folder) {
     let crumbs = ((folder && folder['breadcrumbs']) || []).slice()
+    // the storage root has no crumb of its own: empty names and "/"
+    // are not shown in the address line (otherwise "Albums / /")
+    crumbs = crumbs.filter((crumb) => {
+        const name = String((crumb && crumb['name']) || '').trim()
+        return name != '' && name != '/'
+    })
     crumbs.unshift({'name': 'Альбомы', 'path': ''})
     let html = ''
     for (let i = 0; i < crumbs.length; i++) {
@@ -121,8 +127,8 @@ function breadcrumbsHtml(provider, folder) {
     return html
 }
 
-// Копирование текста в буфер обмена. На http в локальной сети
-// navigator.clipboard недоступен, поэтому есть запасной способ.
+// Copy text to the clipboard. Over http in a local network
+// navigator.clipboard is unavailable, so there is a fallback.
 function copyToClipboard(text) {
     if (navigator.clipboard && window.isSecureContext)
         return navigator.clipboard.writeText(text)

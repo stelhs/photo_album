@@ -1,13 +1,13 @@
 <!-- ============================================================
-     Плитка фотографии для сетки галереи
-     (страница альбома, страница папки, страница по ссылке).
-     Ссылка .photo_link используется PhotoSwipe (data-pswp-*).
-     Метки: url, thumb, width, height, name, origName,
+     A photo tile for the gallery grid
+     (album page, folder page, share page).
+     The .photo_link link is used by PhotoSwipe (data-pswp-*).
+     Marks: url, thumb, width, height, name, origName,
             description, tags_text.
-     Блоки: description (подпись), tags (теги).
-     Подставляется в: mod_album_tree.html (блок photo_row),
-     mod_folder.html (блок photo_row),
-     share_page.html (блок photo_row).
+     Blocks: description (caption), tags (tags).
+     Embedded into: mod_album_tree.html (photo_row block),
+     mod_folder.html (photo_row block),
+     share_page.html (photo_row block).
      ============================================================ -->
 <div class="photo_tile">
     <a class="photo_link" href="{url}"
@@ -18,11 +18,11 @@
        data-pswp-tags="{tags_text}">
         <img src="{thumb}" loading="lazy" alt="{name}">
     </a>
-    <!-- Описание фотографии (если задано) -->
+    <!-- Photo description (when set) -->
     <!-- START BLOCK: description -->
         <div class="photo_desc">{description}</div>
     <!-- END BLOCK: description -->
-    <!-- Теги фотографии (если заданы) -->
+    <!-- Photo tags (when set) -->
     <!-- START BLOCK: tags -->
         <div class="photo_tags">{tags_text}</div>
     <!-- END BLOCK: tags -->

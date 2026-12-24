@@ -1,16 +1,16 @@
 <!-- ============================================================
-     Строка списка «Самые тяжёлые видеофайлы (топ-20)» (13.2.3):
-     постер или значок, имя, размер, длительность, дата добавления,
-     папки и кнопка «Удалить видео» (только администратору).
-     Клик по постеру или описанию открывает просмотрщик видео
-     (событие videoPlay).
-     Метки: hash, name, size_text, duration_text, added_text,
+     A "Heaviest video files (top 20)" row (13.2.3):
+     a poster or icon, name, size, duration, date added,
+     folders and the "Delete video" button (administrators only).
+     A click on the poster or the caption opens the video viewer
+     (the videoPlay event).
+     Marks: hash, name, size_text, duration_text, added_text,
             folders_html.
-     Блоки:
-       poster_img         - постер видео (если есть)
-       poster_placeholder - заглушка со значком ▶
-       delete_btn         - кнопка «Удалить видео» (администратор)
-     Подставляется в: w_status_videos_top.html (блок video_row).
+     Blocks:
+       poster_img         - the video poster (when present)
+       poster_placeholder - a stub with the play icon
+       delete_btn         - the "Delete video" button (administrators)
+     Embedded into: w_status_videos_top.html (video_row block).
      ============================================================ -->
 <div class="videos_top_row">
     <div class="videos_top_poster videos_top_play" data-hash="{hash}"
@@ -32,7 +32,7 @@
             &middot; добавлено: {added_text}</div>
         <div class="videos_top_folders">{folders_html}</div>
     </div>
-    <!-- Кнопка удаления видео (только администратор) -->
+    <!-- The delete video button (administrators only) -->
     <!-- START BLOCK: delete_btn -->
         <div class="videos_top_actions">
             <a class="btn btn_small" data-hash="{hash}" data-name="{name}"

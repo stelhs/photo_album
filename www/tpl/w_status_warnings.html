@@ -1,19 +1,19 @@
 <!-- ============================================================
-     Блок «Предупреждения» страницы статуса (ModStatus).
-     Строки приходят из summary.warnings: [{level, text, code}].
-     Блоки:
-       warnings_empty - предупреждений нет
-       warnings       - список предупреждений; подблок warning
-                        повторяется (метки level_class, code, text)
-     Подставляется в: mod_status.html (элемент #status_warnings).
+     The "Warnings" block of the status page (ModStatus).
+     Rows come from summary.warnings: [{level, text, code}].
+     Blocks:
+       warnings_empty - no warnings
+       warnings       - the warning list; the warning subblock
+                        repeats (marks level_class, code, text)
+     Embedded into: mod_status.html (#status_warnings element).
      ============================================================ -->
 
-<!-- Предупреждений нет -->
+<!-- No warnings -->
 <!-- START BLOCK: warnings_empty -->
     <div class="empty_note">Предупреждений нет</div>
 <!-- END BLOCK: warnings_empty -->
 
-<!-- Список предупреждений -->
+<!-- The warning list -->
 <!-- START BLOCK: warnings -->
     <ul class="status_warnings_list">
         <!-- START BLOCK: warning -->

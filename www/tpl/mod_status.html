@@ -1,27 +1,27 @@
 <!-- ============================================================
-     Страница раздела «Статус» (ModStatus): текущая операция,
-     последняя синхронизация, сводка хранилища, предупреждения,
-     самые тяжёлые видеофайлы, архивы и расшаренные папки.
-     Содержимое блоков обновляется опросом (ModStatus.refresh)
-     через шаблоны w_status_task.html, w_status_sync.html,
+     The "Status" section page (ModStatus): current operation,
+     last synchronisation, storage summary, warnings,
+     the heaviest videos, archives and shared folders.
+     Block contents are refreshed by polling (ModStatus.refresh)
+     through w_status_task.html, w_status_sync.html,
      w_status_summary.html, w_status_warnings.html,
      w_status_videos_top.html, w_status_archives.html,
      w_status_shares.html.
-     Блоки:
-       integrity_btn  - кнопка «Проверить архив» (администратору)
-       sync_btn       - кнопка «Синхронизировать»: только у
-                        роли client (в "sync" конфига)
-       sync_section   - блок «Последняя синхронизация»: только
-                        у роли client
-     Подставляется в: body.html (блок module_html).
+     Blocks:
+       integrity_btn  - the "Check archive" button (administrators)
+       sync_btn       - the "Synchronize" button: only for the
+                        client role (in the "sync" config section)
+       sync_section   - the "Last synchronisation" block: only for
+                        the client role
+     Embedded into: body.html (module_html block).
      ============================================================ -->
 <div class="page">
-    <!-- Кнопки запуска операций (блокируются, пока задача идёт) -->
+    <!-- Operation buttons (locked while a task is running) -->
     <div class="toolbar">
         <a class="btn" id="status_actualize"
            onclick="ui.pushUiEvent('runActualize')">Актуализировать</a>
-        <!-- Кнопка синхронизации: только на клиенте (есть с чем
-             синхронизироваться) -->
+        <!-- The synchronize button: client only (there is something
+             to synchronize with) -->
         <!-- START BLOCK: sync_btn -->
             <a class="btn" id="status_sync"
                onclick="ui.pushUiEvent('runSync')">
@@ -29,7 +29,7 @@
         <!-- END BLOCK: sync_btn -->
         <a class="btn btn_small btn_gray" id="status_restore"
            onclick="ui.pushUiEvent('runRestore')">Восстановить ссылки</a>
-        <!-- Кнопка проверки архива (22.10.2, только администратор) -->
+        <!-- Archive check button (22.10.2, administrators only) -->
         <!-- START BLOCK: integrity_btn -->
             <a class="btn btn_small btn_gray" id="status_integrity"
                onclick="ui.pushUiEvent('runIntegrity')">
@@ -43,7 +43,7 @@
         <div id="status_task"></div>
     </div>
 
-    <!-- Последняя синхронизация: только на клиенте -->
+    <!-- Last synchronisation: client only -->
     <!-- START BLOCK: sync_section -->
         <div class="status_block">
             <div class="section_title">Последняя синхронизация</div>
