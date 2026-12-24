@@ -37,6 +37,9 @@ class Albums():
         s.blobs = Albums.Blobs(s)
         s.tree = Albums.Tree(s)
         s.migration = s.migrateBlobDir()
+        # read-only snapshots of the status page (summary, videos
+        # top, shares): kept per access kind, see _snapshotCached()
+        s._snapshots = {}
         s.ensureDirs()
         s.migrateLegacyPosters()
         s.cleanupTmp()
@@ -398,8 +401,10 @@ class Albums():
 
     def childFolders(s, path):
         path = s.normalizePath(path)
-        with s.lock:
-            rows = [f for f in s.folders.values() if f.parentPath() == path]
+        # list() of the folder map is atomic, so the status page does
+        # not wait for Albums.lock while actualization is running
+        rows = [f for f in list(s.folders.values())
+                if f.parentPath() == path]
         rows.sort(key=lambda f: f.name().lower())
         return rows
 
@@ -419,6 +424,28 @@ class Albums():
         if access is None:
             return Albums.Access(s, None)
         return access
+
+    def _snapshotKey(s, key, access=None, extra=None):
+        cacheKey = ''
+        if access is not None:
+            try:
+                cacheKey = access.cacheKey()
+            except Exception:
+                cacheKey = ''
+        return (key, cacheKey, extra)
+
+    def _snapshotCached(s, key, access=None, extra=None):
+        return s._snapshots.get(s._snapshotKey(key, access, extra))
+
+    def _snapshotStore(s, key, value, access=None, extra=None):
+        s._snapshots[s._snapshotKey(key, access, extra)] = value
+
+    def _snapshotLock(s):
+        # Long tasks (actualization) hold Albums.lock for seconds or
+        # minutes; the status page polls /api/status every couple of
+        # seconds and must not hang. When the lock is busy the caller
+        # returns the last known snapshot instead.
+        return s.lock.acquire(blocking=False)
 
     def breadcrumbs(s, folder):
         # Path segments from the root to the folder: name and slug path.
@@ -485,21 +512,62 @@ class Albums():
 
     # ----- actualization (scan and self-repair) -----
 
+    def _countAlbumEntries(s):
+        # Pre-count of the actualize work for the progress bar: the
+        # number of folders and of entries (links and files) under
+        # albums/, metadata.json is skipped like in _scanDir()
+        folders = 0
+        entries = 0
+        for root, dirs, files in os.walk(s.dirPath()):
+            folders += 1
+            for name in files:
+                if (name == 'metadata.json' or
+                        name.startswith('metadata.json.conflict')):
+                    continue
+                entries += 1
+        return folders, entries
+
     def actualize(s, progress=None):
         # Scan albums/, import real image files into blob/, validate
         # links, create/normalize folder metadata, resolve photo metadata
         # conflicts, remove orphaned blobs, rebuild tree.json.
+        # The progress bar covers the whole run: one step per folder,
+        # per entry of albums/ and per blob plus six final phases.
         warnings = []
         with s.lock:
             s.ensureDirs()
             s._keepHashes = {'photo': set(), 'video': set()}
             if progress:
-                progress.setMessage("Сканирование albums")
+                progress.reset()
+                progress.setMessage("Подготовка: подсчёт файлов")
             s.blobs.scanPhysical('photo')
             s.blobs.scanPhysical('video')
+            blobsCount = (len(s.blobs.physical) +
+                          len(s.blobs.physicalVideo))
+            foldersTotal, entriesTotal = s._countAlbumEntries()
+            if progress:
+                # one step per entry of albums/ and per blob, the root
+                # folder itself is not an entry, plus six final phases
+                progress.setTotal(max(foldersTotal - 1, 0) + entriesTotal +
+                                  blobsCount + 6)
+                progress.setCurrent(0)
+                progress.setMessage(
+                    "Сканирование albums: папок %d, файлов %d, "
+                    "блобов %d" % (
+                        max(foldersTotal - 1, 0), entriesTotal,
+                        blobsCount))
+            s._scanState = {'folders': 0, 'foldersTotal': foldersTotal,
+                            'entries': 0, 'entriesTotal': entriesTotal}
             folders = {}
-            s._scanDir(s.dirPath(), None, progress, warnings, folders)
+            try:
+                s._scanDir(s.dirPath(), None, progress, warnings,
+                           folders)
+            finally:
+                s._scanState = None
             s.folders = folders
+            if progress:
+                progress.setMessage("Сверка метаданных блобов")
+                progress.step()
             s.blobs.resolveConflicts(warnCb=warnings.append)
             used = {'photo': set(), 'video': set()}
             for folder in folders.values():
@@ -511,13 +579,26 @@ class Albums():
             for kind in ('photo', 'video'):
                 used[kind] |= s._keepHashes.get(kind, set())
             s.blobs.cleanupOrphans(used['photo'], used['video'],
-                                   warnCb=warnings.append)
+                                   warnCb=warnings.append,
+                                   progress=progress)
+            if progress:
+                progress.setMessage("Пересчёт метаданных блобов")
+                progress.step()
             s.blobs.recalcMetadataFile('photo')
             s.blobs.recalcMetadataFile('video')
+            if progress:
+                progress.setMessage("Сборка дерева папок")
+                progress.step()
             s.tree.load()
             s.tree.rebuild(folders)
+            if progress:
+                progress.setMessage("Карта ссылок")
+                progress.step()
             s.cleanupTmp(3600)
             s.saveLinkMap()
+            if progress:
+                progress.setMessage("Статистика хранилища")
+                progress.step()
             s.saveStatsSnapshot()
             s.warnings = warnings
             for warning in warnings:
@@ -694,8 +775,17 @@ class Albums():
             newRel = ("%s/%s" % (parentNewRel, newDirName)
                       if parentNewRel else newDirName)
             relPath = newRel
+        state = getattr(s, '_scanState', None)
         if progress:
-            progress.setMessage("Сканирование /%s" % relPath)
+            if state:
+                state['folders'] += 1
+                progress.setMessage(
+                    "Папки %d из %d · файлы %d из %d · /%s" % (
+                        state['folders'], state['foldersTotal'],
+                        state['entries'], state['entriesTotal'],
+                        relPath))
+            else:
+                progress.setMessage("Сканирование /%s" % relPath)
         try:
             entries = sorted(os.scandir(currentAbs), key=lambda e: e.name)
         except OSError as e:
@@ -749,14 +839,18 @@ class Albums():
                         "не найден" % (entryName, relPath, blobName))
                     continue
                 links[entryName] = blobName
-                if progress:
-                    progress.step()
             elif entry.is_dir(follow_symlinks=False):
                 subdirs.append(entryName)
             elif entry.is_file(follow_symlinks=False):
                 if s.blobs.isMediaFile(path):
                     if progress:
-                        progress.setMessage("Импорт %s" % entryName)
+                        if state:
+                            progress.setMessage(
+                                "Импорт %s · файлы %d из %d" % (
+                                    entryName, state['entries'],
+                                    state['entriesTotal']))
+                        else:
+                            progress.setMessage("Импорт %s" % entryName)
                     result = s.blobs.importFile(path, origName=entryName,
                                                 warnCb=warnings.append,
                                                 checkLimit=True)
@@ -772,10 +866,10 @@ class Albums():
                 elif not entryName.startswith('.'):
                     warnings.append("файл %s в папке /%s не является фото "
                                     "или видео" % (entryName, relPath))
-                if progress:
-                    progress.step()
             if progress:
                 progress.step()
+                if state:
+                    state['entries'] += 1
 
         if isRoot:
             for sub in subdirs:
@@ -809,8 +903,7 @@ class Albums():
         folder = Albums.Folder(s, newRel, meta)
         folder.links = links
         folders[newRel] = folder
-        if progress:
-            progress.step()
+        # the folder itself was already counted as an entry of its parent
         for sub in subdirs:
             s._scanDir("%s/%s" % (currentAbs, sub), newRel, progress,
                        warnings, folders)
@@ -1461,9 +1554,14 @@ class Albums():
         access = s.accessFor(access)
         userId = access.userId()
         isAdmin = access.isAdmin()
-        rows = []
-        with s.lock:
+        if not s._snapshotLock():
+            cached = s._snapshotCached('shares', access)
+            return cached if cached is not None else []
+        try:
             folders = list(s.folders.values())
+        finally:
+            s.lock.release()
+        rows = []
         for folder in folders:
             token = folder.shareToken()
             if not token:
@@ -1492,6 +1590,7 @@ class Albums():
                                    else max(expired - now(), 0)),
                 'canClose': bool(isAdmin or author == userId)})
         rows.sort(key=lambda row: row['shareCreated'] or 0, reverse=True)
+        s._snapshotStore('shares', rows, access)
         return rows
 
     def _loginById(s, userId):
@@ -1812,10 +1911,17 @@ class Albums():
         return s.saveLinkMap()
 
     def videosTop(s, limit=20, access=None):
-        # 13.2: the heaviest video files of blob_video/
-        rows = []
-        with s.lock:
+        # 13.2: the heaviest video files of blob_video/. A long task
+        # may hold Albums.lock: then the last snapshot is returned.
+        limit = int(limit)
+        if not s._snapshotLock():
+            cached = s._snapshotCached('videosTop', None, limit)
+            return cached if cached is not None else []
+        try:
             snapshot = list(s.blobs.physicalVideo.items())
+        finally:
+            s.lock.release()
+        rows = []
         for hash, blobName in snapshot:
             path = s.blobs.blobPath(blobName, kind='video')
             try:
@@ -1832,23 +1938,29 @@ class Albums():
                                     if meta.get('poster') else None),
                          'folders': [], 'folderCount': 0})
         rows.sort(key=lambda row: row['size'], reverse=True)
-        rows = rows[:int(limit)]
-        if not rows:
-            return rows
-        linkmap = s.linkMap()
-        for row in rows:
-            folders = linkmap.get(row['hash'], [])
-            row['folderCount'] = len(folders)
-            row['folders'] = folders[:3]
-            row['foldersMore'] = max(len(folders) - 3, 0)
+        rows = rows[:limit]
+        if rows:
+            linkmap = s.linkMap()
+            for row in rows:
+                folders = linkmap.get(row['hash'], [])
+                row['folderCount'] = len(folders)
+                row['folders'] = folders[:3]
+                row['foldersMore'] = max(len(folders) - 3, 0)
+        s._snapshotStore('videosTop', rows, None, limit)
         return rows
 
     def heavyFolders(s, limit=10, access=None):
         # D4: the heaviest folders by total video size
         access = s.accessFor(access)
-        rows = []
-        with s.lock:
+        limit = int(limit)
+        if not s._snapshotLock():
+            cached = s._snapshotCached('heavyFolders', access, limit)
+            return cached if cached is not None else []
+        try:
             folders = list(s.folders.values())
+        finally:
+            s.lock.release()
+        rows = []
         for folder in folders:
             if not access.visible(folder):
                 continue
@@ -1859,7 +1971,9 @@ class Albums():
                          'displayPath': s.displayPath(folder.path()),
                          'size': size})
         rows.sort(key=lambda row: row['size'], reverse=True)
-        return rows[:int(limit)]
+        rows = rows[:limit]
+        s._snapshotStore('heavyFolders', rows, access, limit)
+        return rows
 
     # ----- archive sources (14.3) -----
 
@@ -2118,14 +2232,19 @@ class Albums():
 
     def summary(s, access=None):
         # D8: folder and album counters count only objects visible to the
-        # user; physical blob counters describe the whole storage
+        # user; physical blob counters describe the whole storage.
+        # While a long task holds Albums.lock the last snapshot is
+        # returned, so the status page keeps working.
         access = s.accessFor(access)
-        with s.lock:
+        if not s._snapshotLock():
+            cached = s._snapshotCached('summary', access)
+            return cached if cached is not None else {}
+        try:
             photoCount = len(s.blobs.physical)
             videoCount = len(s.blobs.physicalVideo)
             photoSize = s.blobSize('photo')
             videoSize = s.blobSize('video')
-            visibleFolders = [f for f in s.folders.values()
+            visibleFolders = [f for f in list(s.folders.values())
                               if access.visible(f)]
             folderCount = len(visibleFolders)
             albumCount = 0
@@ -2134,6 +2253,8 @@ class Albums():
                        for linkName in folder.links):
                     albumCount += 1
             folderWarnings = list(s.warnings)
+        finally:
+            s.lock.release()
         limit = s.blobs.quotaLimit()
         percent = 0
         if limit:
@@ -2144,7 +2265,7 @@ class Albums():
             warnings.append({'level': 'warning', 'code': 'actualize',
                              'text': text})
         total = s.blobs.diskTotal()
-        return {'blobCount': photoCount + videoCount,
+        result = {'blobCount': photoCount + videoCount,
                 'blobSize': photoSize + videoSize,
                 'blobPhotoSize': photoSize,
                 'blobVideoSize': videoSize,
@@ -2161,8 +2282,10 @@ class Albums():
                 'foldersCount': folderCount,
                 'albumCount': albumCount,
                 'albumsCount': albumCount,
-                'warningsCount': len(warnings),
-                'warnings': warnings[:100]}
+                  'warningsCount': len(warnings),
+                  'warnings': warnings[:100]}
+        s._snapshotStore('summary', result, access)
+        return result
 
     def __repr__(s):
         text = "Albums (%d folders):\n" % len(s.folders)

@@ -30,6 +30,21 @@ class AlbumsAccess():
             return False
         return s.user.readOnly()
 
+    def cacheKey(s):
+        # Key of the read-only snapshots cached by Albums for the
+        # status page: a cached answer is given only to the same kind
+        # of access (privacy options and folder scope matter)
+        user = s.user
+        if user is None:
+            return 'all'
+        try:
+            folders = ','.join(user.folders() or [])
+        except Exception:
+            folders = ''
+        return '%s|%s|%s|%s|%s|%s' % (
+            user.id(), int(s.isAdmin()), int(s.showSuperprivate()),
+            int(s.canViewPrivate()), int(s.readOnly()), folders)
+
     # ----- visibility (6.3, 6.4, 6.8) -----
 
     def privacyVisible(s, privacy):
@@ -57,12 +72,13 @@ class AlbumsAccess():
         if not s.folderInScope(folder.path()):
             return False
         parts = folder.path().split('/')
-        with s.albums.lock:
-            for i in range(len(parts)):
-                subPath = '/'.join(parts[:i + 1])
-                row = s.albums.folders.get(subPath)
-                if row is not None and not s.privacyVisible(row.privacy()):
-                    return False
+        # read the in-memory map without waiting for Albums.lock: the
+        # status page must answer while actualization holds the lock
+        for i in range(len(parts)):
+            subPath = '/'.join(parts[:i + 1])
+            row = s.albums.folders.get(subPath)
+            if row is not None and not s.privacyVisible(row.privacy()):
+                return False
         return True
 
     def blobVisible(s, hash):

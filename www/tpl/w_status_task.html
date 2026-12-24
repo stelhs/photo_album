@@ -5,6 +5,7 @@
        task       - the operation description; subblocks:
          finished  - finish time
          progress  - progress with a bar and percents
+                    (marks pct, current, total, left)
          spinner   - an indicator without a known total amount
          done_count - the number of processed objects
          message   - message
@@ -31,7 +32,8 @@
         <div class="progress_outer visible">
             <div class="progress_inner" style="width: {pct}%"></div>
         </div>
-        <div class="status_line">{pct}% ({current} из {total})</div>
+        <div class="status_line">{pct}% &middot; сделано {current} из
+            {total} &middot; осталось {left}</div>
     <!-- END BLOCK: progress -->
     <!-- Progress without a total amount -->
     <!-- START BLOCK: spinner -->

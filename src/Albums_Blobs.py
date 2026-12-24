@@ -1038,7 +1038,8 @@ class AlbumsBlobs():
                            'видео' if kind == 'video' else 'фото',
                            hash, best[0]))
 
-    def cleanupOrphans(s, usedPhoto, usedVideo=None, warnCb=None):
+    def cleanupOrphans(s, usedPhoto, usedVideo=None, warnCb=None,
+                       progress=None):
         # Delete physical blobs, metadata and posters which are not
         # referenced by any folder link.
         removed = 0
@@ -1047,10 +1048,20 @@ class AlbumsBlobs():
             usedPhoto = usedPhoto.get('photo', set())
         used = {'photo': set(usedPhoto or ()),
                 'video': set(usedVideo or ())}
+        total = (len(s.physicalFor('photo')) +
+                 len(s.physicalFor('video')))
+        checked = 0
         with s.lock:
             for kind in AlbumsBlobs.KINDS:
                 phys = s.physicalFor(kind)
                 for hash, name in list(phys.items()):
+                    checked += 1
+                    if progress:
+                        progress.step()
+                        if checked % 25 == 1 or checked == total:
+                            progress.setMessage(
+                                "Проверка сирот: %d из %d" % (
+                                    checked, total))
                     if hash in used[kind]:
                         continue
                     paths = [s.blobPath(name, kind=kind),

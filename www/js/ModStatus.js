@@ -55,7 +55,7 @@ export class ModStatus extends ModuleBase {
                 return
             }
             this.refresh()
-        }, 1500)
+        }, 2000)
     }
 
     stopPolling() {
@@ -169,13 +169,16 @@ export class ModStatus extends ModuleBase {
         if (task['state'] == 'running') {
             if (hasTotal) {
                 const totalNum = Number(total)
+                // floor: 100% only when everything is done, otherwise the
+                // bar would show 100% while items are still left
                 const pct = totalNum > 0 ?
                     Math.min(100,
-                             Math.round(current / totalNum * 100)) : 0
+                             Math.floor(current / totalNum * 100)) : 0
                 tpl.assign('progress', {
                     'pct': pct,
                     'current': current,
-                    'total': totalNum})
+                    'total': totalNum,
+                    'left': Math.max(totalNum - current, 0)})
             } else {
                 tpl.assign('spinner', {'current': current})
             }
