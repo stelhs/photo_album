@@ -759,32 +759,38 @@ class Albums():
         # 4.5.4: metadata is read and the folder is renamed before its
         # content is walked, so warnings show the final folder path
         meta = None
+        # 6.1: the display name of the folder; the directory itself is
+        # always a latin slug of it
         name = os.path.basename(currentAbs)
         if not isRoot:
+            dirName = os.path.basename(currentAbs)
             metaPath = "%s/metadata.json" % currentAbs
             meta = s._readJson(metaPath)
             if not isinstance(meta, dict):
                 meta = None
-            if meta is not None:
-                dirName = os.path.basename(currentAbs)
-                if meta.get('name') is not None:
-                    name = str(meta.get('name'))
-                else:
-                    name = dirName
-                name = name.strip() or dirName
-                desired = Albums.titleToDirName(name)
-                if desired != dirName:
-                    newName = s.uniqueDirName(os.path.dirname(currentAbs),
-                                              name)
-                    newAbs = "%s/%s" % (os.path.dirname(currentAbs),
-                                        newName)
-                    try:
-                        os.replace(currentAbs, newAbs)
-                        currentAbs = newAbs
-                    except OSError as e:
-                        warnings.append("не удалось переименовать папку "
-                                        "%s в %s: %s" % (
-                                            dirName, newName, e))
+            if meta is not None and meta.get('name') is not None:
+                name = str(meta.get('name'))
+            name = name.strip() or dirName
+            # a manual folder copied into albums/ may have no
+            # metadata.json yet: it is renamed too, and the raw
+            # directory name becomes the display name of the metadata
+            # written below
+            desired = Albums.titleToDirName(name)
+            if desired != dirName:
+                # the folder's own directory is not taken: otherwise a
+                # slug with a -2 suffix would move to -3 on every run
+                newName = s.uniqueDirName(os.path.dirname(currentAbs),
+                                          name, excludeDirName=dirName)
+                newAbs = "%s/%s" % (os.path.dirname(currentAbs), newName)
+                try:
+                    os.replace(currentAbs, newAbs)
+                    currentAbs = newAbs
+                    s.migration['renames'] = (
+                        s.migration.get('renames', 0) + 1)
+                except OSError as e:
+                    warnings.append("не удалось переименовать папку "
+                                    "%s в %s: %s" % (
+                                        dirName, newName, e))
         newDirName = os.path.basename(currentAbs)
         if isRoot:
             newRel = ''
@@ -896,9 +902,10 @@ class Albums():
             return
 
         needMeta = False
-        if meta is None and (links or subdirs):
-            # manual folder with photos or subfolders got minimal metadata
-            meta = {'name': newDirName, 'description': '', 'tags': [],
+        if meta is None:
+            # a manual folder got minimal metadata: the display name is
+            # the name of the directory it had on disk (6.1)
+            meta = {'name': name, 'description': '', 'tags': [],
                     'shareToken': None, 'shareExpired': None,
                     'shareSubfolders': True}
             needMeta = True

@@ -29,7 +29,8 @@ class PhotoAlbum():
         # to the audit journal
         migration = getattr(s.albums, 'migration', None)
         if isinstance(migration, dict) and (migration.get('blobFiles') or
-                                            migration.get('refs')):
+                                            migration.get('refs') or
+                                            migration.get('renames')):
             s.audit.log(None, 'storageMigrate',
                         str(migration.get('to', '')),
                         details=migration)

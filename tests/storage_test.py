@@ -649,6 +649,87 @@ ck.check('actualize is idempotent on a clean storage',
          warnings2 == [] and countsBefore == countsAfter,
          (warnings2, countsBefore, countsAfter))
 
+# ===== 6.1: directory names are latin slugs also for manual folders =====
+
+ck.section('actualize: directory names are latin slugs (6.1)')
+albumsDir = albums.dirPath()
+rawA = os.path.join(albumsDir, 'Отчёт 2024! (черновик)')
+rawAChild = os.path.join(rawA, 'Вложенная папка 2')
+rawB = os.path.join(albumsDir, 'Отчёт 2024 (черновик)')
+os.makedirs(rawAChild, exist_ok=True)
+os.makedirs(rawB, exist_ok=True)
+write_bytes(os.path.join(rawA, 'снимок 1.JPG'), EXIF_JPG)
+write_bytes(os.path.join(rawAChild, 'снимок 2.JPG'), EXIF_JPG)
+write_bytes(os.path.join(rawB, 'снимок 3.JPG'), EXIF_JPG)
+albums.actualize()
+diskNames = dir_names(albumsDir)
+slugA = albums.folderByName('', 'Отчёт 2024! (черновик)')
+slugB = albums.folderByName('', 'Отчёт 2024 (черновик)')
+ck.check('actualize renames manual folders to latin slugs',
+         slugA is not None and slugB is not None and
+         slugA.path() == 'otchet-2024-chernovik-2' and
+         slugB.path() == 'otchet-2024-chernovik' and
+         not os.path.exists(rawA) and not os.path.exists(rawB) and
+         'otchet-2024-chernovik' in diskNames and
+         'otchet-2024-chernovik-2' in diskNames,
+         (diskNames, getattr(slugA, '_path', None),
+          getattr(slugB, '_path', None)))
+childA = albums.folderByName(slugA.path(), 'Вложенная папка 2')
+ck.check('nested manual folders are renamed as well',
+         childA is not None and childA.path() ==
+         'otchet-2024-chernovik-2/vlozhennaya-papka-2' and
+         'vlozhennaya-papka-2' in dir_names(
+             os.path.join(albumsDir, 'otchet-2024-chernovik-2')),
+         (childA.path() if childA else None,
+          dir_names(os.path.join(albumsDir, 'otchet-2024-chernovik-2'))))
+ck.check('every folder directory name is a latin slug',
+         all(re.match(r'^[a-z0-9_-]+$', name) for name in diskNames) and
+         all(re.match(r'^[a-z0-9_/-]+$', path)
+             for path in albums.folders), sorted(albums.folders))
+ck.check('a manual folder keeps the Russian display name',
+         slugA.name() == 'Отчёт 2024! (черновик)' and
+         slugB.name() == 'Отчёт 2024 (черновик)' and
+         childA.name() == 'Вложенная папка 2' and
+         albums.displayPath(slugA.path()) == 'Отчёт 2024! (черновик)' and
+         albums.displayPath(childA.path()) ==
+         'Отчёт 2024! (черновик) / Вложенная папка 2',
+         [slugA.name(), childA.name()])
+ck.check('the metadata of a renamed manual folder is written',
+         read_json(os.path.join(albumsDir, 'otchet-2024-chernovik-2',
+                                'metadata.json')).get('name') ==
+         'Отчёт 2024! (черновик)' and
+         read_json(os.path.join(albumsDir, 'otchet-2024-chernovik-2',
+                                'vlozhennaya-papka-2',
+                                'metadata.json')).get('name') ==
+         'Вложенная папка 2')
+ck.check('links of a renamed manual folder are valid symlinks',
+         all(os.path.islink(os.path.join(albumsDir,
+                                         'otchet-2024-chernovik-2', name))
+             and os.path.exists(os.path.join(
+                 albumsDir, 'otchet-2024-chernovik-2', name))
+             for name in ('снимок 1.JPG',)) and
+         slugA.links.get('снимок 1.JPG') == '%s.jpg' % manualHash and
+         childA.links.get('снимок 2.JPG') == '%s.jpg' % manualHash,
+         dir_names(os.path.join(albumsDir, 'otchet-2024-chernovik-2')))
+warningsSlug = albums.actualize()
+ck.check('a second actualize keeps the slug names',
+         warningsSlug == [] and
+         not os.path.exists(rawA) and not os.path.exists(rawB) and
+         albums.folderByName('', 'Отчёт 2024! (черновик)').path() ==
+         'otchet-2024-chernovik-2' and
+         albums.migration.get('renames', 0) >= 8,
+         (warningsSlug, albums.migration))
+# a folder renamed by hand gets a slug of its new name too
+slugMoved = albums.updateFolder(slugB.path(), name='Отчёт 2024 (новый)')
+ck.check('a folder renamed by hand gets a slug of the new name',
+         slugMoved.path() == 'otchet-2024-novyy' and
+         slugMoved.name() == 'Отчёт 2024 (новый)' and
+         os.path.isdir(os.path.join(albumsDir, 'otchet-2024-novyy')),
+         slugMoved.path())
+albums.deleteFolder(albums.folderByName('', 'Отчёт 2024 (новый)').path())
+albums.deleteFolder(albums.folderByName('', 'Отчёт 2024! (черновик)').path())
+albums.actualize()
+
 # ===== restore links from tree.json =====
 
 ck.section('restore links and tree.json')
@@ -1018,6 +1099,211 @@ ck.check('shareDisable clears the token and returns it',
          albums.folderByPath(shareFolder.path()).shareToken() is None and
          not albums.shareActive(albums.folderByPath(shareFolder.path())),
          disabled)
+
+# ===== access rules (6.5, 6.6): who may change what =====
+
+ck.section('access rules: permissions of a user')
+
+
+class FakeUser():
+    def __init__(s, uid, admin=False, readOnly=False, canPrivate=False,
+                 showSuperprivate=True, folders=None):
+        s.uid = uid
+        s.admin = admin
+        s.readOnlyFlag = readOnly
+        s.canPrivate = canPrivate
+        s.showSuper = showSuperprivate
+        s.foldersList = folders or []
+
+    def id(s):
+        return s.uid
+
+    def login(s):
+        return 'user%d' % s.uid
+
+    def isAdmin(s):
+        return s.admin
+
+    def readOnly(s):
+        return s.readOnlyFlag
+
+    def canViewPrivate(s):
+        return s.canPrivate
+
+    def showSuperprivate(s):
+        return s.showSuper
+
+    def folders(s):
+        return s.foldersList
+
+
+rightsFolder = albums.createFolder('', 'Права доступа', createdBy=7)
+# a distinct photo: the blob author is the user who uploaded it
+rightsPhoto = albums.uploadPhoto(rightsFolder.path(), 'rights.png',
+                                 PNG + b'rights', 'image/png', createdBy=7)
+rightsHash = rightsPhoto.get('hash')
+owner = albums.Access(albums, FakeUser(7))
+other = albums.Access(albums, FakeUser(8))
+admin = albums.Access(albums, FakeUser(1, admin=True))
+readOnlyOwner = albums.Access(albums, FakeUser(7, readOnly=True))
+ck.check('the owner of a folder may delete and edit its photos',
+         owner.canDeletePhoto(rightsFolder, rightsHash) is True and
+         owner.canEditPhotoMeta(rightsHash) is True and
+         owner.canModifyFolder(rightsFolder) is True and
+         owner.canCreate(rightsFolder.path()) is True)
+ck.check('another user may not touch the folder or its photos',
+         other.canDeletePhoto(rightsFolder, rightsHash) is False and
+         other.canEditPhotoMeta(rightsHash) is False and
+         other.canModifyFolder(rightsFolder) is False and
+         other.canChangePrivacy() is False)
+ck.check('an administrator may change anything',
+         admin.canDeletePhoto(rightsFolder, rightsHash) is True and
+         admin.canEditPhotoMeta(rightsHash) is True and
+         admin.canModifyFolder(rightsFolder) is True and
+         admin.canChangePrivacy() is True and
+         admin.canCreate('') is True)
+ck.check('a read-only user may not change anything',
+         readOnlyOwner.canDeletePhoto(rightsFolder, rightsHash) is False
+         and readOnlyOwner.canEditPhotoMeta(rightsHash) is False and
+         readOnlyOwner.canModifyFolder(rightsFolder) is False and
+         readOnlyOwner.canCreate('') is False)
+foreignFolder = albums.createFolder('', 'Чужая папка', createdBy=8)
+foreignPhoto = albums.uploadPhoto(foreignFolder.path(), 'foreign.png',
+                                  PNG + b'foreign', 'image/png',
+                                  createdBy=7)
+foreignHash = foreignPhoto.get('hash')
+ck.check('the photo author may edit and delete it in a foreign folder',
+         albums.Access(albums, FakeUser(7)).canEditPhotoMeta(foreignHash)
+         is True and
+         albums.Access(albums, FakeUser(7)).canDeletePhoto(
+             foreignFolder, foreignHash) is True and
+         albums.Access(albums, FakeUser(9)).canEditPhotoMeta(foreignHash)
+         is False and
+         albums.Access(albums, FakeUser(9)).canDeletePhoto(
+             foreignFolder, foreignHash) is False,
+         foreignHash)
+scoped = albums.Access(albums, FakeUser(9, folders=[rightsFolder.path()]))
+ck.check('a restricted user creates only inside the allowed folders',
+         scoped.canCreate('') is False and
+         scoped.canCreate(rightsFolder.path()) is True and
+         scoped.canCreate('ruchnaya-papka') is False)
+hiddenFolder = albums.createFolder('', 'Скрытое', createdBy=7)
+albums.updateFolder(hiddenFolder.path(), privacy='private')
+hiddenPhoto = albums.uploadPhoto(hiddenFolder.path(), 'secret.png',
+                                 PNG + b'secret', 'image/png', createdBy=7)
+albums.updatePhotoMeta(hiddenPhoto.get('hash'), privacy='private')
+ck.check('a private folder is hidden from a user without the right',
+         other.visible(albums.folderByPath(hiddenFolder.path())) is False
+         and other.hiddenCounts(albums.folderByPath(hiddenFolder.path()))
+         .get('photos') == 1 and
+         albums.Access(albums, FakeUser(8, canPrivate=True))
+         .visible(albums.folderByPath(hiddenFolder.path())) is True,
+         other.hiddenCounts(albums.folderByPath(hiddenFolder.path())))
+privatePhoto = albums.uploadPhoto(rightsFolder.path(), 'private.png',
+                                  PNG + b'private', 'image/png',
+                                  createdBy=7)
+albums.updatePhotoMeta(privatePhoto.get('hash'), privacy='private')
+ck.check('a private photo is counted as hidden for another user',
+         other.hiddenCounts(rightsFolder).get('photos') == 1 and
+         admin.hiddenCounts(rightsFolder).get('photos') == 0,
+         (other.hiddenCounts(rightsFolder),
+          admin.hiddenCounts(rightsFolder)))
+ck.check('the access cache key differs for different users',
+         owner.cacheKey() != admin.cacheKey() and
+         owner.cacheKey().startswith('7|') and
+         admin.cacheKey().startswith('1|1|') and
+         albums.Access(albums, None).cacheKey() == 'all',
+         (owner.cacheKey(), admin.cacheKey()))
+albums.deleteFolder(rightsFolder.path())
+albums.deleteFolder(hiddenFolder.path())
+albums.deleteFolder(foreignFolder.path())
+
+# ===== helpers that the API leans on =====
+
+ck.section('storage helpers')
+ck.check('tokenize splits text into lower case words',
+         albums.tokenize('Привет, Мир! 2024') ==
+         {'привет', 'мир', '2024'} and albums.tokenize('') == set())
+ck.check('folder link helpers return blob hashes',
+         albums.folders['ruchnaya-papka'].linkHash('photo1.jpg') ==
+         manualHash and
+         albums.folders['ruchnaya-papka'].linkHash('missing.jpg') is None
+         and manualHash in albums.folders['ruchnaya-papka'].blobHashes())
+emptyFolder = albums.createFolder('', 'Пустая для удаления', createdBy=1)
+ck.check('an empty folder may be deleted without a confirmation',
+         albums.folderCanDelete(emptyFolder.path()) is True)
+albums.uploadPhoto(emptyFolder.path(), 'one.png', PNG, 'image/png',
+                   createdBy=1)
+ck.check('a folder with photos is not empty',
+         albums.folderCanDelete(emptyFolder.path()) is False)
+emptyFolder.setCreatedBy(5)
+emptyFolder.saveMeta()
+ck.check('setCreatedBy is stored in the folder metadata',
+         read_json(os.path.join(emptyFolder.absPath(),
+                                'metadata.json')).get('createdBy') == 5 and
+         emptyFolder.createdBy() == 5)
+albums.deleteFolder(emptyFolder.path())
+ck.check('mediaKindOfFile tells photos and videos from other files',
+         blobs.mediaKindOfFile(os.path.join(HERE, 'fixtures',
+                                            'test.png')) == 'photo' and
+         blobs.mediaKindOfFile(os.path.join(HERE, 'fixtures',
+                                            'clip.mp4')) == 'video' and
+         blobs.mediaKindOfFile(os.path.join(HERE, 'exif_fixture.py'))
+         is None)
+try:
+    blobs.checkUpload(10 ** 12, 'video')
+    limitErr = ''
+except Exception as e:
+    limitErr = str(e)
+ck.check('checkUpload rejects a file over the size limit',
+         'too large' in limitErr.lower() or 'limit' in limitErr.lower(),
+         limitErr)
+blobs.checkUpload(len(PNG), 'photo')
+ck.check('checkUpload passes a small photo', True)
+
+# ===== archives: cleanup and the "one build at a time" guard =====
+
+ck.section('archives: state files, cleanup and limits')
+archives = pa.status.archives
+adminUser = pa.users.list[0]
+archRow = archives.create('photos', 'ruchnaya-papka', True, user=adminUser)
+for _ in range(200):
+    built = archives.get(archRow['id'])
+    if built.get('state') in ('ready', 'error'):
+        break
+    time.sleep(0.05)
+ck.check('archives.create builds a zip archive of the folder',
+         built.get('state') == 'ready' and
+         os.path.getsize(archives.zipPath(archRow['id'])) > 0 and
+         built.get('userId') == adminUser.id() and
+         built.get('name') == 'ruchnaya-papka-photos-%s.zip'
+         % time.strftime('%Y%m%d'), built)
+listed = archives.list()
+ck.check('archives.list returns the archive with its permissions',
+         any(row.get('id') == archRow['id'] and row.get('canDownload')
+             and row.get('canDelete') and row.get('expiresIn') is not None
+             for row in listed), listed)
+try:
+    archives.getForShare(archRow['id'], 'other-token')
+    shareErr = ''
+except Exception as e:
+    shareErr = type(e).__name__
+ck.check('archives.getForShare refuses a row without that share token',
+         shareErr == 'ArchiveNotFound', shareErr)
+# an expired archive is removed by the cleaner
+metaPath = archives.metaPath(archRow['id'])
+metaFile = read_json(metaPath)
+metaFile['expires'] = 1
+write_json(metaPath, metaFile)
+cleaned = archives.cleanExpired()
+ck.check('cleanExpired removes an expired archive',
+         archRow['id'] in cleaned and
+         not os.path.exists(archives.metaPath(archRow['id'])) and
+         not os.path.exists(archives.zipPath(archRow['id'])),
+         (cleaned, archives.metaPath(archRow['id'])))
+ck.check('activeBuilding has no archives when nothing is being built',
+         archives.activeBuilding(userId=adminUser.id()) == [] and
+         archives.activeBuilding(shareToken='x') == [])
 
 # ===== final: summary after all operations =====
 

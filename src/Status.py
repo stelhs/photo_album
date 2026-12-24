@@ -570,10 +570,14 @@ class Status():
         return result
 
     def wait(s, timeout=None):
-        # Wait for current task completion (used by console/script tools).
-        thread = s.thread
-        if thread:
-            thread.join(timeout)
+        # Wait for the current task to finish (used by the console
+        # tools and by tests): tasks live on lib/Task.py, so the state
+        # is polled instead of joining a thread
+        end = None if timeout is None else time.time() + timeout
+        while s.isRunning():
+            if end is not None and time.time() >= end:
+                break
+            time.sleep(0.05)
         return s.state()
 
 

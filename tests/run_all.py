@@ -28,6 +28,7 @@ SUITES = [
     ('features_test', 'features_test.py', None),
     ('it_test', 'it_test.py', 18095),
     ('reliability_test', 'reliability_test.py', 18096),
+    ('sync_test', 'sync_test.py', 18098),
 ]
 
 
@@ -45,7 +46,8 @@ def suiteEnv(name, script, defaultPort):
             ports = pick_ports(2)
             base = ports[0]
         env['PA_HTTP_TEST_PORT'] = str(base)
-    elif name in ('it_test', 'reliability_test', 'storage_test'):
+    elif name in ('it_test', 'reliability_test', 'storage_test',
+                  'sync_test'):
         # these suites accept PA_TEST_PORT; pick a free one explicitly
         env['PA_TEST_PORT'] = str(pick_ports(
             1, default=defaultPort or 18095)[0])

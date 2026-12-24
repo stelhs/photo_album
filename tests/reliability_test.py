@@ -371,6 +371,53 @@ while time.time() < deadline:
 check('external request flag triggers actualize',
       started and seen and not os.path.isfile(flagPath),
       (started, seen, os.path.isfile(flagPath), pa.albums.warnings))
+# the watcher can be stopped and started again (PhotoAlbum.destroy)
+pa.externalChanges.stop()
+stopped = pa.externalChanges.task is None
+pa.externalChanges.stop()
+pa.externalChanges.start()
+restarted = pa.externalChanges.task is not None
+with open(flagPath, 'w', encoding='utf-8') as f:
+    f.write('1')
+check('external changes watcher can be stopped and started again',
+      stopped and restarted and pa.externalChanges.tick() and
+      not os.path.isfile(flagPath), (stopped, restarted))
+deadline = time.time() + 15
+while time.time() < deadline and pa.status.isRunning():
+    time.sleep(0.1)
+pa.status.wait(30)
+
+# ----- 9.x: a browser session survives a server restart -----
+adminUser = pa.users.list[0]
+adminUser.setAuthCode('restart-session-code')
+with open(pa.users.fileName, encoding='utf-8') as f:
+    savedUsers = json.load(f)
+ckUser = [row for row in savedUsers.get('users', [])
+          if row.get('login') == adminUser.login()]
+check('setAuthCode stores the session in users.json',
+      bool(ckUser) and 'restart-session-code' in
+      [item.get('code') for item in (ckUser[0].get('authCodes') or [])],
+      ckUser[:1])
+reloaded = pa.users.__class__(pa)
+try:
+    foundUser = reloaded.userByAuthCode('restart-session-code')
+    restoredErr = ''
+except Exception as e:
+    foundUser = None
+    restoredErr = str(e)
+check('a saved session is restored by a fresh Users load',
+      foundUser is not None and foundUser.login() == adminUser.login() and
+      not restoredErr, restoredErr)
+try:
+    reloaded.userByAuthCode('some-other-code')
+    expiredErr = ''
+except Exception as e:
+    expiredErr = type(e).__name__
+check('an unknown session code is rejected',
+      expiredErr == 'UserNotAuthorized', expiredErr)
+adminUser.removeAuthCode('restart-session-code')
+check('logout removes only its own session',
+      not adminUser.hasAuthCode('restart-session-code'))
 
 # ----- sync: allowDownloadVideo and ssh error hints -----
 from Sync import Sync

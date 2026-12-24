@@ -1,0 +1,401 @@
+# -*- coding: utf-8 -*-
+# Storage synchronisation checks (13.7, 13.8, 18.x): configuration,
+# the state file and the manifest, the rsync output parsers, the file
+# lists and a full run of Sync.run. SSH is replaced by a local
+# directory, so no server and no network are needed.
+#
+# Run: python3 tests/sync_test.py
+# Uses its own working directory (PA_TEST_WORK) and never touches the
+# real storage/ directory.
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from testlib import (start_photoalbum, Checker, read_bytes, write_bytes,
+                     write_json, read_json, dir_names, pick_port)
+
+WORK = os.environ.get('PA_TEST_WORK') or os.path.join(
+    tempfile.gettempdir(), 'photoalbum_sync_test')
+PORT = pick_port(18098, 'PA_TEST_PORT')
+REMOTE = os.path.join(WORK, 'remote')
+
+
+def confHook(conf):
+    # the client role with a filled host/storagePath; the ssh calls
+    # themselves are replaced by local paths below
+    # the config comments mention the server role as well, so the
+    # replacement is done for every occurrence of the key
+    conf = re.sub(r'("role":[ \t]*)"server"', r'\1"client"', conf)
+    conf = conf.replace('"host": ""', '"host": "127.0.0.1"', 1)
+    conf = conf.replace('"user": ""', '"user": "syncuser"', 1)
+    conf = conf.replace('"port": ""', '"port": "22"', 1)
+    conf = re.sub(r'"storagePath": ""',
+                  '"storagePath": "%s"' % REMOTE, conf, count=1)
+    return conf
+
+
+shutil.rmtree(REMOTE, ignore_errors=True)
+os.makedirs(REMOTE, exist_ok=True)
+pa, _ = start_photoalbum(WORK, port=PORT, startUi=False, confHook=confHook)
+ck = Checker()
+
+with open(os.path.join(HERE, 'fixtures', 'test.jpg'), 'rb') as f:
+    JPG = f.read()
+with open(os.path.join(HERE, 'fixtures', 'test.png'), 'rb') as f:
+    PNG = f.read()
+
+from Sync import Sync, SyncError, StatusCancelled
+from Sync_Files import SyncFiles
+
+sync = Sync(pa)
+LOCAL = pa.albums.storageDir()
+
+
+# ----- ssh-free sync: rsync works locally between the two trees -----
+
+def localRemoteList(s, conf, excludes):
+    rows = {}
+    if not os.path.isdir(REMOTE):
+        return rows
+    for root, dirs, files in os.walk(REMOTE):
+        relRoot = os.path.relpath(root, REMOTE).replace(os.sep, '/')
+        keep = []
+        for name in dirs:
+            rel = name if relRoot == '.' else relRoot + '/' + name
+            if s.excluded(rel, excludes):
+                continue
+            keep.append(name)
+        dirs[:] = keep
+        for name in files:
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, REMOTE).replace(os.sep, '/')
+            if s.excluded(rel, excludes):
+                continue
+            rows[rel] = os.path.getsize(path)
+    return rows
+
+
+def localBuildCommand(s, conf, push=False):
+    rsync = s.rsyncBinary()
+    remote = REMOTE.rstrip('/') + '/'
+    local = s.localPath(conf).rstrip('/') + '/'
+    src, dst = (local, remote) if push else (remote, local)
+    cmd = [rsync, '-a', '--no-inc-recursive', '--info=progress2',
+           '--stats']
+    if push:
+        cmd += ['--ignore-existing']
+    for item in s.excludes(conf, push=push):
+        cmd += ['--exclude=%s' % item]
+    cmd += [src, dst]
+    return cmd
+
+
+notified = []
+
+
+def fakeCheckSsh(s, conf):
+    return True
+
+
+def fakeNotifyServer(s, conf):
+    notified.append(1)
+    return True
+
+
+Sync.checkSsh = fakeCheckSsh
+Sync.notifyServer = fakeNotifyServer
+Sync.buildCommand = localBuildCommand
+SyncFiles.remoteList = localRemoteList
+
+
+class Progress():
+    # stand-in for StatusProgress: records what the sync reports
+    def __init__(s):
+        s.messages = []
+        s.warnings = []
+        s.total = None
+        s.current = 0
+        s.resets = 0
+
+    def reset(s, total=None):
+        s.total = total
+        s.current = 0
+        s.resets += 1
+
+    def setTotal(s, total):
+        s.total = total
+
+    def setCurrent(s, value):
+        s.current = value
+
+    def step(s, n=1):
+        s.current += n
+
+    def setMessage(s, message):
+        s.messages.append(str(message))
+
+    def addWarning(s, warning):
+        s.warnings.append(str(warning))
+
+
+# ===== configuration and state file =====
+
+ck.section('sync: configuration and state')
+conf = sync.syncConf()
+ck.check('client role is recognised',
+         sync.role() == 'client' and sync.isClient() and
+         sync.role({'role': 'server'}) == 'server' and
+         sync.role({'role': 'unknown'}) == 'server')
+ck.check('configured client passes checkConfig',
+         sync.configured() and sync.checkConfig(conf) is conf)
+ck.check('remoteAuthority and sshAddress use user@host and the port',
+         sync.remoteAuthority(conf) == 'syncuser@127.0.0.1' and
+         sync.sshAddress(conf) == 'syncuser@127.0.0.1:22' and
+         sync.remoteAuthority({'host': 'h'}) == 'h',
+         (sync.remoteAuthority(conf), sync.sshAddress(conf)))
+info = sync.info()
+ck.check('info describes the client configuration',
+         info.get('role') == 'client' and info.get('configured') is True
+         and info.get('host') == '127.0.0.1' and
+         info.get('user') == 'syncuser' and
+         info.get('storagePath') == REMOTE and
+         info.get('localPath') == os.path.abspath(LOCAL) and
+         info.get('allowDownloadVideo') is False, info)
+for bad, expected in (({}, 'sync.host'),
+                      ({'host': 'h'}, 'sync.storagePath')):
+    try:
+        sync.checkConfig(bad)
+        missingErr = ''
+    except SyncError as e:
+        missingErr = str(e)
+    ck.check('checkConfig reports %s' % expected,
+             expected in missingErr and 'not configured' in missingErr,
+             missingErr)
+serverRoleErr = ''
+savedRole = sync.conf.photoalbum['sync']['role']
+sync.conf.photoalbum['sync']['role'] = 'server'
+try:
+    sync.run(Progress())
+    serverRoleErr = ''
+except SyncError as e:
+    serverRoleErr = str(e)
+finally:
+    sync.conf.photoalbum['sync']['role'] = savedRole
+ck.check('run() refuses the server role',
+         'disabled for the server role' in serverRoleErr, serverRoleErr)
+ck.check('statePath points to .cache/sync.json',
+         sync.statePath() == os.path.join(pa.albums.cacheDirPath(),
+                                          'sync.json'))
+ck.check('readState returns an empty dict without a state file',
+         sync.readState() == {}, (sync.statePath(),
+                                 os.path.isfile(sync.statePath()),
+                                 sync.readState()))
+sync.writeState(1234567890, {'albums/a/photo.jpg': [10, 20]})
+state = sync.readState()
+ck.check('writeState/readState keep the time and the manifest',
+         state.get('lastSync') == 1234567890 and
+         state.get('files') == {'albums/a/photo.jpg': [10, 20]}, state)
+write_bytes(sync.statePath(), b'not a json')
+ck.check('readState survives a broken state file', sync.readState() == {})
+os.remove(sync.statePath())
+
+# ===== rsync output parsers =====
+
+ck.section('sync: rsync output parsers')
+progress = Progress()
+line = ('  1,234,567  42%   12.34MB/s    0:01:23 (xfr#12, '
+        'to-chk=34/128)')
+state = {'percent': 0, 'total': 0, 'done': 0, 'files': 0, 'speed': '',
+         'eta': ''}
+ck.check('parseProgress reads percent, files and speed',
+         sync.parseProgress(line, state) and state['percent'] == 42 and
+         state['total'] == 128 and state['done'] == 94 and
+         state['files'] == 12 and state['speed'] == '12.34MB/s' and
+         state['eta'] == '0:01:23', state)
+ck.check('parseProgress ignores non-progress lines',
+         sync.parseProgress('Number of files: 128', state) is False and
+         sync.parseProgress('', state) is False)
+sync.updateProgress('Получение с сервера', state, progress)
+ck.check('updateProgress reports the phase, counters and speed',
+         progress.total == 128 and progress.current == 94 and
+         any('Получение с сервера: 42%' in m for m in progress.messages)
+         and any('файлов 94 из 128' in m for m in progress.messages) and
+         any('осталось файлов 34' in m for m in progress.messages) and
+         any('передано 12' in m for m in progress.messages) and
+         any('12.34MB/s' in m for m in progress.messages) and
+         any('осталось 0:01:23' in m for m in progress.messages),
+         progress.messages[-1])
+stats = {'files': 0, 'bytes': 0, 'deleted': 0, 'total': 0, 'lines': [],
+         'rc': 0}
+for text in ('Number of regular files transferred: 7',
+             'Number of deleted files: 2',
+             'Total transferred file size: 1,234 bytes',
+             'Number of files: 128'):
+    sync.parseStat(text, stats)
+ck.check('parseStat reads the stats block',
+         stats['files'] == 7 and stats['deleted'] == 2 and
+         stats['bytes'] == 1234 and stats['total'] == 128, stats)
+ck.check('parseStat ignores other lines',
+         sync.parseStat('anything else', stats) is None and
+         stats['files'] == 7)
+ck.section('sync: file lists and the plan')
+listed = sync.files.parseList(
+    'sending incremental file list\n'
+    '-rw-r--r--        1,234 2026/12/24 13:16:00 albums/a/one.jpg\n'
+    'lrwxrwxrwx         60 2026/12/24 13:16:00 albums/a/link.jpg -> '
+    '../../blob_photo/x.jpg\n'
+    'drwxr-xr-x          4,096 2026/12/24 13:16:00 albums/a\n'
+    '\n'
+    'sent 123 bytes  received 45 bytes\n')
+ck.check('parseList reads sizes and link names',
+         listed.get('albums/a/one.jpg') == 1234 and
+         listed.get('albums/a/link.jpg') == 60 and
+         'albums/a' not in listed and
+         'sent 123 bytes  received 45 bytes' not in listed, listed)
+ck.check('excluded matches whole directories and their content',
+         sync.files.excluded('.cache/thumbs/x.jpg', ['.cache']) and
+         sync.files.excluded('archives/a.zip', ['archives']) and
+         sync.files.excluded('.cache', ['.cache']) and
+         not sync.files.excluded('albums/.cache/x.jpg', ['.cache']) and
+         not sync.files.excluded('albums/a/photo.jpg', ['.cache']))
+excludes = sync.excludes(conf, push=False)
+ck.check('excludes drop the service directories and video blobs',
+         '.cache' in excludes and 'archives' in excludes and
+         'blob_video' in excludes and 'blob_photo' not in excludes,
+         excludes)
+ck.check('excludes keep video blobs when allowDownloadVideo is on',
+         'blob_video' not in sync.excludes(
+             dict(conf, allowDownloadVideo=True), push=False) and
+         'blob_video' not in sync.excludes(conf, push=True))
+
+# ===== full run: pull, push, mirrored deletions =====
+
+ck.section('sync: full run between two local storages')
+# the server storage looks like a real one: a blob and a symlink to it
+serverHash = hashlib.sha256(JPG).hexdigest()
+write_bytes(os.path.join(REMOTE, 'blob_photo', '%s.jpg' % serverHash), JPG)
+os.makedirs(os.path.join(REMOTE, 'albums', 'server-album'), exist_ok=True)
+os.symlink('../../blob_photo/%s.jpg' % serverHash,
+           os.path.join(REMOTE, 'albums', 'server-album', 'photo.jpg'))
+progress = Progress()
+result = sync.run(progress)
+localPhoto = os.path.join(LOCAL, 'albums', 'server-album', 'photo.jpg')
+ck.check('a full run pulls the server files to the client',
+         os.path.islink(localPhoto) and os.path.exists(localPhoto) and
+         os.path.isfile(os.path.join(LOCAL, 'blob_photo',
+                                     '%s.jpg' % serverHash)) and
+         result['downloadedFiles'] >= 1 and result['duration'] >= 0 and
+         result['host'] == '127.0.0.1' and
+         result['storagePath'] == REMOTE and
+         result['allowDownloadVideo'] is False, result)
+ck.check('the run reports its phases in the progress',
+         any('Проверка SSH-соединения' in m for m in progress.messages)
+         and any('Получение с сервера' in m for m in progress.messages)
+         and any('Синхронизация завершена' in m for m in progress.messages),
+         progress.messages)
+ck.check('the pulled folder is actualized after the sync',
+         'server-album' in pa.albums.folders and
+         pa.albums.folders['server-album'].links.get('photo.jpg') ==
+         '%s.jpg' % serverHash,
+         (sorted(pa.albums.folders),
+          dir_names(os.path.join(LOCAL, 'albums', 'server-album'))))
+state = sync.readState()
+ck.check('the state file keeps the time and the server manifest',
+         isinstance(state.get('lastSync'), int) and
+         'albums/server-album/photo.jpg' in (state.get('files') or {}) and
+         'blob_photo/%s.jpg' % serverHash in (state.get('files') or {}),
+         sorted(state.get('files') or {}))
+sync.run(Progress())
+again = sync.run(Progress())
+ck.check('a repeated run transfers nothing',
+         again['downloadedFiles'] == 0 and again['uploadedFiles'] == 0 and
+         again['deleted'] == 0, again)
+# the client has a new photo: it goes up to the server
+write_bytes(os.path.join(LOCAL, 'albums', 'server-album',
+                         'client-photo.png'), PNG)
+progress = Progress()
+pushed = sync.run(progress)
+remoteLink = os.path.join(REMOTE, 'albums', 'server-album',
+                          'client-photo.png')
+ck.check('a new client file is pushed to the server',
+         os.path.lexists(remoteLink) and pushed['uploadedFiles'] >= 1 and
+         notified, (pushed, notified, dir_names(
+             os.path.join(REMOTE, 'albums', 'server-album'))))
+ck.check('the pushed video-free blob is on the server as well',
+         os.path.isfile(os.path.join(REMOTE, 'blob_photo',
+                                     '%s.png' % hashlib.sha256(PNG)
+                                     .hexdigest())),
+         dir_names(os.path.join(REMOTE, 'blob_photo')))
+# the server deletes the photo (the link and its blob): the client
+# mirrors the deletion of the link and the actualize cleans the blob
+os.remove(os.path.join(REMOTE, 'albums', 'server-album', 'photo.jpg'))
+os.remove(os.path.join(REMOTE, 'blob_photo', '%s.jpg' % serverHash))
+deleted = sync.run(Progress())
+trashDir = os.path.join(LOCAL, '.cache', 'sync_trash')
+
+
+def trashFiles(path):
+    rows = []
+    for root, dirs, files in os.walk(path):
+        for name in files:
+            rows.append(os.path.relpath(os.path.join(root, name), path))
+    return rows
+
+
+ck.check('a server deletion is mirrored locally (the link is gone)',
+         deleted['deleted'] >= 1 and not os.path.lexists(localPhoto),
+         deleted)
+ck.check('the deleted link goes to the sync trash, not away',
+         any(name.endswith('albums/server-album/photo.jpg')
+             for name in trashFiles(trashDir)), trashFiles(trashDir))
+ck.check('the blob of the mirrored deletion is cleaned by the actualize',
+         not os.path.isfile(os.path.join(LOCAL, 'blob_photo',
+                                         '%s.jpg' % serverHash)),
+         dir_names(os.path.join(LOCAL, 'blob_photo')))
+# a local file the server never had is pushed, never deleted
+orphan = os.path.join(LOCAL, 'albums', 'server-album', 'local-only.jpg')
+write_bytes(orphan, JPG)
+localOnly = sync.run(Progress())
+ck.check('a local file missing on the server is sent up, not deleted',
+         os.path.lexists(orphan) and
+         os.path.lexists(os.path.join(REMOTE, 'albums', 'server-album',
+                                      'local-only.jpg')) and
+         localOnly['uploadedFiles'] >= 1 and localOnly['deleted'] == 0,
+         localOnly)
+
+# ===== the sync task and the status page data =====
+
+ck.section('sync: task and status')
+task = pa.status.startSync()
+ck.check('startSync starts the sync task',
+         task.get('name') == 'sync' and task.get('title') ==
+         'Синхронизация' and task.get('state') == 'running', task)
+finished = pa.status.wait(120)
+ck.check('the sync task finishes without an error',
+         (finished.get('task') or {}).get('state') == 'done' and
+         (finished.get('task') or {}).get('error') is None,
+         finished.get('task'))
+lastSync = finished.get('lastSync') or {}
+ck.check('the status page gets lastSync with the counters',
+         lastSync.get('state') == 'done' and
+         isinstance(lastSync.get('downloadedFiles'), int) and
+         isinstance(lastSync.get('uploadedFiles'), int) and
+         lastSync.get('host') == '127.0.0.1' and
+         lastSync.get('storagePath') == REMOTE and
+         lastSync.get('message') == 'Синхронизация завершена', lastSync)
+syncInfo = finished.get('sync') or {}
+ck.check('the status page gets the sync configuration',
+         syncInfo.get('role') == 'client' and
+         syncInfo.get('configured') is True, syncInfo)
+taskTitle = pa.status.taskTitle()
+ck.check('taskTitle returns the title of the last task',
+         taskTitle == 'Синхронизация', taskTitle)
+
+ck.finish('sync checks')

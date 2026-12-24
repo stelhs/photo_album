@@ -47,12 +47,13 @@ python3 -i photoalbum.py          # интерактивная консоль ph
 разделе «Пользователи». Проверить, что всё работает:
 
 ```
-python3 tests/run_all.py           # все 6 наборов, свои временные папки и порты
+python3 tests/run_all.py           # все 7 наборов, свои временные папки и порты
 python3 tests/it_test.py           # 124 проверки API
 python3 tests/features_test.py     # 219 проверок API: роли, приватность, папки, поиск, ссылки
-python3 tests/storage_test.py      # 104 проверки хранилища, актуализации и парсеров
+python3 tests/storage_test.py      # 134 проверки хранилища, актуализации и парсеров
+python3 tests/sync_test.py         # 36 проверок синхронизации (локально, без SSH)
 python3 tests/http_test.py         # 49 проверок встроенного HttpServer
-python3 tests/reliability_test.py  # 63 проверки надёжности хранилища
+python3 tests/reliability_test.py  # 68 проверок надёжности хранилища
 python3 tests/client_test.py       # 19 проверок шаблонов и JS-модулей
 ```
 
@@ -435,8 +436,9 @@ Photo_album/
 │   ├── testlib.py           # общий каркас: порты, рабочая папка, Client, check
 │   ├── it_test.py           # 124 проверки API
 │   ├── features_test.py     # 219 проверок API (роли, папки, поиск, ссылки)
-│   ├── storage_test.py      # 104 проверки хранилища, актуализации, парсеров
-│   ├── reliability_test.py  # 63 проверки надёжности
+│   ├── storage_test.py      # 134 проверки хранилища, актуализации, парсеров
+│   ├── sync_test.py         # 36 проверок синхронизации (без SSH)
+│   ├── reliability_test.py  # 68 проверок надёжности
 │   ├── http_test.py         # 49 проверок lib/HttpServer.py
 │   ├── client_test.py       # 19 проверок шаблонов и JS
 │   ├── exif_fixture.py      # сборка тестовых EXIF-блоков для тестов
@@ -866,7 +868,7 @@ HTTP 404). Ошибки авторизации — `errCode: "authErr"` (HTTP 40
 `storage/` проекта не трогается. Единый запуск:
 
 ```
-python3 tests/run_all.py                 # все 6 наборов (578 проверок, ~40 с)
+python3 tests/run_all.py                 # все 7 наборов (649 проверок, ~50 с)
 python3 tests/run_all.py features_test   # один или несколько наборов
 python3 tests/run_all.py --list          # список наборов
 ```
