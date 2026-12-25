@@ -10,6 +10,7 @@
 import hashlib
 import json
 import os
+import time
 import re
 import shutil
 import sys
@@ -53,6 +54,7 @@ with open(os.path.join(HERE, 'fixtures', 'test.png'), 'rb') as f:
 
 from Sync import Sync, SyncError, StatusCancelled
 from Sync_Files import SyncFiles
+from Task import Task as TaskLibTask
 
 sync = Sync(pa)
 LOCAL = pa.albums.storageDir()
@@ -369,6 +371,110 @@ ck.check('a local file missing on the server is sent up, not deleted',
                                       'local-only.jpg')) and
          localOnly['uploadedFiles'] >= 1 and localOnly['deleted'] == 0,
          localOnly)
+
+# ===== 17.10: the client closes the site on the server while it syncs =====
+
+ck.section('sync: the site lock on the server')
+
+REMOTE_CACHE = os.path.join(REMOTE, '.cache')
+
+
+def fakeRemoteCacheDir(s, conf):
+    os.makedirs(REMOTE_CACHE, exist_ok=True)
+    return True
+
+
+lockSends = []
+
+
+def fakePutRemoteFile(s, conf, localFile, relName):
+    dest = os.path.join(REMOTE_CACHE, relName)
+    os.makedirs(REMOTE_CACHE, exist_ok=True)
+    shutil.copyfile(localFile, dest)
+    if relName == 'sync.lock':
+        lockSends.append(read_json(dest))
+    return True
+
+
+def fakeRemoveRemoteFile(s, conf, relName):
+    path = os.path.join(REMOTE_CACHE, relName)
+    if os.path.isfile(path):
+        os.remove(path)
+    return True
+
+
+Sync.remoteCacheDir = fakeRemoteCacheDir
+Sync.putRemoteFile = fakePutRemoteFile
+Sync.removeRemoteFile = fakeRemoveRemoteFile
+
+lockPath = os.path.join(REMOTE_CACHE, 'sync.lock')
+ck.check('the lock is off by 60 s by default and beats every 20 s',
+         sync.lockTimeout(conf) == 60 and sync.lockInterval(conf) == 20,
+         (sync.lockTimeout(conf), sync.lockInterval(conf)))
+ck.check('the heartbeat is never longer than a half of the timeout',
+         sync.lockTimeout({'lockTimeout': 30}) == 30 and
+         sync.lockInterval({'lockTimeout': 30,
+                            'lockInterval': 40}) == 15 and
+         sync.lockTimeout({'lockTimeout': 5}) == 60 and
+         sync.lockInterval({'lockInterval': 0}) == 1 and
+         sync.lockInterval({'lockInterval': 'x'}) == 20)
+payload = sync.lockPayload(conf, 1000)
+ck.check('the lock payload carries until, started, title and host',
+         payload.get('until', 0) > int(time.time()) + 30 and
+         payload.get('started') == 1000 and
+         payload.get('title') == 'Синхронизация с клиентом' and
+         bool(payload.get('host')), payload)
+startedAt = int(time.time())
+lockTask = sync.startLock(conf, startedAt)
+lockData = read_json(lockPath) if os.path.isfile(lockPath) else {}
+ck.check('startLock puts the lock file on the server at once',
+         isinstance(lockTask, TaskLibTask) and
+         os.path.isfile(lockPath) and
+         lockData.get('until', 0) > int(time.time()) and
+         lockData.get('started') == startedAt and bool(lockSends),
+         lockData)
+sync.stopLock(lockTask, conf)
+ck.check('stopLock removes the lock file and its heartbeat task',
+         not os.path.exists(lockPath) and
+         TaskLibTask.taskByName('periodic_task_sync_lock') is None)
+
+ranWithLock = []
+origRunWork = Sync.runWork
+
+
+def spyRunWork(s, conf, progress, startedAt):
+    row = read_json(lockPath) if os.path.isfile(lockPath) else None
+    ranWithLock.append(row)
+    return origRunWork(s, conf, progress, startedAt)
+
+
+Sync.runWork = spyRunWork
+newFile = os.path.join(LOCAL, 'albums', 'server-album', 'lock-check.jpg')
+write_bytes(newFile, JPG + b'lock')
+lockRun = sync.run(Progress())
+ck.check('the lock is on the server for the whole run',
+         len(ranWithLock) == 1 and ranWithLock[0] is not None and
+         ranWithLock[0].get('until', 0) > int(time.time()) and
+         lockRun['uploadedFiles'] >= 1, ranWithLock)
+ck.check('the finish signal removes the lock at once',
+         not os.path.exists(lockPath), lockSends[-1:])
+failedRunErr = ''
+
+
+def brokenRunWork(s, conf, progress, startedAt):
+    raise SyncError('sync broke in the middle')
+
+
+Sync.runWork = brokenRunWork
+try:
+    sync.run(Progress())
+except SyncError as e:
+    failedRunErr = str(e)
+finally:
+    Sync.runWork = origRunWork
+ck.check('a broken sync still releases the lock (the finish signal)',
+         'sync broke' in failedRunErr and
+         not os.path.exists(lockPath), failedRunErr)
 
 # ===== the sync task and the status page data =====
 

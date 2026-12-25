@@ -5,37 +5,44 @@ from Exceptions import *
 from BlobName import BlobName
 
 
-class Link():
-    """One link of an album to a blob: the symlink inside the folder.
+class AlbumLink():
+    """One link of an album to a media blob: the symlink inside the folder.
 
-    A link knows its album directory, its name and the blob file it
-    points at. Creating, replacing and removing the symlink file is the
-    own work of the link (22.4): the album code asks for a Link instead
-    of working with os.symlink.
+    Album.Link (27.x) is a part of the album: it knows its album, its
+    name and the blob file it points at. Creating, replacing and
+    removing the symlink file is the own work of the link (22.4): the
+    album code asks for an Album.Link instead of working with os.symlink.
     """
 
-    def __init__(s, albums, albumAbs, name, blobName, warnings=None):
-        """Binds the link to its album directory and its blob.
+    def __init__(s, album, name, blobName, warnings=None):
+        """Binds the link to its album and its blob.
 
         Args:
-            albums (Albums): the albums collection (it gives the blobs).
-            albumAbs (str): absolute path of the album folder.
+            album (Album): the album the link belongs to.
             name (str): the name of the link (the file in the folder).
             blobName (BlobName or str): the blob file name.
             warnings (list or None): the list to report problems to.
         Returns:
-            Link: the new entity.
+            AlbumLink: the new entity.
         """
         s._name = str(name)
-        s.albums = albums
-        s.blobs = albums.blobs
-        s.log = albums.log
-        s.albumAbs = albumAbs
+        s.album = album
+        s.albums = album.albums
+        s.blobs = album.albums.blobs
+        s.log = album.albums.log
         s.blobName = str(blobName)
         s.warnings = warnings
 
     def name(s):
         return s._name
+
+    def albumAbs(s):
+        """The absolute path of the album folder.
+
+        Returns:
+            str: the path of the album directory on the disk.
+        """
+        return s.album.absPath()
 
     def path(s):
         """The full path of the symlink on the disk.
@@ -43,13 +50,13 @@ class Link():
         Returns:
             str: "<album dir>/<link name>".
         """
-        return "%s/%s" % (s.albumAbs, s._name)
+        return "%s/%s" % (s.albumAbs(), s._name)
 
     def blob(s):
         """The blob the link points at.
 
         Returns:
-            Photo or Video: the blob object.
+            Album.Photo or Album.Video: the media object of the blob.
         """
         return s.blobs.byName(s.blobName)
 
@@ -77,7 +84,7 @@ class Link():
         """
         kind = s.blobs.kindOfBlob(s.blobName)
         return os.path.relpath(s.blobs.blobPath(s.blobName, kind=kind),
-                               s.albumAbs)
+                               s.albumAbs())
 
     def create(s, warnings=None):
         """Creates the symlink; an existing file is not overwritten.
@@ -104,7 +111,8 @@ class Link():
             bool: True when the link is in place.
         """
         warnings = s.warnings if warnings is None else warnings
-        tmpPath = "%s/.%s.link.%d_%d" % (s.albumAbs, s._name, os.getpid(),
+        tmpPath = "%s/.%s.link.%d_%d" % (s.albumAbs(), s._name,
+                                         os.getpid(),
                                          threading.get_ident())
         try:
             os.symlink(s.target(), tmpPath)
@@ -133,7 +141,8 @@ class Link():
         linkPath = s.path()
         try:
             if os.path.islink(linkPath):
-                if s.albums._linkTargetBlobName(s.albumAbs, linkPath) is None:
+                if s.albums._linkTargetBlobName(s.albumAbs(),
+                                                linkPath) is None:
                     raise PhotoError(
                         "link %s does not belong to the storage" % s._name)
             if os.path.lexists(linkPath):
@@ -150,7 +159,7 @@ class Link():
             dict or None: the parsed target (blobName, kind, place) or
             None when the file is not a link to a blob.
         """
-        return s.albums._linkTargetBlobName(s.albumAbs, s.path())
+        return s.albums._linkTargetBlobName(s.albumAbs(), s.path())
 
     def __repr__(s):
         return "%s:%s" % (type(s).__name__, s.name())

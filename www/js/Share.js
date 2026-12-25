@@ -68,6 +68,8 @@ class SharePage {
         this.lightbox = null
         this.videoBinder = null
         this.archiveBox = null
+        this.maintenanceTimer = null
+        this.wasBusy = false
         window.addEventListener('popstate', () => {
             const cur = parseLocation()
             this.token = cur.token
@@ -78,6 +80,62 @@ class SharePage {
 
     async init() {
         await this.load()
+        this.startMaintenanceWatch()
+    }
+
+    // 17.9/17.10: while a long task runs (a client synchronization
+    // too) the site is closed: the share page shows the same
+    // "maintenance" screen as the main site and opens by itself when
+    // the work is over
+    startMaintenanceWatch() {
+        if (this.maintenanceTimer)
+            return
+        this.maintenanceTimer = setInterval(() => this.checkMaintenance(),
+                                            2000)
+        this.checkMaintenance()
+    }
+
+    async checkMaintenance() {
+        let data = null
+        try {
+            const resp = await fetch('/api/task')
+            data = await resp.json()
+        } catch (err) {
+            return
+        }
+        if (!data || data['status'] != 'ok')
+            return
+        const busy = !!data['maintenance'] && !data['mine']
+        if (busy) {
+            this.showMaintenance(data['task'] || {})
+            return
+        }
+        if (this.wasBusy) {
+            this.wasBusy = false
+            const el = document.getElementById('maintenance_screen')
+            if (el && el.parentNode)
+                el.parentNode.removeChild(el)
+            this.load()
+        }
+    }
+
+    showMaintenance(task) {
+        this.wasBusy = true
+        if (!this.templates || document.getElementById('maintenance_screen'))
+            return
+        const tpl = this.tplOpen('w_maintenance.html')
+        tpl.assign(null)
+        const title = (task && task['title']) ? task['title'] : ''
+        tpl.assign('screen', {
+            'title': escapeHtml(title || 'Технические работы'),
+            'message': 'Идут технические работы — сайт временно ' +
+                       'недоступен. Дождитесь, пожалуйста, их завершения.',
+            'hint': 'Страница откроется сама, когда работы закончатся.'})
+        const holder = document.createElement('div')
+        holder.innerHTML = tpl.result()
+        const el = holder.firstElementChild
+        if (el)
+            document.body.appendChild(el)
     }
 
     // Page templates come from the server (GET /api/setup, no auth)
@@ -188,8 +246,8 @@ class SharePage {
                 if (data['errCode'] == 'maintenance') {
                     // 17.9: the site is closed while a long task runs
                     this.errorShow('Идут технические работы — сайт ' +
-                                   'временно недоступен. Зайдите, ' +
-                                   'пожалуйста, чуть позже.')
+                                   'временно недоступен. Дождитесь, ' +
+                                   'пожалуйста, их завершения.')
                     return
                 }
                 this.errorShow(data['reason'] || 'Папка не найдена')
@@ -303,7 +361,6 @@ class SharePage {
     render() {
         this.stopLightbox()
         const folder = this.folder
-        const rel = folder['path'] || ''
         const folders = folder.folders || []
         const photos = folder.photos || []
         const videos = folder.videos || []
@@ -326,13 +383,6 @@ class SharePage {
             tpl.assign('tags')
             for (let tag of tags)
                 tpl.assign('tag', {'title': escapeHtml(tag)})
-        }
-        if (rel) {
-            const parentRel = (folder['parentPath'] === null ||
-                               folder['parentPath'] === undefined) ?
-                '' : folder['parentPath']
-            tpl.assign('parent_nav',
-                       {'parent_rel': escapeHtml(parentRel)})
         }
         if (folders.length) {
             tpl.assign('folders_section')

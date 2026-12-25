@@ -1,19 +1,5 @@
 import { Ui } from './Ui.js'
 
-// File size with fraction units (for the upload list: "0.4 MB",
-// "12.5 KB"); the common formatSize shows whole MB only
-function uploadSizeText(bytes) {
-    const num = Number(bytes) || 0
-    if (num < 1024)
-        return Math.round(num) + ' Б'
-    if (num < 1024 * 1024)
-        return (num / 1024).toFixed(1) + ' КБ'
-    if (num < 1024 * 1024 * 1024)
-        return (num / (1024 * 1024)).toFixed(1) + ' МБ'
-    return (num / (1024 * 1024 * 1024)).toFixed(2) + ' ГБ'
-}
-
-
 // Time left as "0:05" or "1:20"; an empty string - no estimate
 function uploadClock(seconds) {
     if (!isFinite(seconds) || seconds < 0)
@@ -94,7 +80,7 @@ export class Uploader {
         return this.ui.tplRender('w_upload_row.html', null, {
             'index': index,
             'name': escapeHtml(row.name),
-            'size': escapeHtml(uploadSizeText(row.size)),
+            'size': escapeHtml(formatSize(row.size)),
             'state': escapeHtml(row.stateText),
             'row_class': 'upload_row_' + row.state})
     }
@@ -208,10 +194,10 @@ export class Uploader {
         const elapsed = (Date.now() - this.startedAt) / 1000
         const speed = elapsed > 0.2 ? loaded / elapsed : 0
         let text = sprintf('Загружено %s из %s (%d%%)',
-                           uploadSizeText(loaded), uploadSizeText(total),
+                           formatSize(loaded), formatSize(total),
                            Math.round(percent))
         if (speed > 0) {
-            text += sprintf(' · %s/с', uploadSizeText(speed))
+            text += sprintf(' · %s/с', formatSize(speed))
             const left = (total - loaded) / speed
             const eta = uploadClock(left)
             if (eta && total > loaded)
@@ -228,7 +214,7 @@ export class Uploader {
         if (done) {
             parts.push(sprintf('Загружено %d из %d файлов (%s)',
                                stat.uploaded, this.rows.length,
-                               uploadSizeText(stat.bytes)))
+                               formatSize(stat.bytes)))
             if (stat.failed)
                 parts.push(sprintf('ошибок: %d', stat.failed))
             if (stat.cancelled)
@@ -370,7 +356,7 @@ export class Uploader {
                     const percent = Math.round(fraction * 100)
                     this.rowSet(index, 'upload', sprintf(
                         '%d%% · %s', percent,
-                        uploadSizeText(row.loaded)))
+                        formatSize(row.loaded)))
                     this.progressRefresh()
                 }, control)
             if (this.targetPath === null)
@@ -420,7 +406,7 @@ export class Uploader {
             'rows_html': this.rowsHtml(),
             'cancel': true,
             'total_text': sprintf('Загружено 0 Б из %s (0%%)',
-                                  uploadSizeText(this.totalBytes()))})
+                                  formatSize(this.totalBytes()))})
         this.footerRefresh()
         try {
             for (let i = 0; i < this.rows.length; i++) {
@@ -442,8 +428,8 @@ export class Uploader {
         this.panelShow('Загрузка завершена', {
             'rows_html': this.rowsHtml(),
             'total_text': sprintf('Загружено %s из %s',
-                                  uploadSizeText(this.loadedBytes()),
-                                  uploadSizeText(this.totalBytes())),
+                                  formatSize(this.loadedBytes()),
+                                  formatSize(this.totalBytes())),
             'footer': this.footerText(true),
             'error': (summary['uploaded'] == 0 && summary['failed'] > 0) ?
                 'Ни один файл не загружен' : ''})

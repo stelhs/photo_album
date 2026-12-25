@@ -1407,18 +1407,22 @@ ck.check('activeBuilding has no archives when nothing is being built',
 ck.section('value objects and entities')
 from BlobHash import BlobHash
 from BlobName import BlobName
-from Tags import Tags
-from PrivacyLevel import PrivacyLevel
 from GpsPoint import GpsPoint
-from Meta import Meta
-from Link import Link
-from Blob import Blob
-from Photo import Photo
-from Video import Video
+from Album import Album
 from Options import Options
-from FolderScope import FolderScope
+from Users_User import UsersUser
 from Session import Session
 from Exceptions import FolderNotFound
+
+# 27.x: the value objects and the media of the album are its parts
+Tags = Album.Tags
+PrivacyLevel = Album.Privacy
+Meta = Album.Meta
+Link = Album.Link
+Blob = Album.Blob
+Photo = Album.Photo
+Video = Album.Video
+FolderScope = UsersUser.Scope
 
 goodHash = 'a' * 64
 ck.check('BlobHash parses, validates and builds a blob name',
@@ -1729,7 +1733,7 @@ ck.check('album.delete removes the album from the storage',
          deletedPath not in albums.paths() and
          not os.path.exists(deletedAbs))
 
-from PhotoAlbum import PhotoAlbum
+from Application import Application
 
 ck.section('the console helpers of the application')
 
@@ -1762,8 +1766,8 @@ ck.check('pa.warnings and pa.search answer the console',
 ck.check('pa.integrity checks the blobs',
          isinstance(pa.integrity(), dict))
 steps = []
-paSteps = PhotoAlbum(startUi=False, progress=steps.append)
-ck.check('PhotoAlbum reports its start-up steps',
+paSteps = Application(startUi=False, progress=steps.append)
+ck.check('Application reports its start-up steps',
          len(steps) >= 5 and any('хранилище' in row for row in steps)
          and any('альбомов' in row for row in steps) and
          steps[-1] == 'готово', steps)
@@ -1927,6 +1931,179 @@ ck.check('the renamed album is deleted from the disk and the map',
          'bunkery-2' not in albums.albums and
          'bunkery-2/granit' not in albums.albums and
          not os.path.exists(os.path.join(STORAGE, 'albums', 'bunkery-2')))
+
+# ===== 12.2: one size format for the whole project =====
+
+ck.section('sizes: the single format of the project')
+from common import humanSize
+
+sizeRows = [(0, '0.0 КБ'), (80, '0.1 КБ'), (512, '0.5 КБ'),
+            (1024, '1.0 КБ'), (1536, '1.5 КБ'),
+            (1048575, '1.0 МБ'), (1048576, '1.0 МБ'),
+            (1572864, '1.5 МБ'), (5 * 1024 ** 3, '5.0 ГБ'),
+            (1024 ** 4, '1.0 ТБ'), (1024 ** 5, '1.0 ПБ'),
+            (1024 ** 6, '1.0 ЭБ'), (None, '0.0 КБ'), ('bad', '0.0 КБ'),
+            (-5, '0.0 КБ')]
+ck.check('humanSize keeps KB under 1 MB, MB under 1 GB and so on',
+         all(humanSize(value) == text for value, text in sizeRows) and
+         humanSize(1572864) == '1.5 МБ' and
+         humanSize(3 * 1024 ** 5) == '3.0 ПБ',
+         [(value, humanSize(value)) for value, text in sizeRows])
+ck.check('a size that rounds up to 1024.0 moves to the next unit',
+         all(not humanSize(value).startswith('1024.0')
+             for value in (1024 * 1024 - 1, 1024 ** 3 - 1,
+                           1024 ** 2 - 50)) and
+         humanSize(1024 * 1024 - 1) == '1.0 МБ' and
+         humanSize(1024 ** 3 - 1) == '1.0 ГБ',
+         [humanSize(1024 * 1024 - 1), humanSize(1024 ** 3 - 1)])
+albumShow = albums.createAlbum('', 'Размеры', createdBy=1)
+albums.uploadPhoto(albumShow.path(), 'size.png', PNG + b'size',
+                   'image/png', createdBy=1)
+showText = albumShow.show()
+ck.check('album.show prints the media size through humanSize',
+         'КБ' in showText and 'МБ' not in showText.split('\n')[0],
+         showText.split('\n')[:4])
+albumShow.delete()
+
+# ===== 27.x: the parts of Album and of UsersUser =====
+
+ck.section('Album parts: media, links, values')
+ck.check('Album owns the parts of its media and its values',
+         Album.Link.__name__ == 'AlbumLink' and
+         Album.Links.__name__ == 'AlbumLinks' and
+         Album.Tags.__name__ == 'AlbumTags' and
+         Album.Privacy.__name__ == 'AlbumPrivacy' and
+         Album.Meta.__name__ == 'AlbumMeta' and
+         Album.Blob.__name__ == 'AlbumBlob' and
+         Album.Photo.__name__ == 'AlbumPhoto' and
+         Album.Video.__name__ == 'AlbumVideo',
+         [Album.Link, Album.Links, Album.Tags, Album.Privacy, Album.Meta,
+          Album.Blob, Album.Photo, Album.Video])
+ck.check('Album.Photo and Album.Video keep the media values',
+         issubclass(Album.Photo, Album.Blob) and
+         issubclass(Album.Video, Album.Blob) and
+         Album.Photo.Tags is Album.Tags and
+         Album.Video.Tags is Album.Tags and
+         Album.Photo.Meta is Album.Meta and
+         Album.Video.Meta is Album.Meta and
+         Album.Photo.Privacy is Album.Privacy and
+         Album.Video.Privacy is Album.Privacy)
+ck.check('the old standalone modules are gone',
+         not any(os.path.isfile(os.path.join(HERE, '..', 'src', name))
+                 for name in ('Link.py', 'LinkCollection.py', 'Tags.py',
+                              'PrivacyLevel.py', 'Meta.py', 'Blob.py',
+                              'Photo.py', 'Video.py', 'FolderScope.py',
+                              'PhotoAlbum.py')))
+partAlbum = albums.createAlbum('', 'Части альбома', tags='тег1, тег1 тег2',
+                               createdBy=1)
+partUpload = albums.uploadPhoto(partAlbum.path(), 'part.png', PNG + b'part',
+                                'image/png', createdBy=1)
+partLink = partAlbum.link('part.png')
+partBlob = partLink.blob()
+ck.check('an album gives out its links and media as Album parts',
+         isinstance(partLink, Album.Link) and
+         isinstance(partLink, Album.Link) and
+         partLink.album is partAlbum and
+         isinstance(partBlob, Album.Photo) and
+         partAlbum.photo('part.png') is not None and
+         isinstance(partAlbum.photos()[0], Album.Photo))
+ck.check('album tags and privacy are value objects of the album',
+         isinstance(partAlbum.tags(), Album.Tags) and
+         partAlbum.tags().toList() == ['тег1', 'тег2'] and
+         isinstance(partAlbum.privacy(), Album.Privacy) and
+         partAlbum.privacy().isPublic())
+partAlbum.setPrivacy('private')
+ck.check('setPrivacy keeps the level as an Album.Privacy value',
+         partAlbum.privacy() == 'private' and
+         isinstance(partAlbum.privacy(), Album.Privacy))
+partMeta = partBlob.meta()
+ck.check('the metadata of a photo is an Album.Meta value object',
+         isinstance(partMeta, Album.Meta) and
+         isinstance(partMeta.privacy(), Album.Privacy) and
+         isinstance(partMeta.tags(), Album.Tags),
+         (type(partMeta), partMeta.get('origName')))
+ck.check('the album links collection is an Album.Links value object',
+         isinstance(partAlbum.links, Album.Links) and
+         partAlbum.links.album is partAlbum and
+         partAlbum.links.link('part.png').name() == 'part.png')
+from Users_User import UsersUser
+from Users_User_Scope import UsersUserScope
+ck.check('the scope of a user is a part of UsersUser',
+         UsersUser.Scope is UsersUserScope and
+         isinstance(pa.user('admin').folderScope(), UsersUser.Scope) and
+         UsersUser.Scope(['a/b']).allows('a/b/c') and
+         not UsersUser.Scope(['a/b']).allows('a/c') and
+         UsersUser.Scope().isAll())
+partAlbum.delete()
+
+# ===== 17.10: the lock of a client synchronization =====
+
+ck.section('sync lock: the site is closed while a client syncs')
+import Task as TaskLib
+from ExternalChanges import ExternalChanges
+
+lockFile = pa.externalChanges.lockPath()
+ck.check('the lock file lives in .cache/sync.lock',
+         lockFile == os.path.join(albums.cacheDirPath(), 'sync.lock') and
+         ExternalChanges.LOCK_NAME == 'sync.lock')
+ck.check('without a lock file the site is open',
+         pa.status.syncLock() is None and
+         pa.status.maintenanceTask() is None and
+         pa.status.taskState(None).get('maintenance') is False)
+future = int(time.time()) + 60
+write_json(lockFile, {'until': future, 'started': int(time.time()),
+                      'title': 'Синхронизация с клиентом', 'host': 'pc'})
+ck.check('the watcher reads the lock file and closes the site',
+         pa.externalChanges.checkSyncLock() is True and
+         pa.status.syncLock() is not None and
+         pa.status.syncLock().get('host') == 'pc' and
+         pa.status.syncLock().get('remaining') > 0)
+lockTask = pa.status.maintenanceTask()
+ck.check('the lock answers with a pseudo task of the sync',
+         isinstance(lockTask, dict) and lockTask.get('name') == 'sync' and
+         lockTask.get('state') == 'running' and
+         lockTask.get('client') is True and
+         lockTask.get('title') == 'Синхронизация с клиентом' and
+         lockTask.get('userId') is None and
+         'синхронизация' in lockTask.get('message', ''), lockTask)
+lockState = pa.status.taskState(pa.user('admin'))
+ck.check('nobody may stop the client sync lock from the site',
+         lockState.get('maintenance') is True and
+         lockState.get('mine') is False and
+         lockState.get('canStop') is False, lockState)
+ck.check('the lock is not a task of this server',
+         pa.status.isRunning() is False and
+         pa.status.syncLockTask().get('name') == 'sync')
+lockFar = int(time.time()) + 100000
+pa.status.setSyncLock(lockFar, started=1, title='', host='pc')
+ck.check('a lock far in the future is cut to SYNC_LOCK_MAX',
+         pa.status.syncLock().get('until') <=
+         int(time.time()) + pa.status.SYNC_LOCK_MAX and
+         pa.status.SYNC_LOCK_MAX == 600)
+write_json(lockFile, {'until': int(time.time()) - 1, 'started': 1})
+ck.check('an expired lock opens the site by itself (the watchdog)',
+         pa.externalChanges.checkSyncLock() is False and
+         pa.status.syncLock() is None and
+         pa.status.maintenanceTask() is None)
+write_json(lockFile, {'until': future, 'started': int(time.time())})
+pa.externalChanges.checkSyncLock()
+os.remove(lockFile)
+pa.externalChanges.checkSyncLock()
+ck.check('a removed lock file opens the site at once (the finish signal)',
+         pa.status.syncLock() is None and
+         pa.status.maintenanceTask() is None)
+write_json(lockFile, {'until': int(time.time()) + 100})
+pa.status.setSyncLock(int(time.time()) + 100, started=1, title='t')
+ck.check('clearSyncLock drops the lock',
+         pa.status.clearSyncLock() is True and
+         pa.status.clearSyncLock() is False and
+         pa.status.syncLock() is None)
+os.remove(lockFile)
+ck.check('a task that holds the storage still closes the site',
+         pa.status.setSyncLock(int(time.time()) + 100, started=1,
+                               title='') is not None and
+         pa.status.maintenanceTask() is not None)
+pa.status.clearSyncLock()
 
 # ===== final: summary after all operations =====
 

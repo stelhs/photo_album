@@ -14,7 +14,7 @@ class AlbumFolder():
     creates, renames or removes the directory itself. What the album
     means (display name, description, tags, privacy, sharing, links) is
     kept by the album itself (src/Album.py); the files of the links are
-    owned by Link.
+    owned by Album.Link (src/Album_Link.py).
     """
 
     def __init__(s, album):

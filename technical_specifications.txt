@@ -138,7 +138,7 @@ python-пакетов нет. Опционально используются py
 
 4.3. Каталоги проекта:
 
-    photoalbum.py             точка входа: создаёт PhotoAlbum, поднимает HTTP,
+    photoalbum.py             точка входа: создаёт Application, поднимает HTTP,
                               открывает интерактивную консоль (photoalbum >>>,
                               объект pa)
     configs/photoalbum.conf   настройки (JSON с комментариями «#»)
@@ -354,7 +354,12 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
                             "password": "admin"}  — создаётся, если users.json нет
     sync                   {role: "server", host: "", user: "", port: "",
                             storagePath: "", localPath: "", sshKey: "",
-                            allowDownloadVideo: false, excludes: []}
+                            allowDownloadVideo: false, lockTimeout: 60,
+                            lockInterval: 20, excludes: []}
+                           lockTimeout — через сколько секунд без
+                           heartbeat сайт сервера открывается сам;
+                           lockInterval — как часто клиент продлевает
+                           замок (не больше половины lockTimeout)
 
 8. АКТУАЛИЗАЦИЯ, ВОССТАНОВЛЕНИЕ ССЫЛОК И ПРОВЕРКА АРХИВА
 --------------------------------------------------------
@@ -673,6 +678,22 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      «Скачать видео» (архив по ссылке), навигацию внутри расшаренного
      дерева (без изменения адреса). Приватные/суперприватные объекты в
      ссылку не попадают. Публичная ссылка не даёт прав на изменения.
+     Навигация — та же строка крошек, что в основном проекте (10.7):
+     «<Название пошаренной папки> / <Подпапка> / ...», где корень — имя
+     расшаренного альбома (сервер отдаёт breadcrumbs, начиная с его
+     title с path=""), каждый уровень кроме последнего — кликабельная
+     ссылка (shareGo). Прямоугольника «..» (карточки «Наверх») на
+     странице нет: наверх поднимаются по крошкам.
+16.7. Обложки подпапок на публичной странице (folders[].cover) — всегда
+     публичные адреса самой ссылки: /api/share/<token>/photo/<hash>?size=
+     thumb (фото) или /api/share/<token>/poster/<hash> (видео). Личные
+     адреса /api/media/... в ответе /api/share/... не используются: они
+     требуют сессионную cookie, которой у внешнего посетителя нет, и
+     обложки не отображались при открытии ссылки не из локальной сети.
+16.8. Страница публичной ссылки тоже следит за /api/task (раз в 2 с):
+     пока идёт чужая длительная задача или синхронизация клиента,
+     показывается тот же экран обслуживания (w_maintenance.html), а после
+     её окончания страница перерисовывается сама.
 16.4. Истёкшая или отозванная ссылка: страница /s/<token> отдаёт HTML с
      объяснением причины, API — 404 (share link is expired).
 16.5. В «Статусе» список расшаренных папок (путь, ссылка, срок, режим,
@@ -737,13 +758,15 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      тексты, полоса и видимость кнопки (клик не теряется при перерисовке).
 17.6. Остальные пользователи (и администратор, не запускавший задачу)
      видят сообщение «Идут технические работы — сайт временно недоступен.
-     Зайдите, пожалуйста, чуть позже» (www/tpl/w_maintenance.html): поверх
-     содержимого уже открытой страницы, а при открытии страницы во время
-     работ — вместо её содержимого (блок page_maintenance в body.html, у
-     инициатора текст свой: «Идёт «...» — сайт закрыт до конца операции»).
-     Публичная страница /s/<token> при закрытом сайте показывает то же
-     сообщение (Share.js). Когда задача закончилась, SPA перерисовывает
-     страницу заново с актуальными данными.
+     Дождитесь, пожалуйста, их завершения» и подсказку «Страница откроется
+     сама, когда работы закончатся» (www/tpl/w_maintenance.html): поверх
+     затемнённого содержимого уже открытой страницы, а при открытии
+     страницы во время работ — вместо её содержимого (блок
+     page_maintenance в body.html, у инициатора текст свой: «Идёт «...» —
+     сайт закрыт до конца операции»). Публичная страница /s/<token> при
+     закрытом сайте показывает то же сообщение (Share.js). Когда задача
+     закончилась, SPA перерисовывает страницу заново с актуальными
+     данными.
 17.7. Опрос состояния: GET /api/task (без блокировок и без чтения диска)
      каждые 1.5 с на любой странице: {maintenance, task, mine, canStop}.
      mine — задача запущена этим пользователем, canStop — её можно
@@ -777,6 +800,34 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      при изменении данных (ModStatus.blockChanged по JSON-подписи), поэтому
      опрос раз в 1.5 с не сбрасывает выделение текста в блоке.
 
+17.11. Замок синхронизации клиента (сторожевой таймер, 17.10–17.11).
+     Пока клиент синхронизируется, сайт на сервере закрыт так же, как на
+     время своей длительной задачи, но без сигналов «lock»/«finish» без
+     таймера: клиент не реже раза в минуту кладёт в .cache/ сервера
+     файл-замок sync.lock с JSON {"until": <unix>, "started": <unix>,
+     "title": "Синхронизация с клиентом", "host": <имя машины>} и
+     продлевает until на lockTimeout (по умолчанию 60 с) каждые
+     lockInterval (по умолчанию 20 с, не больше половины lockTimeout).
+     Сервер раз в 2 с читает файл (ExternalChanges.checkSyncLock) и:
+       - свежий замок (until в будущем) — закрывает сайт
+         (Status.setSyncLock): все API отвечают 503 maintenance, а
+         /api/task отдаёт maintenance=true и псевдо-задачу
+         {name: "sync", client: true, title: "Синхронизация с клиентом",
+         userId: null, state: "running"}; окно обслуживания показывает
+         её как обычную задачу (mine=false, canStop=false — остановить
+         чужую синхронизацию с сайта нельзя);
+       - until прошёл (клиент упал, связь пропала) — сайт открывается сам,
+         без всякой второй команды: это и есть сторожевой таймер;
+       - файла нет (клиент прислал «финиш» — удалил sync.lock) — сайт
+         открывается немедленно.
+     Замок дальше чем на SYNC_LOCK_MAX (600 с) режется, чтобы сломанные
+     часы в файле не закрыли сайт на сутки. Актуализация по
+     actualize.request не стартует, пока замок активен (запрос подождёт
+     следующей проверки). После завершения или падения синхронизации
+     клиент снимает замок в finally (Sync.stopLock -> Sync.releaseLock ->
+     ssh rm -f), поэтому сайт открывается сразу. Состояние замка видно в
+     GET /api/status полем syncLock и в консоли: pa.status.syncLock().
+
 18. СИНХРОНИЗАЦИЯ (РОЛИ СЕРВЕР И КЛИЕНТ)
 ----------------------------------------
 18.1. Роль задаётся в секции sync конфига: role = "server" (по умолчанию)
@@ -786,11 +837,13 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
 18.2. Клиент настраивается один раз: host, user, port (SSH), storagePath
      (каталог storage на сервере), localPath (куда синхронизировать, по
      умолчанию storageDir), sshKey (путь к ключу), allowDownloadVideo,
-     excludes. Видео с клиента на сервер уходят всегда; allowDownloadVideo
+     lockTimeout (60 с), lockInterval (20 с), excludes. Видео с клиента на сервер уходят всегда; allowDownloadVideo
      (по умолчанию false) разрешает забирать видео и с сервера.
      Если host/storagePath не заданы — syncNotConfigured. Вход по ключу
      SSH (BatchMode=yes), на обеих машинах нужен rsync.
 18.3. Ход синхронизации (Sync.run):
+     0) после проверки SSH клиент закрывает сайт на сервере: кладёт
+        .cache/sync.lock и заводит периодический heartbeat (17.11);
      1) актуализация на клиенте (импорт файлов, скопированных в albums/);
      2) сравнение файлов: список сервера берётся rsync --list-only по тому
         же ssh (данные не передаются), локальный список — обходом
@@ -804,7 +857,10 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
         локально (размер и время совпадают с манифестом); файлы переносятся
         в корзину localPath/.cache/sync_trash/<время>/ (хранятся пять
         последних наборов), опустевшие папки удаляются;
-     6) актуализация на клиенте.
+     6) актуализация на клиенте;
+     7) finally: heartbeat остановлен, sync.lock на сервере удалён
+        (сайт открывается сразу; если связь с клиентом пропала посреди
+        работы, сайт откроется сам через lockTimeout — 17.11).
 18.4. Манифест: в .cache/sync.json рядом со временем синхронизации
      (lastSync) хранится поле files — список файлов сервера на момент
      прошлой удачной синхронизации с размерами и временем. Файл, которого
@@ -1097,6 +1153,18 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      «Владелец.Часть» (Albums.Folder, Albums.Blobs), иерархия модулей.
 24.6. Комментарии в коде — на английском языке; тексты интерфейса — на
      русском.
+24.7. Единый формат размеров (объёмов) на весь проект: меньше 1 МБ — в
+     килобайтах, меньше 1 ГБ — в мегабайтах, меньше 1 ТБ — в гигабайтах и
+     так далее до ЭБ (шаг 1024), всегда с одним знаком после запятой:
+     «512.0 КБ», «1.5 МБ», «5.0 ГБ», «1.0 ТБ». Значение, которое после
+     округления даёт 1024.0, переходит в следующую единицу («1024.0 КБ»
+     не печатается никогда): 1048575 байт — это «1.0 МБ». Форматтеров
+     ровно два и они совпадают: humanSize (lib/common.py) на сервере и в
+     консоли (album.show(), сообщения синхронизации, статус) и formatSize
+     (www/js/common.js) в вебе (загрузка, панель загрузки, статус);
+     прежние fmtSize и uploadSizeText удалены. Пустое значение в вебе
+     печатается пустой строкой, в Python None/текст/отрицательное — «0.0
+     КБ».
 
 25. ТЕСТЫ И КРИТЕРИИ ГОТОВНОСТИ
 -------------------------------
@@ -1231,7 +1299,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      статические ссылки index.html/share.html, наличие PhotoSwipe и
      ui.css, UTF-8 шаблонов.
 25.9. Критерии готовности: всё из разделов 8–24 работает; python3
-     tests/run_all.py завершается с failed checks: 0 (757 проверок);
+     tests/run_all.py завершается с failed checks: 0 (805 проверок);
      на пустом хранилище создаётся пользователь defaultUser и пустое
      дерево; на существующем хранилище миграции идут сами; сервер работает
      и без PIL/ffmpeg (миниатюры/постеры не создаются, остальное — да,
@@ -1252,7 +1320,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
 27. СОСТАВ КОДА И СОГЛАШЕНИЯ
 ----------------------------
 27.1. Серверные модули (src/):
-     PhotoAlbum.py        корневой объект: conf, users, albums, audit,
+     Application.py        корневой объект: conf, users, albums, audit,
                           status, externalChanges, ui; destroy()
      ConfPhotoAlbum.py    чтение configs/photoalbum.conf (ConfParser)
      Exceptions.py        коды ошибок приложения (CodedError, UploadError,
@@ -1279,11 +1347,19 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
                           состояние, downloadUrl, zipPath, refresh, remove)
      Album_Presenter.py   Album.Presenter: JSON одного альбома (photoDict,
                           albumBrief, albumDict, albumCover)
-     Link.py              Link: симлинк альбома на блоб (path, target,
-                          create, replace, remove, validate)
-     LinkCollection.py    Album.Links (LinkCollection): ссылки альбома
-                          (link, find, add, remove, rename, byHash,
-                          hashes, ofKind)
+     Album_Link.py        Album.Link: симлинк альбома на блоб (path,
+                          target, create, replace, remove, validate)
+     Album_Links.py       Album.Links: ссылки альбома (link, byName,
+                          find, add, remove, rename, byHash, hashes,
+                          ofKind)
+     Album_Tags.py        Album.Tags: теги альбома и медиа
+     Album_Privacy.py     Album.Privacy: приватность (уровни — LEVELS)
+     Album_Meta.py        Album.Meta: метаданные медиа (<hash>.json)
+     Album_Blob.py        Album.Blob: базовый медиа-объект блоба
+     Album_Photo.py       Album.Photo(Album.Blob): фото (размеры,
+                          миниатюра, exif)
+     Album_Video.py       Album.Video(Album.Blob): видео (длительность,
+                          постер, метаданные контейнера)
      Albums_Summary.py    Albums.Summary: данные «Статуса» (summary,
                           videosTop, heavyFolders, statusWarnings,
                           saveStatsSnapshot, blobSize, linkMap)
@@ -1292,15 +1368,11 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
                           removeByShareToken)
      Albums_Warning.py    AlbumsWarning: предупреждение актуализации —
                           строка + абсолютный путь (17.10)
-     Blob.py              Blob: блоб хранилища (name, hash, kind, path,
-                          meta, verify, quarantine, remove, links)
-     Photo.py             Photo(Blob): размеры, миниатюра, exif
-     Video.py             Video(Blob): длительность, постер, метаданные
-     BlobHash.py, BlobName.py   value-объекты: sha256 и «<hash>.<ext>»
-     Tags.py, PrivacyLevel.py, GpsPoint.py, Meta.py   value-объекты
-                          метаданных блоба и медиа
-     Options.py, FolderScope.py, Session.py   value-объекты пользователя
-                          (права, доступные папки, сессия)
+     BlobHash.py, BlobName.py, GpsPoint.py   value-объекты: sha256,
+                          «<hash>.<ext>» и координаты
+     Options.py, Session.py   value-объекты пользователя (права, сессия)
+     Users_User_Scope.py  UsersUser.Scope: доступные пользователю альбомы
+                          (isAll, allows)
      Albums_Blobs.py      блобы: загрузка/импорт, метаданные, квота/место,
                           миниатюры, постеры/длительность, verifyBlob,
                           quarantineBlob, cleanupOrphans, метаданные-кэш
@@ -1324,8 +1396,11 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
                           (checkCancelled → StatusCancelled)
      Sync.py              синхронизация: роли, rsync (readRsync — чтение
                           вывода с таймаутом и остановкой процесса),
-                          pushList, parse, notifyServer, состояние
+                          pushList, parse, notifyServer, состояние, замок
+                          сайта на сервере (startLock/sendLock/stopLock/
+                          releaseLock, lockTimeout, lockInterval)
      ExternalChanges.py   периодическая проверка .cache/actualize.request
+                          и замка синхронизации .cache/sync.lock (17.11)
      Ui.py                Ui_HttpHandlers + Ui_ShareHandlers + статика
      Ui_HttpHandlers.py   все /api/* маршруты и обработчики
      Ui_ShareHandlers.py  публичные /s/* и /api/share/* маршруты
@@ -1336,7 +1411,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      комментариями, .configs_dir), common.py (fileGetContent,
      filePutContent, filePutAtomic, humanSize, now, nowMs, wildcardMatch,
      confInt, confStr, FileError), Storage.py.
-27.3. При старте PhotoAlbum: conf, users, albums (миграция blob/ ->
+27.3. При старте Application: conf, users, albums (миграция blob/ ->
      blob_photo/, ensureDirs, перенос постеров, cleanupTmp, actualize,
      stats), audit, status (архивы, загрузка status.json), externalChanges
      (фоновый наблюдатель), ui (HTTP-сервер и раздача статики).
@@ -1357,18 +1432,23 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
        остановиться (StatusProgress → StatusCancelled, таймаут чтения
        вывода rsync);
      - объектная модель: класс = объект со состоянием, поведением и
-       инвариантами; сущности (Album, Blob, Photo, Video, Link,
-       UsersUser), value-объекты (BlobHash, BlobName, Tags, PrivacyLevel,
-       GpsPoint, Meta, Options, FolderScope, Session, AlbumsWarning),
-       коллекции (Albums, Blobs, LinkCollection, Users, Archives) и
-       сервисы (Album.Presenter, Albums.Summary, Albums.Archives, Sync,
-       Status, Audit,
-       ExternalChanges, Ui); минимум «сырых» словарей и списков в домене;
+       инвариантами; сущности (Album и его части Link/Links/Tags/Privacy/
+       Meta/Blob/Photo/Video, UsersUser), value-объекты (BlobHash,
+       BlobName, GpsPoint, Options, Session, AlbumsWarning, а теги,
+       приватность и метаданные — Album.Tags/Album.Privacy/Album.Meta),
+       коллекции (Albums, Album.Links, Albums.Blobs, Users,
+       Albums.Archives) и сервисы (Album.Presenter, Albums.Summary,
+       Albums.Archives, Sync, Status, Audit, ExternalChanges, Ui);
+       минимум «сырых» словарей и списков в домене;
      - один класс — один файл (имя файла по классу или с префиксом
-       владельца); расширение — наследованием (Photo(Blob), Video(Blob));
+       владельца: Album_Photo.py -> AlbumPhoto -> Album.Photo); расширение
+       — наследованием (AlbumPhoto(AlbumBlob), AlbumVideo(AlbumBlob));
        класс, нужный только родителю, — вложенный (Владелец.Часть);
+       ссылки, теги, приватность, метаданные и медиа — части Album, а
+       доступные пользователю альбомы — UsersUser.Scope; композиционный
+       корень — Application (не альбом и не PhotoAlbum);
      - JSON-словари — только в презентерах и на границе хранилища;
-       зависимости — через конструктор, композиционный корень PhotoAlbum;
+       зависимости — через конструктор, композиционный корень Application;
        блокировки: сначала Albums/Status, затем Blobs; кэши (метаданные
        блобов, индекс детей, linkmap) сбрасываются при записи;
      - ошибки — классы Exceptions.py с английскими текстами и кодами
@@ -1435,14 +1515,14 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
        (Albums_Tree) нет, tree.json — только снимок ссылок для
        restoreLinks (Albums.saveTree/treeLoad/treeData);
      - docstring'и без сокращений и заглушек: каждый параметр объясняется
-       словами ("pa (PhotoAlbum): the application object ...", "conn
+       словами ("pa (Application): the application object ...", "conn
        (HttpServer.Connection): the client connection ..."), у Returns —
        настоящий тип и смысл, а не "any: the result.".
      Перед любой правкой кода перечитать software_design_requirements.txt.
 
 27.7. РАБОТА ИЗ PYTHON-КОНСОЛИ (управление репозиторием без веб-интерфейса):
      `python3 photoalbum.py` запускает приложение и оставляет пользователя
-     в консоли Python с объектом pa (PhotoAlbum); доступны pa.albums (и
+     в консоли Python с объектом pa (Application); доступны pa.albums (и
      pa.albums.blobs), pa.users, pa.status (и pa.status.archives),
      pa.audit, pa.conf, pa.ui.httpServer. Проверки прав не выполняются —
      консоль работает как администратор.
@@ -1455,7 +1535,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      album.links (Album.Links), album.presenter() (Album.Presenter),
      album.archive(kind) (Album.Archive: id, archiveState, ready,
      downloadUrl, refresh, remove).
-     Вспомогательные методы приложения (PhotoAlbum): album(path),
+     Вспомогательные методы приложения (Application): album(path),
      createAlbum(name, parentPath=''), upload(albumPath, filePath),
      user(name), actualize(meta=True, background=False), sync(),
      integrity(), stopTasks(), search(query), warnings(), statusInfo(),
@@ -1474,7 +1554,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      квоты и свободного места проверяются как при загрузке из браузера.
 
 27.8. ЧТО ПЕЧАТАЕТ ЗАПУСК (stdout до приглашения консоли):
-     PhotoAlbum(startUi=True, progress=None) вызывает progress(текст) на
+     Application(startUi=True, progress=None) вызывает progress(текст) на
      каждом шаге старта; photoalbum.py передаёт функцию, печатающую
      "photoalbum: <шаг>" и сбрасывающую буфер. Шаги: старт (версия
      Python), запуск, чтение конфигурации, хранилище (<storageDir>),
@@ -1487,7 +1567,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
 27.9. ГДЕ СМОТРЕТЬ ЛОГИ (подробно — project_architecture.txt, раздел 12):
      stdout/photoalbum: шаги старта и баннер (на сервере —
      /var/log/photoalbum/screen.log из screen -L); syslog (lib/Syslog.py,
-     подсистемы PhotoAlbum, albums, blobs, http_server_<host>:<port>,
+     подсистемы Application, albums, blobs, http_server_<host>:<port>,
      HttpServer.ReqHandler <url>, task_<имя>) — journalctl или
      /var/log/syslog; storage/audit.log (JSON Lines, кто что изменил);
      storage/.cache/status.json (задачи, ошибки задач, lastSync);

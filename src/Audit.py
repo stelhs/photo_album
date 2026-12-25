@@ -20,7 +20,7 @@ class Audit():
         """Creates the object.
 
         Args:
-            pa (PhotoAlbum): the application object: config, log, users,
+            pa (Application): the application object: config, log, users,
                              albums, status and the UI
         """
         s._name = 'audit'

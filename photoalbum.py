@@ -19,7 +19,7 @@ except FileNotFoundError:
 
 
 # Application
-from PhotoAlbum import *
+from Application import *
 
 
 def say(text):
@@ -37,7 +37,7 @@ def say(text):
 
 
 say("старт, python %s" % sys.version.split()[0])
-pa = PhotoAlbum(progress=say)
+pa = Application(progress=say)
 
 
 # Exit callback
@@ -81,7 +81,7 @@ class AppConsole(code.InteractiveConsole):
             any: the interact
         """
         banner = "\nPhoto album http server: %s" % pa.ui.httpServer.addr()
-        banner += "\nType 'pa' to interact with PhotoAlbum instance\n"
+        banner += "\nType 'pa' to interact with the Application instance\n"
         banner += "Example: pa.albums.byName('bunkery/granit')\n"
         banner += "Docs: project_architecture.txt, section 'Работа из "
         banner += "Python-консоли'\n"

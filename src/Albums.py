@@ -11,11 +11,6 @@ from Exceptions import *
 from common import *
 from BlobHash import BlobHash
 from BlobName import BlobName
-from Tags import Tags
-from PrivacyLevel import PrivacyLevel
-from Meta import Meta
-from Link import Link
-from LinkCollection import LinkCollection
 from Albums_Warning import AlbumsWarning
 
 
@@ -62,7 +57,7 @@ class Albums():
         """Creates the collection of the albums of the storage.
 
         Args:
-            pa (PhotoAlbum): the application object (config, log,
+            pa (Application): the application object (config, log,
                 users, status and the other parts it owns).
         """
         s._name = 'albums'
@@ -486,8 +481,8 @@ class Albums():
         Returns:
             list: the normalize tags
         """
-        # 27.x: the rules live in the Tags value object
-        return Tags.normalize(tags)
+        # 27.x: the rules live in Album.Tags
+        return Album.Tags(tags).toList()
 
     @staticmethod
     def tokenize(text):
@@ -1217,32 +1212,45 @@ class Albums():
                 'target': target}
 
 
-    def _createSymlink(s, folderAbs, linkName, blobName, warnings=None):
-        """Creates the symlink.
+    def albumAtAbs(s, dirAbs):
+        """The album object of one directory of the storage.
 
         Args:
-            folderAbs (str): the full path of the album directory on the disk
+            dirAbs (str): the full path of the album directory on the disk.
+        Returns:
+            Album: the album that owns that directory.
+        """
+        rel = os.path.relpath(dirAbs, s.dirPath()).replace(os.sep, '/')
+        if rel == '.':
+            rel = ''
+        return Album(s, rel)
+
+    def _createSymlink(s, album, linkName, blobName, warnings=None):
+        """Creates the symlink of an album.
+
+        Args:
+            album (Album): the album whose directory gets the link.
             linkName (str): the link name.
             blobName (str): the blob name.
             warnings (list): the list to report the problems to
         Returns:
             bool: True or False: the answer of the check "create symlink"
         """
-        # 27.x: the symlink work is the Link's own business
-        return Link(s, folderAbs, linkName, blobName).create(warnings)
+        # 27.x: the symlink work is the Album.Link's own business
+        return Album.Link(album, linkName, blobName).create(warnings)
 
-    def _replaceSymlink(s, folderAbs, linkName, blobName, warnings=None):
-        """Returns the replace symlink.
+    def _replaceSymlink(s, album, linkName, blobName, warnings=None):
+        """Creates or replaces the symlink of an album (22.4.1).
 
         Args:
-            folderAbs (str): the full path of the album directory on the disk
+            album (Album): the album whose directory gets the link.
             linkName (str): the link name.
             blobName (str): the blob name.
             warnings (list): the list to report the problems to
         Returns:
             bool: True or False: the answer of the check "replace symlink"
         """
-        return Link(s, folderAbs, linkName, blobName).replace(warnings)
+        return Album.Link(album, linkName, blobName).replace(warnings)
 
     def _linkObject(s, album, linkName):
         """Returns the link object.
@@ -1251,13 +1259,13 @@ class Albums():
             album (Album): the album (one directory of storage/albums)
             linkName (str): the link name.
         Returns:
-            Link or None: the link object
+            AlbumLink or None: the link object
         """
-        # 27.x: the Link object of a link of an album
+        # 27.x: the Album.Link object of a link of an album
         blobName = album.links.get(linkName)
         if not blobName:
             return None
-        return Link(s, album.absPath(), linkName, blobName)
+        return Album.Link(album, linkName, blobName)
 
     def _keepHash(s, kind, hash):
         """Returns the keep hash.
@@ -1401,7 +1409,7 @@ class Albums():
                 elif exists:
                     # 4.5.3: the link points to an old place (blob/ or a
                     # directory of a wrong level) - relink it to the blob
-                    if s._replaceSymlink(currentAbs, entryName, blobName,
+                    if s._replaceSymlink(album, entryName, blobName,
                                          warnings):
                         s.migration['refs'] = (
                             s.migration.get('refs', 0) + 1)
@@ -1432,7 +1440,7 @@ class Albums():
                     if result:
                         hash, blobName = result
                         linkName = Albums.uniqueLinkName(entryName, links)
-                        if s._createSymlink(currentAbs, linkName, blobName,
+                        if s._createSymlink(album, linkName, blobName,
                                             warnings):
                             links[linkName] = blobName
                     else:
@@ -1480,7 +1488,7 @@ class Albums():
                             "не удалось записать metadata.json в /%s: %s" % (
                                 relPath, e),
                             "%s/metadata.json" % currentAbs)
-        album.links = LinkCollection(album, links)
+        album.links = Album.Links(album, links)
         albums[newRel] = album
         # the folder itself was already counted as an entry of its parent
         for sub in subdirs:
@@ -1764,7 +1772,7 @@ class Albums():
                 if not s.blobs.exists(blobName.split('.')[0],
                                       kind=kind):
                     continue
-                if s._replaceSymlink(root, name, blobName):
+                if s._replaceSymlink(s.albumAtAbs(root), name, blobName):
                     fixed += 1
         if fixed:
             s.log.info("relinked %d symlinks in %s" % (fixed, folderAbs))
@@ -1858,7 +1866,7 @@ class Albums():
             folder = s.createAlbum(parentPath, title,
                                     createdBy=createdBy)
             linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
-            if not s._createSymlink(folder.absPath(), linkName, blobName):
+            if not s._createSymlink(folder, linkName, blobName):
                 raise PhotoError("can't create link %s" % linkName)
             folder.links[linkName] = blobName
             s.saveTree()
@@ -1899,7 +1907,7 @@ class Albums():
             folder = s.createAlbum(parentPath, title,
                                     createdBy=createdBy)
             linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
-            if not s._createSymlink(folder.absPath(), linkName, blobName):
+            if not s._createSymlink(folder, linkName, blobName):
                 raise PhotoError("can't create link %s" % linkName)
             folder.links[linkName] = blobName
             s.saveTree()
@@ -1914,9 +1922,9 @@ class Albums():
             album (Album): the album (one directory of storage/albums)
             linkName (str): the link name.
         """
-        # 22.4.2 / 27.x: the symlink file is the business of Link
+        # 22.4.2 / 27.x: the symlink file is the business of Album.Link
         blobName = album.links.get(linkName) or ''
-        Link(s, album.absPath(), linkName, blobName).remove()
+        Album.Link(album, linkName, blobName).remove()
         album.links.pop(linkName, None)
 
     def deleteLink(s, path, linkName):
@@ -1973,7 +1981,7 @@ class Albums():
             privacy (str or None): the privacy level: "public", "private" or
                                    "superPrivate"; None keeps the current one
         Returns:
-            Meta: the metadata of the blob after the change
+            AlbumMeta: the metadata of the blob after the change
         """
         hash = str(hash)
         if not Albums.Blobs.HASH_RE.match(hash):
@@ -2531,17 +2539,36 @@ class Albums():
         return False
 
     def shareCover(s, root, album):
-        """Shares the cover.
+        """The cover of an album for the public share page (20.x).
+
+        The cover is the first visible photo of the album or, when the
+        album has no visible photo, the cover of its first visible
+        subalbum. The url is a public one (/api/share/<token>/...): the
+        share page opens without a session cookie, so a personal url
+        (/api/media/...) would be answered with 401 outside the local
+        network.
 
         Args:
-            root (Album): the root album of the walk
-            album (Album): the album (one directory of storage/albums)
+            root (Album): the album the share token belongs to.
+            album (Album): the album to take the cover of.
         Returns:
-            str or None: the share cover
+            str or None: the public url of the cover, None when there
+                is no visible media in the subtree.
         """
-        for linkName in sorted(album.links.keys()):
-            if s.sharePhotoVisible(root, album, linkName):
-                return s.photoDict(album, linkName)['thumb']
+        token = root.shareToken()
+        if not token:
+            return None
+        for kind in ('photo', 'video'):
+            for linkName in sorted(album.links.keys()):
+                blobName = album.links.get(linkName) or ''
+                if s.blobs.kindOfBlob(blobName) != kind:
+                    continue
+                if not s.sharePhotoVisible(root, album, linkName):
+                    continue
+                hash = blobName.split('.')[0]
+                if kind == 'video':
+                    return '/api/share/%s/poster/%s' % (token, hash)
+                return '/api/share/%s/photo/%s?size=thumb' % (token, hash)
         for child in s.childAlbums(album.path()):
             if s.shareVisible(root, child):
                 cover = s.shareCover(root, child)
@@ -2722,9 +2749,10 @@ class Albums():
                     linkPath = "%s/%s" % (folderAbs, linkName)
                     if os.path.lexists(linkPath):
                         continue
-                    # 27.x: the symlink file is the business of Link
-                    if Link(s, folderAbs, linkName, blobName).create(
-                            warnings):
+                    # 27.x: the symlink file is the business of
+                    # Album.Link
+                    if Album.Link(s.albumAtAbs(folderAbs), linkName,
+                                  blobName).create(warnings):
                         restored += 1
                 if progress:
                     progress.step()

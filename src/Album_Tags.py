@@ -1,9 +1,11 @@
-class Tags(list):
-    """The tags of a folder or of a blob.
+class AlbumTags(list):
+    """The tags of an album or of a media blob (Album.Tags, 27.x).
 
     A list of strings: trimmed, without empty values, unique and in the
     order they were given; it also knows how to normalize an incoming
-    value (a string with commas, a list with duplicates).
+    value (a string with commas, a list with duplicates). The tags of
+    a photo or a video are Album.Photo.Tags / Album.Video.Tags (both
+    inherit it from Album.Blob), the tags of an album are Album.Tags.
     """
 
     def __init__(s, items=None):
@@ -12,10 +14,10 @@ class Tags(list):
         Args:
             items (list, str or None): raw tags of a form or a file.
         Returns:
-            Tags: the new value object.
+            AlbumTags: the new value object.
         """
         s._name = 'tags'
-        super().__init__(Tags.normalize(items))
+        super().__init__(AlbumTags.normalize(items))
 
     def name(s):
         """The tags as one text ("лето, море").
@@ -69,7 +71,7 @@ class Tags(list):
         Args:
             tag (str): the tag to add.
         Returns:
-            Tags: the same object, for chaining.
+            AlbumTags: the same object, for chaining.
         """
         tag = str(tag).strip()
         if tag and tag not in s:

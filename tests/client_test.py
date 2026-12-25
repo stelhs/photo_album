@@ -180,4 +180,37 @@ for name in tplFiles:
         badUtf8.append(name)
 ck.check('all templates are valid UTF-8', not badUtf8, badUtf8)
 
+# ===== the share page and the single size format =====
+
+ck.section('share page and the size format')
+shareTpl = open(os.path.join(TPL, 'share_page.html'),
+                encoding='utf-8').read()
+shareJs = open(os.path.join(JS, 'Share.js'), encoding='utf-8').read()
+commonJs = open(os.path.join(JS, 'common.js'), encoding='utf-8').read()
+uploaderJs = open(os.path.join(JS, 'Uploader.js'), encoding='utf-8').read()
+ck.check('the share page has no ".." parent card any more',
+         'parent_nav' not in shareTpl and 'parent_card' not in shareTpl
+         and 'parent_nav' not in shareJs and
+         'parent_card' not in open(
+             os.path.join(WWW, 'css', 'ui.css'), encoding='utf-8').read())
+ck.check('the share page navigates by the breadcrumb chain',
+         'w_breadcrumbs_share.html' in shareJs and
+         'breadcrumbs_html' in shareTpl and
+         'breadcrumbs' in shareJs)
+ck.check('the share page shows the maintenance screen of the site',
+         'w_maintenance.html' in shareJs and '/api/task' in shareJs and
+         'maintenance_screen' in shareJs and
+         'Дождитесь' in shareJs)
+ck.check('the maintenance screen asks to wait for the end of the work',
+         'Дождитесь' in open(os.path.join(JS, 'TaskWindow.js'),
+                             encoding='utf-8').read())
+ck.check('there is one size format in the client',
+         'function formatSize' in commonJs and
+         'function fmtSize' not in commonJs and
+         'uploadSizeText' not in uploaderJs and
+         "SIZE_UNITS = ['КБ', 'МБ', 'ГБ', 'ТБ', 'ПБ', 'ЭБ']" in commonJs)
+ck.check('Uploader uses the common formatSize',
+         'formatSize(' in uploaderJs and
+         len(re.findall(r'formatSize\(', uploaderJs)) >= 5)
+
 ck.finish('client checks')

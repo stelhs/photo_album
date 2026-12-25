@@ -1306,12 +1306,6 @@ textarea {
     color: #e8eef4;
 }
 
-.album_card.parent_card .parent_cover {
-    font-size: 28px;
-    font-weight: 700;
-    color: #9fd3ff;
-}
-
 .privacy_badge {
     display: inline-block;
     vertical-align: middle;

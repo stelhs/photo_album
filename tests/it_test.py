@@ -38,9 +38,9 @@ os.chdir(WORK)
 sys.path.insert(0, os.path.join(WORK, 'lib'))
 sys.path.insert(0, os.path.join(WORK, 'src'))
 
-from PhotoAlbum import PhotoAlbum
+from Application import Application
 
-pa = PhotoAlbum()
+pa = Application()
 PORT = int(pa.conf.photoalbum['web_port'])
 FAILED = []
 COUNTER = [0]

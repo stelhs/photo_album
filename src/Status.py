@@ -29,12 +29,20 @@ class Status():
     # 8.7: background tasks that do not close the site and do not block
     # the buttons: a task started by the user stops them first
     BACKGROUND_TASKS = ('meta',)
+    # 17.10: a client synchronization closes the site too. The client
+    # keeps its lock file .cache/sync.lock fresh (a heartbeat, not
+    # more than a minute apart) and the server opens the site by itself
+    # when the heartbeat is gone: the watchdog, not "lock" and "finish"
+    SYNC_LOCK_TITLE = 'Синхронизация с клиентом'
+    # the longest lock a client may ask for (a broken clock in the lock
+    # file cannot close the site for a day)
+    SYNC_LOCK_MAX = 600
 
     def __init__(s, pa):
         """Creates the object.
 
         Args:
-            pa (PhotoAlbum): the application object: config, log, users,
+            pa (Application): the application object: config, log, users,
                              albums, status and the UI
         """
         s._name = 'status'
@@ -49,6 +57,8 @@ class Status():
         s.lastWrite = 0
         s.externalCheckAt = 0
         s.externalAliveCache = False
+        # 17.10: the lock of a client synchronization (see setSyncLock)
+        s._syncLock = None
         # the archives service belongs to the albums collection
         # (Albums.Archives, 14.x); the status keeps the shortcut to it
         s.archives = pa.albums.archives()
@@ -222,6 +232,7 @@ class Status():
                   'summary': summary,
                   'busy': busy,
                   'background': background,
+                  'syncLock': s.syncLock(),
                   'disk': disk,
                   'videosTop': videosTop,
                   'heavyFolders': heavyFolders,
@@ -492,10 +503,133 @@ class Status():
         return True
 
 
-    def maintenanceTask(s):
-        """Returns the maintenance task.
+    def setSyncLock(s, until, started=None, title='', host=''):
+        """Arms or prolongs the lock of a client synchronization (17.10).
+
+        The client sends its heartbeat (the sync.lock file) not more
+        often than the configured interval and every time says until
+        which moment the site stays closed; a lock that is not
+        prolonged expires by itself, so a broken or killed client
+        never closes the site forever.
+
+        Args:
+            until (int): unix time when the lock ends without a new
+                heartbeat; it is cut down to SYNC_LOCK_MAX from now.
+            started (int or None): unix time when the synchronization
+                started, now when it is absent.
+            title (str): what the user sees on the maintenance screen
+                ("Синхронизация с клиентом" by default).
+            host (str): the client machine the lock came from (for the
+                log and the status page).
         Returns:
-            dict or None: the maintenance task
+            dict or None: the armed lock (until, started, title, host)
+                or None when the moment has already passed.
+        """
+        nowT = now()
+        try:
+            until = int(until)
+        except (TypeError, ValueError):
+            return None
+        if until <= nowT:
+            s.clearSyncLock()
+            return None
+        limit = nowT + Status.SYNC_LOCK_MAX
+        if until > limit:
+            until = limit
+        try:
+            started = int(started) if started is not None else nowT
+        except (TypeError, ValueError):
+            started = nowT
+        lock = {'until': until, 'started': started,
+                'title': str(title or Status.SYNC_LOCK_TITLE),
+                'host': str(host or '')}
+        with s.lock:
+            first = s._syncLock is None
+            s._syncLock = lock
+        if first:
+            s.log.info("sync lock: the site is closed until %d (host %s)"
+                       % (lock['until'], lock['host'] or 'unknown'))
+        return dict(lock)
+
+
+    def clearSyncLock(s):
+        """Opens the site after a client synchronization (17.10).
+
+        The client sends it together with the end of its work, or the
+        lock expires by itself when the heartbeat is gone.
+
+        Returns:
+            bool: True when a lock was active and is released now.
+        """
+        with s.lock:
+            lock = s._syncLock
+            s._syncLock = None
+        if lock is None:
+            return False
+        s.log.info("sync lock: the site is open again")
+        return True
+
+
+    def syncLock(s):
+        """The active lock of a client synchronization (17.10).
+
+        The watchdog: a lock whose moment has passed is not active any
+        more and is dropped here.
+
+        Returns:
+            dict or None: until, started, title, host and remaining
+                (seconds) of the lock, None when the site is open.
+        """
+        with s.lock:
+            lock = dict(s._syncLock) if isinstance(s._syncLock, dict) \
+                else None
+        if lock is None:
+            return None
+        left = int(lock.get('until') or 0) - now()
+        if left <= 0:
+            s.clearSyncLock()
+            return None
+        lock['remaining'] = left
+        return lock
+
+
+    def syncLockTask(s):
+        """The pseudo task of the client synchronization lock (17.10).
+
+        The maintenance window and the routes work with a task row; a
+        client synchronization is not a task of this server, so the
+        lock answers with a row of the same shape.
+
+        Returns:
+            dict: the task row of the active lock, None when the site
+                is open.
+        """
+        lock = s.syncLock()
+        if lock is None:
+            return None
+        return {'name': 'sync',
+                'title': lock.get('title') or Status.SYNC_LOCK_TITLE,
+                'state': 'running',
+                'started': lock.get('started'),
+                'current': 0,
+                'total': None,
+                'message': ('Идёт синхронизация с клиентом — сайт закрыт '
+                            'до её окончания'),
+                'warnings': [],
+                'userId': None,
+                'cancelling': False,
+                'client': True,
+                'until': lock.get('until'),
+                'remaining': lock.get('remaining')}
+
+
+    def maintenanceTask(s):
+        """The task that closes the site for everybody else (17.9, 17.10).
+
+        Returns:
+            dict or None: the running task that holds the storage, the
+                pseudo task of the client synchronization lock, or None
+                when the site is open.
         """
         # 17.9: the running task that closes the site for the others,
         # or None. The answer needs no locks and no disk reads
@@ -503,18 +637,20 @@ class Status():
             task = s.task if isinstance(s.task, dict) else None
             job = s.job
             own = task is not None and task is s.jobTask
-        if task is None or task.get('state') != 'running':
-            return None
-        if task.get('name') not in Status.MAINTENANCE_TASKS:
-            return None
-        if own:
-            if job is None or job.state() not in ('running', 'stopping'):
-                return None
-        elif not s.externalAlive():
-            s.markInterrupted("the task was interrupted: its process "
-                              "is gone")
-            return None
-        return dict(task)
+        if task is not None and task.get('state') == 'running' and \
+                task.get('name') in Status.MAINTENANCE_TASKS:
+            if own:
+                if job is not None and job.state() in ('running',
+                                                       'stopping'):
+                    return dict(task)
+            elif s.externalAlive():
+                return dict(task)
+            else:
+                s.markInterrupted("the task was interrupted: its process "
+                                  "is gone")
+        # 17.10: a client synchronization closes the site by its lock
+        # file; the watchdog opens the site by itself
+        return s.syncLockTask()
 
 
     def taskState(s, user=None):
@@ -532,6 +668,10 @@ class Status():
         if task is None:
             return result
         task['warnings'] = list(task.get('warnings') or [])
+        if task.get('client'):
+            # 17.10: the client synchronization belongs to no user of
+            # this site and cannot be stopped from here
+            return result
         initiator = task.get('userId')
         if user is not None:
             if initiator is None:

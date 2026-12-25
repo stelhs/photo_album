@@ -306,7 +306,7 @@ class UsersUser():
     def folderScope(s):
         """Returns the folder scope.
         Returns:
-            FolderScope: the folder scope
+            UsersUserScope: the albums the user may work in
         """
         return s._options.folderScope()
 
@@ -391,3 +391,7 @@ class UsersUser():
 
     def __repr__(s):
         return "%s:%s" % (type(s).__name__, s.name())
+
+
+from Users_User_Scope import UsersUserScope
+UsersUser.Scope = UsersUserScope

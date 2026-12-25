@@ -24,7 +24,7 @@ SOFTWARE ARCHITECTURE: PHOTO ALBUM
 6. Value-объекты и коллекции вместо словарей и списков
 7. Сервисы и их места (кто за что отвечает)
 8. Презентеры: словари только на границе JSON/HTTP
-9. Зависимости и композиционный корень (PhotoAlbum)
+9. Зависимости и композиционный корень (Application)
 10. Блокировки и потокобезопасность
 11. Обработка ошибок
 12. Стиль кода (Python, JS, шаблоны, коммиты)
@@ -157,7 +157,8 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
 - Каждый класс — в отдельном файле. Файл, в котором два и более классов,
   — ошибка (исключение: мелкие исключения в Exceptions.py, где это просто
   набор классов ошибок).
-- Файл называется по классу: Blob.py -> class Blob, Link.py -> class Link.
+- Файл называется по классу: Album.py -> class Album, Albums.py ->
+  class Albums, Options.py -> class Options.
 - ПРАВИЛО ИМЁН ВЛАДЕЛЬЦА (частая конструкция проекта): если класс — часть
   другого класса (его подкласс по смыслу/устройству), файл называется
   Владелец_Часть.py, класс — ВладелецЧасть, а внизу модуля владельца он
@@ -170,17 +171,27 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   Album_Folder.py -> class AlbumFolder -> Album.Folder;
   Album_Archive.py -> class AlbumArchive -> Album.Archive;
   Album_Presenter.py -> class AlbumPresenter -> Album.Presenter;
+  Album_Link.py -> class AlbumLink -> Album.Link;
+  Album_Links.py -> class AlbumLinks -> Album.Links;
+  Album_Tags.py -> class AlbumTags -> Album.Tags;
+  Album_Privacy.py -> class AlbumPrivacy -> Album.Privacy;
+  Album_Meta.py -> class AlbumMeta -> Album.Meta;
+  Album_Blob.py -> class AlbumBlob -> Album.Blob;
+  Album_Photo.py -> class AlbumPhoto -> Album.Photo;
+  Album_Video.py -> class AlbumVideo -> Album.Video;
   Albums_Access.py -> class AlbumsAccess -> Albums.Access;
   Albums_Blobs.py -> class AlbumsBlobs -> Albums.Blobs;
-  Albums_Archives.py -> class AlbumsArchives -> Albums.Archives.
+  Albums_Archives.py -> class AlbumsArchives -> Albums.Archives;
+  Users_User_Scope.py -> class UsersUserScope -> UsersUser.Scope.
 - Префикс файла показывает владельца: Albums_*.py — части коллекции
-  Albums, Album_*.py — части одного альбома Album, Blob_*.py — части
-  блоба. Если класс про конкретный альбом — он Album_*, а не Albums_*.
+  Albums, Album_*.py — части одного альбома Album, Users_User_*.py —
+  части пользователя. Если класс про конкретный альбом — он Album_*, а
+  не Albums_*.
 - Наследование — основной инструмент расширения, а не копирование кода:
-  Photo(Blob) и Video(Blob) расширяют Blob тем, что есть только у фото
-  или только у видео; base-класс держит общее (name, hash, path, meta,
-  verify, remove, links). Так же в skynet: IoPortBase -> IoPortIn,
-  IoPortOut.
+  AlbumPhoto(AlbumBlob) и AlbumVideo(AlbumBlob) расширяют Album.Blob тем,
+  что есть только у фото или только у видео; base-класс держит общее
+  (name, hash, path, meta, verify, remove, links). Так же в skynet:
+  IoPortBase -> IoPortIn, IoPortOut.
 - Класс, нужный только для работы родительского (часть его устройства),
   — вложенный класс (подкласс по смыслу) внутри родителя, а не отдельный
   файл-сосед: HttpServer.Response, HttpServer.FileResponse,
@@ -188,9 +199,9 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   Владелец.Часть — это и есть стиль "Владелец.Часть".
 - Прикрепление имени класса-владельца: внизу модуля владельца — тонкие
   присваивания (Album.Folder = AlbumFolder, Albums.Summary = AlbumsSummary,
-  Album.Links = LinkCollection), чтобы не было циклических импортов.
-  Новые циклы импорта не допускаются: зависимость идёт сверху вниз
-  (сервис -> коллекция -> сущность -> value-объект).
+  Album.Links = AlbumLinks, Album.Photo = AlbumPhoto), чтобы не было
+  циклических импортов. Новые циклы импорта не допускаются: зависимость
+  идёт сверху вниз (сервис -> коллекция -> сущность -> value-объект).
 - Если класс нужен двум владельцам — это отдельный независимый класс в
   своём файле (value-объекты), а не копия.
 
@@ -227,7 +238,7 @@ Meta(dict), Tags(list), LinkCollection(dict), Options(dict)), поэтому
 ---------------------------------------------------------------------
 7. СЕРВИСЫ И ИХ МЕСТА (КТО ЗА ЧТО ОТВЕЧАЕТ)
 ---------------------------------------------------------------------
-PhotoAlbum (src/PhotoAlbum.py) — композиционный корень: создаёт conf,
+Application (src/Application.py) — композиционный корень: создаёт conf,
 log, users, albums, audit, status, externalChanges, ui; start/destroy.
 Доменных методов не содержит.
 
@@ -307,7 +318,7 @@ log, users, albums, audit, status, externalChanges, ui; start/destroy.
 9. ЗАВИСИМОСТИ И КОМПОЗИЦИОННЫЙ КОРЕНЬ
 ---------------------------------------------------------------------
 - Зависимости передаются через конструктор (composition root —
-  PhotoAlbum): коллекция получает владельца (albums, blobs), сервис —
+  Application): коллекция получает владельца (albums, blobs), сервис —
   коллекцию или альбом (AlbumPresenter(album), AlbumsSummary(albums)).
 - Никаких глобальных синглтонов и "получить где-нибудь pa".
 - Модуль-владелец прикрепляет имена частей внизу себя
@@ -384,7 +395,7 @@ CSS: www/css/ui.css, классы по смыслу блока, коммента
 - НИКАКИХ СКРАЩЕНИЙ И ЗАГЛУШЕК вместо объяснения (требование владельца):
   строка "pa (any): the pa." или "conn (any): the conn." недопустима —
   по ней нельзя понять, что это. Каждый параметр объясняется словами, а
-  сокращение из имени параметра расшифровывается: "pa (PhotoAlbum): the
+  сокращение из имени параметра расшифровывается: "pa (Application): the
   application object: config, log, users, albums, status and the UI",
   "conn (HttpServer.Connection): the client connection: the request
   body, the cookies and the answer", "progress (StatusProgress): the
@@ -495,7 +506,7 @@ status.json, stats.json, audit.log (JSON Lines) — часть контракт�
 17. КАРТА КОДА (СОСТОЯНИЕ ПОСЛЕ РЕДИЗАЙНА 25.12.2026)
 ---------------------------------------------------------------------
 src/
-  PhotoAlbum.py            композиционный корень
+  Application.py            композиционный корень
   ConfPhotoAlbum.py        конфиг
   Exceptions.py            классы ошибок
   Albums.py                коллекция альбомов: карта всех альбомов,
@@ -510,9 +521,17 @@ src/
   Album_Archive.py         Album.Archive: ZIP-архив одного альбома
   Album_Presenter.py       Album.Presenter: JSON одного альбома
                            (photoDict, albumBrief, albumDict, albumCover)
-  Link.py                  Link: симлинк альбома на блоб (create/replace/
-                           remove/validate)
-  LinkCollection.py        Album.Links (LinkCollection): ссылки альбома
+  Album_Link.py            Album.Link: симлинк альбома на блоб (create/
+                           replace/remove/validate)
+  Album_Links.py           Album.Links: ссылки альбома (словарь с
+                           операциями)
+  Album_Tags.py            Album.Tags: теги альбома и медиа
+  Album_Privacy.py         Album.Privacy: публичность (public/private/
+                           superPrivate)
+  Album_Meta.py            Album.Meta: метаданные медиа (<hash>.json)
+  Album_Blob.py            Album.Blob: базовый медиа-объект блоба
+  Album_Photo.py           Album.Photo(Album.Blob): фото
+  Album_Video.py           Album.Video(Album.Blob): видео
   Albums_Access.py         Albums.Access: политика видимости и прав
   Albums_Summary.py        Albums.Summary: «Статус», сводки, linkmap, stats
   Albums_Archives.py       Albums.Archives: сервис архивов ZIP (сборка
@@ -522,17 +541,16 @@ src/
                            метаданные, квоты, целостность; byName/byHash/all
   Albums_Blobs_Exif.py     EXIF-парсер
   Albums_Blobs_VideoMeta.py видео-парсер (MP4/MKV/AVI)
-  Blob.py                  Blob: блоб (name, hash, path, meta, verify, links)
-  Photo.py                 Photo(Blob): размеры, миниатюра, exif
-  Video.py                 Video(Blob): длительность, постер, метаданные
-  BlobHash.py, BlobName.py, Tags.py, PrivacyLevel.py, GpsPoint.py, Meta.py
-                           value-объекты блобов и метаданных
+  BlobHash.py, BlobName.py, GpsPoint.py
+                           value-объекты блобов
   Users.py, Users_User.py  коллекция пользователей и сущность
-  Options.py, FolderScope.py, Session.py   value-объекты пользователей
+  Users_User_Scope.py      UsersUser.Scope: доступные пользователю альбомы
+  Options.py, Session.py   value-объекты пользователей
   Status.py, Status_Progress.py   задачи, status.json, обслуживание
   Sync.py, Sync_Files.py   синхронизация
   Audit.py                 аудит
-  ExternalChanges.py       внешние изменения (actualize.request)
+  ExternalChanges.py       внешние изменения (actualize.request) и замок
+                           синхронизации клиента (.cache/sync.lock)
   Ui.py, Ui_HttpHandlers.py, Ui_ShareHandlers.py  HTTP-слой и статика
 lib/                       HttpServer, Task, Syslog, ConfParser, common,
                            Storage, HttpClient
@@ -554,6 +572,18 @@ tools/                     sync_cli.py, sync.sh
   - Options, FolderScope, Session — опции и сессии пользователя;
   - один класс — один файл; docstring'и с типами у новых классов.
 
+Сделано во второй заход (27.5, требование владельца):
+  - Link -> Album.Link, LinkCollection -> Album.Links, Tags -> Album.Tags,
+    PrivacyLevel -> Album.Privacy, Meta -> Album.Meta, Blob ->
+    Album.Blob, Photo -> Album.Photo, Video -> Album.Video — модель
+    ориентирована на Album, Albums, Photo, Video (20.5);
+  - FolderScope -> UsersUser.Scope (часть пользователя);
+  - PhotoAlbum -> Application (композиционный корень, это не альбом);
+  - единый формат размеров: humanSize / formatSize (12.2, 24.7 ТЗ);
+  - замок синхронизации клиента с сторожевым таймером (17.11 ТЗ):
+    .cache/sync.lock, Status.syncLock/setSyncLock/clearSyncLock,
+    ExternalChanges.checkSyncLock, Sync.startLock/sendLock/stopLock.
+
 Осталось (по architecture_redesign.md, этапы 4-6):
   - Actualizer: actualize/_scanDir/restoreLinks/ensurePosters/миграции из
     Albums в сервис; UploadService (upload*/copy/move/delete ссылок);
@@ -563,7 +593,7 @@ tools/                     sync_cli.py, sync.sh
     Albums_Tree убран, дерево строится самими альбомами;
     Archives -> Albums.Archives, у альбома Album.Archive).
   - Users.User: сессии через Session/SessionCollection, права через
-    Options/FolderScope в одном месте.
+    Options/UsersUser.Scope в одном месте.
   - UiHttpHandlers разбить на контроллеры (AuthController,
     UsersController, AlbumsController, MediaController, StatusController,
     ArchiveController, ShareController) с общим Ui.Access.
@@ -630,7 +660,9 @@ photoalbum.py` — это и есть консоль с объектом `pa` в
   логику, а называют её удобно и возвращают объекты (Link, Photo, Video,
   Album, Meta), а не JSON-словари. Ошибки — теми же исключениями,
   что у доменного метода.
-- У композиционного корня PhotoAlbum тоже есть короткие формы для
+- Композиционный корень называется Application (не PhotoAlbum и не
+  Album): это объект приложения, а не альбом.
+- У композиционного корня Application тоже есть короткие формы для
   консоли: pa.album(path), pa.createAlbum(...), pa.upload(albumPath,
   filePath), pa.user(name), pa.actualize(), pa.sync(), pa.integrity(),
   pa.stopTasks(), pa.search(text), pa.warnings(), pa.statusInfo(),
@@ -710,7 +742,16 @@ photoalbum.py` — это и есть консоль с объектом `pa` в
       состояние, ссылка на скачивание, удаление (album.archive());
   Album.Presenter (src/Album_Presenter.py) — JSON одного альбома:
       photoDict, albumBrief, albumDict, albumCover (album.presenter());
-  Album.Links (src/LinkCollection.py) — ссылки альбома (album.links).
+  Album.Link (src/Album_Link.py) — одна ссылка альбома: симлинк на блоб
+      (path/target/create/replace/remove/validate);
+  Album.Links (src/Album_Links.py) — ссылки альбома (album.links):
+      link/byName/find/add/remove/rename/byHash/ofKind/links/count;
+  Album.Tags (src/Album_Tags.py) — теги (нормализация, contains, add);
+  Album.Privacy (src/Album_Privacy.py) — приватность и её уровни;
+  Album.Meta (src/Album_Meta.py) — метаданные медиа (<hash>.json);
+  Album.Blob (src/Album_Blob.py) — базовый медиа-объект;
+  Album.Photo (src/Album_Photo.py) — фото; Album.Video
+      (src/Album_Video.py) — видео (оба наследуют Album.Blob).
 - Части прикрепляются внизу модуля владельца:
       from Album_Folder import AlbumFolder
       Album.Folder = AlbumFolder
@@ -756,3 +797,35 @@ photoalbum.py` — это и есть консоль с объектом `pa` в
   дополняются при каждой правке Album и его частей:
   pa.albums.byName("bunkery/granit").children(),
   album.setParent(pa.album("Бункеры")), album.archive('photos').
+
+20.5. Ссылки, теги, приватность, метаданные и медиа — части Album
+    (требование владельца, 27.5).
+- Корневых классов Link, LinkCollection, Tags, PrivacyLevel, Meta, Blob,
+  Photo, Video больше НЕТ. Они стали частями Album и прикреплены внизу
+  Album.py: Album.Link, Album.Links, Album.Tags, Album.Privacy,
+  Album.Meta, Album.Blob, Album.Photo, Album.Video.
+- Отношения наследования: AlbumPhoto(AlbumBlob) и AlbumVideo(AlbumBlob).
+  Значения медиа видны и через базовый класс: Album.Blob.Tags =
+  AlbumTags, Album.Blob.Meta = AlbumMeta, Album.Blob.Privacy =
+  AlbumPrivacy, поэтому Album.Photo.Tags, Album.Video.Meta,
+  Album.Photo.Privacy работают.
+- Значения альбома тоже value-объекты Album: album.tags() возвращает
+  Album.Tags, album.privacy() — Album.Privacy (уровни —
+  Album.Privacy.LEVELS), album.metaDict()/loadMeta() работают с полями
+  metadata.json; meta = photo.meta() возвращает Album.Meta, у него
+  tags()/privacy() — те же Album.Tags/Album.Privacy.
+- Ссылка принадлежит альбому: Album.Link(album, name, blobName) (раньше
+  Link(albums, albumAbs, ...)); Album.Links(album) — это album.links.
+  Albums._createSymlink(album, ...) / _replaceSymlink(album, ...) —
+  тонкие обёртки, альбом берётся из карты или через Albums.albumAtAbs().
+- Доступные пользователю альбомы — часть пользователя:
+  UsersUser.Scope (src/Users_User_Scope.py, UsersUserScope), а не
+  отдельный корневой FolderScope.
+- Application (src/Application.py) — композиционный корень (бывший
+  PhotoAlbum): это НЕ альбом, у него нет данных альбома, только конфиг,
+  лог, пользователи, Albums, статус и UI. Имя «PhotoAlbum» убрано, чтобы
+  его не путали с Album.
+- Одно правило размеров на весь проект: humanSize (lib/common.py) и
+  formatSize (www/js/common.js) — меньше 1 МБ в КБ, меньше 1 ГБ в МБ,
+  меньше 1 ТБ в ГБ и так далее до ЭБ, всегда один знак после запятой.
+  Других форматтеров размеров (fmtSize, uploadSizeText, «%d МБ») нет.

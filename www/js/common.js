@@ -54,32 +54,30 @@ function fmtDate(timestamp) {
            pad(d.getMinutes());
 }
 
-function fmtSize(bytes) {
+// Binary units of the sizes from kilobytes up (12.2): below 1 MB the
+// size is in KB, below 1 GB in MB, below 1 TB in GB and so on
+const SIZE_UNITS = ['КБ', 'МБ', 'ГБ', 'ТБ', 'ПБ', 'ЭБ'];
+
+// Size in the binary units with one decimal place (12.2): the unit is
+// picked by the thresholds, the value is rounded to tenths and a value
+// that rounds up to 1024.0 moves to the next unit ("1024.0 КБ" is never
+// shown). This is the only size format of the client: the same rule is
+// implemented by humanSize in lib/common.py.
+function formatSize(bytes) {
     if (bytes === null || bytes === undefined)
         return '';
-    if (bytes < 1024 * 1024)
-        return (bytes / 1024).toFixed(0) + ' КБ';
-    return (bytes / (1024 * 1024)).toFixed(1) + ' МБ';
-}
-
-// Size in binary units (12.2): below 1 GB - "N MB" (whole,
-// rounded down), below 1 TB - "N.N GB" (or whole from 100 GB),
-// otherwise - "N.NN TB".
-function formatSize(bytes) {
-    const num = Number(bytes);
-    if (bytes === null || bytes === undefined || isNaN(num))
-        return '';
-    const gb = 1024 * 1024 * 1024;
-    const tb = 1024 * gb;
-    if (num < gb)
-        return Math.floor(num / (1024 * 1024)) + ' МБ';
-    if (num < tb) {
-        const value = num / gb;
-        if (value >= 100)
-            return Math.floor(value) + ' ГБ';
-        return value.toFixed(1) + ' ГБ';
+    let num = Number(bytes);
+    if (isNaN(num) || num < 0)
+        num = 0;
+    let value = num / 1024;
+    let index = 0;
+    while (true) {
+        const rounded = Math.round(value * 10) / 10;
+        if (rounded < 1024 || index == SIZE_UNITS.length - 1)
+            return rounded.toFixed(1) + ' ' + SIZE_UNITS[index];
+        value = rounded / 1024;
+        index += 1;
     }
-    return (num / tb).toFixed(2) + ' ТБ';
 }
 
 // Privacy values and their labels for the interface

@@ -1,4 +1,4 @@
-from FolderScope import FolderScope
+from Users_User_Scope import UsersUserScope
 
 
 class Options(dict):
@@ -7,7 +7,7 @@ class Options(dict):
     The keys of the users.json "options" object stay the same; the
     object carries the rules over them: is the user an administrator,
     may the user see private objects, is the user read-only, which
-    folders are available (a FolderScope) and whether super private
+    albums are available (a UsersUserScope) and whether super private
     objects are shown.
     """
 
@@ -33,7 +33,7 @@ class Options(dict):
             'is_admin': bool(data.get('is_admin', False)),
             'can_view_private': bool(data.get('can_view_private', False)),
             'read_only': bool(data.get('read_only', False)),
-            'folders': FolderScope(folders),
+            'folders': UsersUserScope(folders),
             'show_superprivate': bool(data.get('show_superprivate', True))})
 
     def name(s):
@@ -85,7 +85,7 @@ class Options(dict):
         """The folders the user is allowed to work in.
 
         Returns:
-            FolderScope: the available folders (empty means all).
+            UsersUserScope: the available albums (empty means all).
         """
         return s['folders']
 

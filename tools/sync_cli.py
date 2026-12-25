@@ -11,11 +11,11 @@ rootDir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(rootDir, 'lib'))
 sys.path.insert(0, os.path.join(rootDir, 'src'))
 
-from PhotoAlbum import PhotoAlbum
+from Application import Application
 
 
 def main():
-    pa = PhotoAlbum(startUi=False)
+    pa = Application(startUi=False)
     try:
         pa.status.startSync()
     except Exception as e:

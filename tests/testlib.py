@@ -2,7 +2,7 @@
 # Shared helpers for the standalone test scripts:
 # - pick free TCP ports (PA_TEST_PORT / PA_HTTP_TEST_PORT override);
 # - prepare an isolated working directory with symlinks to the project;
-# - start PhotoAlbum in-process and talk to it over HTTP;
+# - start Application in-process and talk to it over HTTP;
 # - simple check() counter and waiters for background tasks.
 #
 # The test scripts run as separate processes and never touch the real
@@ -128,15 +128,15 @@ def checkWorkPaths(conf, work):
 
 
 def start_photoalbum(work, port=None, startUi=True, confHook=None):
-    # Prepare the isolated work dir, import PhotoAlbum from it and
+    # Prepare the isolated work dir, import Application from it and
     # start the application. Returns (pa, port).
     port = prepare_work(work, port=port, confHook=confHook)
     os.chdir(work)
     for path in (os.path.join(work, 'lib'), os.path.join(work, 'src')):
         if path not in sys.path:
             sys.path.insert(0, path)
-    from PhotoAlbum import PhotoAlbum
-    pa = PhotoAlbum(startUi=startUi)
+    from Application import Application
+    pa = Application(startUi=startUi)
     if startUi:
         port = int(pa.conf.photoalbum['web_port'])
     return pa, port

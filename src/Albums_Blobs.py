@@ -11,12 +11,7 @@ from Exceptions import *
 from common import *
 from BlobHash import BlobHash
 from BlobName import BlobName
-from Tags import Tags
-from PrivacyLevel import PrivacyLevel
-from Meta import Meta
-from Blob import Blob
-from Photo import Photo
-from Video import Video
+from Album import Album
 
 
 class AlbumsBlobs():
@@ -31,7 +26,7 @@ class AlbumsBlobs():
     posters in .cache/. Scans the files, imports media (bytes, stream,
     file), keeps the metadata cache, checks quotas and free space,
     verifies and quarantines broken blobs, removes orphans. Gives out
-    the blob objects (byName, byHash, all): Photo or Video.
+    the blob objects (byName, byHash, all): Album.Photo or Album.Video.
     """
     MIME_EXT = {'image/jpeg': 'jpg',
                 'image/png': 'png',
@@ -66,7 +61,6 @@ class AlbumsBlobs():
     HASH_RE = re.compile(r'^[0-9a-f]{64}$')
     CONFLICT_RE = re.compile(r'^([0-9a-f]{64})\.json\.conflict-.*$')
     META_SUFFIX = '.json'
-    PRIVACY_LEVELS = ('public', 'private', 'superPrivate')
     KINDS = ('photo', 'video')
     TEMP_PREFIX = 'upload_'
     # 5.11: the parse version of the exif/video blocks: a block
@@ -421,8 +415,8 @@ class AlbumsBlobs():
         if name is None:
             raise BlobNameError("not a blob name: %s" % blobName)
         if s.kindOfBlob(str(name)) == 'video':
-            return Video(s, name)
-        return Photo(s, name)
+            return Album.Video(s, name)
+        return Album.Photo(s, name)
 
     def byHash(s, hash, kind=None):
         """Returns the by hash.
@@ -433,7 +427,7 @@ class AlbumsBlobs():
         Returns:
             BlobHash: the by hash
         """
-        # 27.x: the blob object of a hash; Photo or Video by its kind
+        # 27.x: the blob object of a hash; a photo or a video by its kind
         value = BlobHash.parse(hash)
         if value is None:
             raise BlobHashError("not a blob hash: %s" % hash)
@@ -441,8 +435,8 @@ class AlbumsBlobs():
         if not blobName:
             raise BlobNotFound("blob %s is not in the storage" % hash)
         if kind == 'video' or s.kindOfBlob(blobName) == 'video':
-            return Video(s, blobName)
-        return Photo(s, blobName)
+            return Album.Video(s, blobName)
+        return Album.Photo(s, blobName)
 
     def all(s, kind=None):
         """Returns the all.
@@ -711,8 +705,8 @@ class AlbumsBlobs():
         Returns:
             list: the normalize tags
         """
-        # 27.x: left for the old callers, the rules live in Tags
-        return Tags.normalize(tags)
+        # 27.x: left for the old callers, the rules live in Album.Tags
+        return Album.Tags(tags).toList()
 
     @staticmethod
     def defaultMeta(blobName=''):
@@ -827,7 +821,7 @@ class AlbumsBlobs():
             except (TypeError, ValueError):
                 result['createdBy'] = None
             privacy = str(data.get('privacy') or 'public')
-            if privacy not in AlbumsBlobs.PRIVACY_LEVELS:
+            if privacy not in Album.Privacy.LEVELS:
                 privacy = 'public'
             result['privacy'] = privacy
             for key in ('exif', 'video'):
@@ -851,10 +845,11 @@ class AlbumsBlobs():
             renameBroken (bool): True to move a broken file aside and tell the
                                  log
         Returns:
-            Meta: the meta object
+            AlbumMeta: the meta object
         """
-        # 27.x: the metadata of a blob as a Meta value object
-        return Meta(s.meta(hash, renameBroken=renameBroken, kind=kind))
+        # 27.x: the metadata of a blob as an Album.Meta value object
+        return Album.Meta(s.meta(hash, renameBroken=renameBroken,
+                                 kind=kind))
 
     def hasMeta(s, hash, kind='photo'):
         """Answers whether the object has meta.
@@ -977,7 +972,7 @@ class AlbumsBlobs():
                 meta['origName'] = str(origName).strip()
             if privacy is not None:
                 privacy = str(privacy)
-                if privacy not in AlbumsBlobs.PRIVACY_LEVELS:
+                if privacy not in Album.Privacy.LEVELS:
                     raise PhotoError(
                         "invalid privacy level: %s" % privacy)
                 meta['privacy'] = privacy

@@ -3,16 +3,18 @@ import os
 from Exceptions import *
 from BlobName import BlobName
 from BlobHash import BlobHash
-from Meta import Meta
+from Album_Meta import AlbumMeta
 
 
-class Blob():
-    """One media blob of the storage.
+class AlbumBlob():
+    """One media blob of the storage: a photo or a video (Album.Blob).
 
-    A blob is a file of blob_photo/ or blob_video/ named by the sha256
-    of its content (4.2, 6.2). It knows its name, its metadata and what
-    can be done with the file itself: check, quarantine, remove. The
-    kind of media is added by the subclasses — Photo and Video.
+    Album.Blob (27.x) is the base entity of the media of the photo
+    album: a file of blob_photo/ or blob_video/ named by the sha256 of
+    its content (4.2, 6.2). It knows its name, its metadata (Album.Meta)
+    and what can be done with the file itself: check, quarantine,
+    remove. The kind of media is added by the subclasses —
+    Album.Photo and Album.Video.
     A blob knows nothing about album folders: the reverse links are
     asked from the albums collection through links().
     """
@@ -24,7 +26,7 @@ class Blob():
             blobs (AlbumsBlobs): the collection that owns the blob.
             blobName (BlobName or str): "<hash>.<ext>".
         Returns:
-            Blob: the new entity.
+            AlbumBlob: the new entity.
         """
         s.blobs = blobs
         s.albums = blobs.albums

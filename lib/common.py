@@ -87,24 +87,41 @@ def filePutAtomic(filename, data, binary=False):
         raise FileError("filePutAtomic(%s) error: %s" % (filename, e)) from e
 
 
+# Binary units of the sizes from kilobytes up (12.2): the unit is picked
+# by the thresholds below 1 MB -> KB, below 1 GB -> MB and so on
+SIZE_UNITS = ('КБ', 'МБ', 'ГБ', 'ТБ', 'ПБ', 'ЭБ')
+
+
 def humanSize(size):
-    # Binary units formatting for the storage sizes (see 12.2 of todo3)
+    """Formats a size in the binary units with one decimal place (12.2).
+
+    The unit is picked by the thresholds: below 1 MB the size is in
+    kilobytes, below 1 GB in megabytes, below 1 TB in gigabytes and so
+    on up to exabytes; the value is rounded to tenths, and a value that
+    rounds up to 1024.0 moves to the next unit (so "1024.0 КБ" is never
+    printed). This is the only size format of the project: the same rule
+    is implemented by formatSize in www/js/common.js.
+
+    Args:
+        size (int): the size in bytes; None, a text and negative values
+            are read as 0.
+    Returns:
+        str: the size with its unit, for example "12.5 КБ", "1.4 МБ".
+    """
     try:
         size = int(size)
     except (TypeError, ValueError):
         size = 0
     if size < 0:
         size = 0
-    gb = 1024 * 1024 * 1024
-    tb = gb * 1024
-    if size < gb:
-        return "%d МБ" % (size // (1024 * 1024))
-    if size < tb:
-        value = size / gb
-        if value >= 100:
-            return "%d ГБ" % round(value)
-        return "%.1f ГБ" % value
-    return "%.2f ТБ" % (size / tb)
+    value = size / 1024.0
+    index = 0
+    while True:
+        rounded = round(value, 1)
+        if rounded < 1024 or index == len(SIZE_UNITS) - 1:
+            return "%.1f %s" % (rounded, SIZE_UNITS[index])
+        value = rounded / 1024.0
+        index += 1
 
 
 def confInt(section, key, default=0):

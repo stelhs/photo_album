@@ -1,12 +1,14 @@
-from Blob import Blob
-from Meta import Meta
+from Album_Blob import AlbumBlob
+from Album_Meta import AlbumMeta
 
 
-class Photo(Blob):
-    """A photo blob: a blob of blob_photo/ with image properties.
+class AlbumPhoto(AlbumBlob):
+    """A photo: a media blob of blob_photo/ with image properties.
 
-    Extends Blob with what only a photo has: the sizes of the image,
-    the thumbnail and the exif block (5.11).
+    Album.Photo (27.x) extends Album.Blob with what only a photo has:
+    the sizes of the image, the thumbnail and the exif block (5.11). Its
+    metadata is Album.Meta (Album.Photo.Meta), its tags are
+    Album.Photo.Tags and its privacy is Album.Photo.Privacy.
     """
 
     def name(s):
@@ -24,9 +26,9 @@ class Photo(Blob):
         """The metadata of the photo.
 
         Returns:
-            Meta: photo metadata.
+            AlbumMeta: photo metadata.
         """
-        return Meta(s.blobs.meta(s.hash(), kind='photo'))
+        return AlbumMeta(s.blobs.meta(s.hash(), kind='photo'))
 
     def width(s):
         """The width of the image in pixels.

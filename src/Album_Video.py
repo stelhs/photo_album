@@ -1,15 +1,17 @@
 import os
 
-from Blob import Blob
-from Meta import Meta
+from Album_Blob import AlbumBlob
+from Album_Meta import AlbumMeta
 
 
-class Video(Blob):
-    """A video blob: a blob of blob_video/ with video properties.
+class AlbumVideo(AlbumBlob):
+    """A video: a media blob of blob_video/ with video properties.
 
-    Extends Blob with what only a video has: the duration, the poster
-    frame and the container metadata (codec, sizes, audio) read by the
-    video parser (5.11).
+    Album.Video (27.x) extends Album.Blob with what only a video has:
+    the duration, the poster frame and the container metadata (codec,
+    sizes, audio) read by the video parser (5.11). Its metadata is
+    Album.Meta (Album.Video.Meta), its tags are Album.Video.Tags and
+    its privacy is Album.Video.Privacy.
     """
 
     def name(s):
@@ -27,9 +29,9 @@ class Video(Blob):
         """The metadata of the video.
 
         Returns:
-            Meta: video metadata.
+            AlbumMeta: video metadata.
         """
-        return Meta(s.blobs.meta(s.hash(), kind='video'))
+        return AlbumMeta(s.blobs.meta(s.hash(), kind='video'))
 
     def duration(s):
         """The duration of the video.

@@ -935,6 +935,33 @@ ck.check('public share navigates into a subfolder',
          st == 200 and 'sub.png' in names(shareChild.get('photos')) and
          shareChild.get('breadcrumbs', [{}])[-1].get('name') ==
          'Подпапка', (st, out))
+# 20.x: the cover of a subfolder is a public url of the share token:
+# the share page opens without a session cookie (outside the home
+# network), so a personal /api/media/ url would answer 401
+shareFolders = shareRoot.get('folders') or []
+shareCover = shareFolders[0].get('cover') if shareFolders else ''
+ck.check('share folder covers are public urls of the share token',
+         bool(shareCover) and
+         shareCover.startswith('/api/share/%s/' % pubToken) and
+         '/api/media/' not in shareCover, shareCover)
+coverPath = shareCover.split('?')[0] if shareCover else ''
+st, hdrs, data = anon.req('GET', coverPath + '?size=thumb') \
+    if coverPath else (0, {}, b'')
+ck.check('a share folder cover loads without a session cookie',
+         st == 200 and hdrs.get('content-type', '').startswith('image/'),
+         (st, hdrs))
+st, hdrs, data = anon.req('GET', '/api/media/%s?size=thumb' %
+                          uploads['pub'])
+ck.check('a personal media url stays closed without a session',
+         st == 401, (st, hdrs))
+st, out = anon.json('GET', '/api/share/%s?path=podpapka' % pubToken)
+childCrumbs = ((out.get('folder') or {}).get('breadcrumbs') or [])
+ck.check('share breadcrumbs start at the shared folder title',
+         len(childCrumbs) == 2 and
+         childCrumbs[0].get('name') == 'Публичная' and
+         childCrumbs[0].get('path') == '' and
+         childCrumbs[1].get('name') == 'Подпапка' and
+         childCrumbs[1].get('path') == 'podpapka', childCrumbs)
 st, hdrs, data = anon.req('GET', '/s/%s' % pubToken)
 ck.check('public share page is HTML',
          st == 200 and b'<html' in data[:500].lower(), (st, hdrs))
@@ -1181,6 +1208,60 @@ st, out = admin.json('DELETE', '/api/archive/%s' % archA)
 ck.check('archive can be deleted', st == 200, (st, out))
 st, out = admin.json('GET', '/api/archive/%s/download' % archA)
 ck.check('deleted archive download is notFound', st == 404, (st, out))
+
+# ===== 17.10: the site is closed while a client synchronizes =====
+
+ck.section('sync lock over HTTP')
+import time as _time
+
+# The server sees a client sync through the .cache/sync.lock file the
+# client puts there; the watcher (ExternalChanges.tick) reads it every
+# couple of seconds, here the check is called directly to keep the
+# test fast
+lockPath = os.path.join(pa.albums.cacheDirPath(), 'sync.lock')
+
+
+def writeLockFile(data):
+    with open(lockPath, 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+
+
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': pubPath, 'subfolders': True})
+lockToken = out.get('shareToken')
+writeLockFile({'until': int(_time.time()) + 60,
+                  'started': int(_time.time()),
+                  'title': 'Синхронизация с клиентом',
+                  'host': 'test-pc'})
+pa.externalChanges.checkSyncLock()
+st, out = admin.json('GET', '/api/folders')
+ck.check('the site answers 503 maintenance while the lock is fresh',
+         st == 503 and out.get('errCode') == 'maintenance', (st, out))
+st, out = anon.json('GET', '/api/task')
+ck.check('the task window gets the client sync lock',
+         st == 200 and out.get('maintenance') is True and
+         out.get('mine') is False and
+         (out.get('task') or {}).get('name') == 'sync' and
+         (out.get('task') or {}).get('client') is True, (st, out))
+st, out = admin.json('POST', '/api/task/stop')
+ck.check('a client sync lock cannot be stopped from the site',
+         st != 200 or out.get('status') != 'ok', (st, out))
+st, out = anon.json('GET', '/api/share/%s' % lockToken)
+ck.check('share content is closed while the site is busy',
+         st == 503 and out.get('errCode') == 'maintenance', (st, out))
+writeLockFile({'until': int(_time.time()) - 1, 'started': 1})
+pa.externalChanges.checkSyncLock()
+st, out = admin.json('GET', '/api/folders')
+ck.check('an expired lock opens the site again',
+         st == 200, (st, out))
+st, out = anon.json('GET', '/api/share/%s' % lockToken)
+ck.check('share content is open after the lock is gone',
+         st == 200, (st, out))
+st, out = anon.json('GET', '/api/task')
+ck.check('the task window is clear after the lock is gone',
+         st == 200 and out.get('maintenance') is False, (st, out))
+os.remove(lockPath)
+admin.json('POST', '/api/share/close', {'path': pubPath})
 
 # ===== final =====
 

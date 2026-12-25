@@ -1,9 +1,11 @@
-class PrivacyLevel(str):
-    """The privacy of a folder, a photo or a blob (6.3).
+class AlbumPrivacy(str):
+    """The privacy of an album, a photo or a video (Album.Privacy, 27.x).
 
     Three levels: "public" (everybody), "private" (who may see private
     objects), "superPrivate" (only the administrator who shows them).
-    An unknown value is read as "public".
+    An unknown value is read as "public". The levels of the album are
+    Album.Privacy.LEVELS, the privacy of a photo or a video is
+    Album.Photo.Privacy / Album.Video.Privacy (through Album.Blob).
     """
 
     LEVELS = ('public', 'private', 'superPrivate')
@@ -14,11 +16,11 @@ class PrivacyLevel(str):
         Args:
             value (str or None): a level from a form or a metadata file.
         Returns:
-            PrivacyLevel: the new value object.
+            AlbumPrivacy: the new value object.
         """
 
-        item = str.__new__(cls, PrivacyLevel.normalize(value))
-        item._name = PrivacyLevel.normalize(value)
+        item = str.__new__(cls, AlbumPrivacy.normalize(value))
+        item._name = AlbumPrivacy.normalize(value)
         return item
 
 
@@ -39,7 +41,7 @@ class PrivacyLevel(str):
             str: "public", "private" or "superPrivate".
         """
         text = str(value or 'public')
-        return text if text in PrivacyLevel.LEVELS else 'public'
+        return text if text in AlbumPrivacy.LEVELS else 'public'
 
     @staticmethod
     def parse(value):
@@ -48,9 +50,9 @@ class PrivacyLevel(str):
         Args:
             value (str or None): the raw value.
         Returns:
-            PrivacyLevel: the parsed level.
+            AlbumPrivacy: the parsed level.
         """
-        return PrivacyLevel(value)
+        return AlbumPrivacy(value)
 
     def isPublic(s):
         """Whether everybody may see the object.

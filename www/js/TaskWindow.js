@@ -230,8 +230,8 @@ function showMaintenance(task) {
     tpl.assign('screen', {
         'title': escapeHtml(title || 'Технические работы'),
         'message': 'Идут технические работы — сайт временно недоступен. ' +
-                   'Зайдите, пожалуйста, чуть позже.',
-        'hint': 'Страница обновится сама, когда работы закончатся.'})
+                   'Дождитесь, пожалуйста, их завершения.',
+        'hint': 'Страница откроется сама, когда работы закончатся.'})
     const holder = document.createElement('div')
     holder.innerHTML = tpl.result()
     const el = holder.firstElementChild

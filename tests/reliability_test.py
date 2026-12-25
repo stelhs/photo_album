@@ -34,9 +34,9 @@ os.chdir(WORK)
 sys.path.insert(0, os.path.join(WORK, 'lib'))
 sys.path.insert(0, os.path.join(WORK, 'src'))
 
-from PhotoAlbum import PhotoAlbum
+from Application import Application
 
-pa = PhotoAlbum()
+pa = Application()
 PORT = int(pa.conf.photoalbum['web_port'])
 FAILED = []
 COUNTER = [0]
@@ -346,7 +346,7 @@ while time.time() < deadline:
 check('external request flag triggers actualize',
       started and seen and not os.path.isfile(flagPath),
       (started, seen, os.path.isfile(flagPath), pa.albums.warnings))
-# the watcher can be stopped and started again (PhotoAlbum.destroy);
+# the watcher can be stopped and started again (Application.destroy);
 # the actualize started above has to finish first, otherwise tick()
 # sees a running task and does nothing
 pa.externalChanges.stop()

@@ -14,14 +14,16 @@ from Ui import Ui
 from Exceptions import *
 
 
-class PhotoAlbum():
-    """The composition root of the application (27.x).
+class Application():
+    """The composition root of the program (27.x).
 
-    Creates and wires the objects of the program in the right order:
-    log, config, users, albums (with the blobs and the folder tree),
-    audit, status (tasks and the status file), the external changes
-    watcher and the UI (the HTTP server). Owns start and destroy; the
-    domain work is done by the objects it holds, the short console
+    The application object (the console name "pa"): it is NOT an album
+    and holds no album data. It creates and wires the objects of the
+    program in the right order: log, config, users, albums (with the
+    blobs and the album tree), audit, status (tasks and the status
+    file), the external changes watcher and the UI (the HTTP server).
+    Owns start and destroy; the domain work is done by the objects it
+    holds (Albums, Album, Album.Photo, Album.Video), the short console
     helpers below only name the common entry points (27.x).
     """
 
@@ -35,12 +37,12 @@ class PhotoAlbum():
                 user sees what is being started before the console
                 prompt).
         Returns:
-            PhotoAlbum: the new application.
+            Application: the new application.
         """
-        s._name = 'photoAlbum'
+        s._name = 'application'
         s._progress = progress
         s.step('запуск photo album')
-        s.log = Syslog("PhotoAlbum")
+        s.log = Syslog("Application")
         s.step('читаю конфигурацию')
         s.conf = ConfPhotoAlbum()
         storageDir = s.conf.photoalbum['storageDir']
@@ -142,7 +144,7 @@ class PhotoAlbum():
             name (str or None): the link name; the file name by default.
             createdBy (int or None): the id of the user of the record.
         Returns:
-            Link: the new link of the album.
+            AlbumLink: the new link of the album.
         """
         return s.albums.byName(albumPath).addPhoto(filePath, name=name,
                                                    createdBy=createdBy)

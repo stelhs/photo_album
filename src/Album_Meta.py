@@ -1,12 +1,14 @@
 from Exceptions import *
-from Tags import Tags
-from PrivacyLevel import PrivacyLevel
+from Album_Tags import AlbumTags
+from Album_Privacy import AlbumPrivacy
 
 
-class Meta(dict):
-    """The metadata of a blob: the content of <hash>.json.
+class AlbumMeta(dict):
+    """The metadata of a media blob: the content of <hash>.json.
 
-    The JSON format stays the same, so a Meta is a dict with the
+    Album.Meta (27.x) is the metadata value object of a photo or a
+    video (Album.Photo.Meta / Album.Video.Meta through Album.Blob). The
+    JSON format stays the same, so an AlbumMeta is a dict with the
     domain operations on top: tags and privacy as value objects, the
     moment of the last user edit, the conflict rule of 22.10 and the
     defaults of the kind of media.
@@ -18,7 +20,7 @@ class Meta(dict):
         Args:
             data (dict or None): the JSON data of a blob metadata file.
         Returns:
-            Meta: the new value object.
+            AlbumMeta: the new value object.
         """
         s._name = 'meta'
         super().__init__(data or {})
@@ -58,17 +60,17 @@ class Meta(dict):
         """The tags of the blob.
 
         Returns:
-            Tags: the normalized tags.
+            AlbumTags: the normalized tags.
         """
-        return Tags(s.get('tags', []))
+        return AlbumTags(s.get('tags', []))
 
     def privacy(s):
         """The privacy level of the blob.
 
         Returns:
-            PrivacyLevel: the parsed level.
+            AlbumPrivacy: the parsed level.
         """
-        return PrivacyLevel(s.get('privacy'))
+        return AlbumPrivacy(s.get('privacy'))
 
     def updatedAt(s):
         """The time of the last user edit of the metadata.
@@ -87,13 +89,13 @@ class Meta(dict):
         Args:
             other (dict): the metadata of the second file.
         Returns:
-            Meta: the metadata with the newer "updated"; on a tie the
-            receiver (the main file) wins.
+            AlbumMeta: the metadata with the newer "updated"; on a tie
+            the receiver (the main file) wins.
         """
         other = other if isinstance(other, dict) else {}
-        if s.updatedAt() >= Meta(other).updatedAt():
+        if s.updatedAt() >= AlbumMeta(other).updatedAt():
             return s
-        return Meta(other)
+        return AlbumMeta(other)
 
     def withDefaults(s, defaults):
         """Fills the keys that are absent from the defaults of the kind.
@@ -101,11 +103,11 @@ class Meta(dict):
         Args:
             defaults (dict): the default metadata of the media kind.
         Returns:
-            Meta: a new metadata with the defaults applied first.
+            AlbumMeta: a new metadata with the defaults applied first.
         """
         result = dict(defaults)
         result.update(s)
-        return Meta(result)
+        return AlbumMeta(result)
 
 
 

@@ -1,15 +1,16 @@
 from Exceptions import *
-from Link import Link
+from Album_Link import AlbumLink
 from BlobName import BlobName
 
 
-class LinkCollection(dict):
+class AlbumLinks(dict):
     """The links of one album: link name -> blob file name (6.3).
 
-    It is a dict, because the storage layout and the JSON of the API
-    keep that shape, with the operations of the album on top: get the
-    Link object of a name, add and remove a pair, find the links of a
-    blob hash, take the links of one media kind.
+    Album.Links (27.x) is the links collection of an album: it is a
+    dict, because the storage layout and the JSON of the API keep that
+    shape, with the operations of the album on top: get the
+    Album.Link object of a name, add and remove a pair, find the links
+    of a blob hash, take the links of one media kind.
     """
 
     def __init__(s, album=None, items=None):
@@ -19,7 +20,7 @@ class LinkCollection(dict):
             album (Album or None): the album that owns the links.
             items (dict or None): link name -> blob file name.
         Returns:
-            LinkCollection: the new collection.
+            AlbumLinks: the new collection.
         """
         s._name = 'links'
         super().__init__(items or {})
@@ -45,12 +46,13 @@ class LinkCollection(dict):
         return s.album.absPath() if s.album is not None else ''
 
     def link(s, name):
-        """The Link object of a link name (27.x: data or an exception).
+        """The Album.Link object of a link name (27.x: data or an
+        exception).
 
         Args:
             name (str): the name of the link inside the folder.
         Returns:
-            Link: the link object.
+            AlbumLink: the link object.
         Raises:
             LinkNotFound: the album has no link with that name.
         """
@@ -60,17 +62,18 @@ class LinkCollection(dict):
         return item
 
     def find(s, name):
-        """The Link object of a link name, or None when there is none.
+        """The Album.Link object of a link name, or None when there is
+        none.
 
         Args:
             name (str): the name of the link inside the folder.
         Returns:
-            Link or None: None when the album has no such link.
+            AlbumLink or None: None when the album has no such link.
         """
         blobName = s.get(name)
         if not blobName or s.album is None:
             return None
-        return Link(s.album.albums, s.album.absPath(), name, blobName)
+        return AlbumLink(s.album, name, blobName)
 
     def byName(s, name):
         """The Link object of a link name (27.x: the console form).
@@ -78,7 +81,7 @@ class LinkCollection(dict):
         Args:
             name (str): the name of the link inside the album.
         Returns:
-            Link: the link object.
+            AlbumLink: the link object.
         Raises:
             LinkNotFound: the album has no link with that name.
         """
@@ -88,7 +91,7 @@ class LinkCollection(dict):
         """All links of the album as Link objects, by name.
 
         Returns:
-            list: Link objects sorted by their names.
+            list: AlbumLink objects sorted by their names.
         """
         rows = []
         for name in sorted(s.keys()):
@@ -104,7 +107,7 @@ class LinkCollection(dict):
             name (str): the name of the link.
             blobName (BlobName or str): the blob file name.
         Returns:
-            Link or None: the new link object.
+            AlbumLink or None: the new link object.
         """
         s[str(name)] = str(blobName)
         return s.find(name)
@@ -126,7 +129,8 @@ class LinkCollection(dict):
             oldName (str): the current name of the link.
             newName (str): the wanted name.
         Returns:
-            Link or None: the renamed link, None when there was no such.
+            AlbumLink or None: the renamed link, None when there was no
+                such.
         """
         blobName = s.pop(oldName, None)
         if blobName is None:
@@ -157,7 +161,7 @@ class LinkCollection(dict):
         Args:
             hash (BlobHash or str): the hash of the blob.
         Returns:
-            list: Link objects of that blob.
+            list: AlbumLink objects of that blob.
         """
         hash = str(hash)
         rows = []
@@ -172,7 +176,7 @@ class LinkCollection(dict):
         Args:
             kind (str): 'photo' or 'video'.
         Returns:
-            list: Link objects of that kind.
+            list: AlbumLink objects of that kind.
         """
         rows = []
         for name, blobName in s.items():

@@ -1,24 +1,26 @@
-class FolderScope(list):
-    """The folders a user is allowed to work in (6.4).
+class UsersUserScope(list):
+    """The albums a user is allowed to work in (6.4, UsersUser.Scope).
 
-    An empty list means "every folder"; otherwise the listed folders
-    and all their subfolders are available.
+    The scope of the permissions of one user: an empty list means
+    "every album"; otherwise the listed albums and all their subalbums
+    are available. It is a part of UsersUser (src/Users_User_Scope.py),
+    the options of the user keep it under "folders".
     """
 
     def __init__(s, items=None):
-        """Normalizes the list of folders.
+        """Normalizes the list of album paths.
 
         Args:
-            items (list or None): folder paths from the user options.
+            items (list or None): album paths from the user options.
         Returns:
-            FolderScope: the new value object.
+            UsersUserScope: the new value object.
         """
         s._name = 'scope'
         super().__init__([str(item).strip() for item in (items or [])
                           if str(item).strip()])
 
     def name(s):
-        """The identifier of the folder scope.
+        """The identifier of the album scope.
 
         Returns:
             str: the name of the object.
@@ -26,7 +28,7 @@ class FolderScope(list):
         return 'scope'
 
     def isAll(s):
-        """Whether every folder of the storage is in scope.
+        """Whether every album of the storage is in scope.
 
         Returns:
             bool: True for an empty scope.
@@ -39,7 +41,7 @@ class FolderScope(list):
         Args:
             path (str): the album path ("a/b").
         Returns:
-            bool: True when the folder or one of its parents is listed.
+            bool: True when the album or one of its parents is listed.
         """
         if s.isAll():
             return True

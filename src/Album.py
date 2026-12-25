@@ -4,8 +4,6 @@ import threading
 
 from Exceptions import *
 from common import *
-from Link import Link
-from LinkCollection import LinkCollection
 
 
 class Album():
@@ -13,26 +11,37 @@ class Album():
 
     An album is a directory of storage/albums/<slug path> with its own
     metadata.json (display name, description, tags, privacy, sharing),
-    the links to the media blobs (a LinkCollection) and the relations
-    with the neighbouring albums: parent() and children(). Every album
-    knows its parent and its subalbums itself, so the tree of albums is
-    built from the albums, not by a separate tree object.
+    the links to the media blobs (Album.Links) and the relations with
+    the neighbouring albums: parent() and children(). Every album knows
+    its parent and its subalbums itself, so the tree of albums is built
+    from the albums, not by a separate tree object.
 
     The parts of an album live next to it in their own files and are
-    reached as Album.<Part>:
+    reached as Album.<Part> (27.x, section 20 of the design rules):
 
-      Album.Folder    (src/Album_Folder.py)   the directory on the disk:
-                                              paths, metadata.json, make,
-                                              rename, remove
-      Album.Archive   (src/Album_Archive.py)  the ZIP archive of the album
+      Album.Folder    (src/Album_Folder.py)    the directory on the disk:
+                                               paths, metadata.json, make,
+                                               rename, remove
+      Album.Archive   (src/Album_Archive.py)   the ZIP archive of the album
       Album.Presenter (src/Album_Presenter.py) the JSON of the album page
-      Album.Links     (src/LinkCollection.py) the links of the album
+      Album.Link      (src/Album_Link.py)      one link: the symlink to a
+                                               blob inside the folder
+      Album.Links     (src/Album_Links.py)     the links of the album
+      Album.Meta      (src/Album_Meta.py)      the metadata of a media blob
+                                               (<hash>.json)
+      Album.Tags      (src/Album_Tags.py)      the tags of an album or of a
+                                               media blob
+      Album.Privacy   (src/Album_Privacy.py)   the privacy level
+      Album.Blob      (src/Album_Blob.py)      the base of the media
+      Album.Photo     (src/Album_Photo.py)     a photo: a media blob with
+                                               image properties
+      Album.Video     (src/Album_Video.py)     a video: a media blob with
+                                               video properties
 
     The collection that owns the albums is Albums (src/Albums.py): it
     creates and deletes albums, moves them to another parent, and keeps
     the map of all albums of the storage.
     """
-    PRIVACY_LEVELS = ('public', 'private', 'superPrivate')
 
     def __init__(s, albums, path, meta=None):
         """Creates the album object of one directory of the storage.
@@ -73,8 +82,8 @@ class Album():
         s._privacy = 'public'
         # the directory of the album on the disk and its metadata.json
         s.folder = Album.Folder(s)
-        # link name -> blob file name (a LinkCollection)
-        s.links = LinkCollection(s)
+        # link name -> blob file name (Album.Links)
+        s.links = Album.Links(s)
         if isinstance(meta, dict):
             s.loadMeta(meta)
 
@@ -177,10 +186,7 @@ class Album():
             s._createdBy = int(createdBy) if createdBy is not None else None
         except (TypeError, ValueError):
             s._createdBy = None
-        privacy = str(data.get('privacy') or 'public')
-        if privacy not in Album.PRIVACY_LEVELS:
-            privacy = 'public'
-        s._privacy = privacy
+        s._privacy = Album.Privacy(data.get('privacy'))
 
     def metaDict(s):
         """The fields of the album as they go to metadata.json.
@@ -191,7 +197,7 @@ class Album():
         """
         return {'name': s._title,
                 'description': s._description,
-                'tags': list(s._tags),
+                'tags': s.tags().toList(),
                 'shareToken': s._shareToken,
                 'shareExpired': s._shareExpired,
                 'shareSubfolders': s._shareSubfolders,
@@ -204,7 +210,7 @@ class Album():
         """Writes the fields of the album into its metadata.json.
 
         Only metadata.json is written here; the links of the album are
-        the symlink files themselves (see Link).
+        the symlink files themselves (see Album.Link).
         """
         with s._lock:
             s.folder.writeMeta(s.metaDict())
@@ -258,22 +264,22 @@ class Album():
             s._description = str(description)
 
     def tags(s):
-        """The tags of the album.
+        """The tags of the album (an Album.Tags value object).
 
         Returns:
-            list: the tags in the order they were given.
+            AlbumTags: the tags in the order they were given.
         """
-        return list(s._tags)
+        return Album.Tags(s._tags)
 
     def setTags(s, tags):
         """Replaces the tags of the album.
 
         Args:
             tags (list or str): the new tags (a list or a line with
-                commas); they are normalized by Albums.normalizeTags.
+                commas); they are normalized by Album.Tags.
         """
         with s._lock:
-            s._tags = s.albums.normalizeTags(tags)
+            s._tags = Album.Tags(tags).toList()
 
     def shareToken(s):
         return s._shareToken
@@ -354,7 +360,12 @@ class Album():
             s._createdBy = createdBy
 
     def privacy(s):
-        return s._privacy
+        """The privacy level of the album.
+
+        Returns:
+            AlbumPrivacy: public, private or superPrivate.
+        """
+        return Album.Privacy(s._privacy)
 
     def setPrivacy(s, privacy):
         """Sets the privacy level of the album.
@@ -365,10 +376,10 @@ class Album():
             AlbumError: the value is not one of the three levels.
         """
         privacy = str(privacy or 'public')
-        if privacy not in Album.PRIVACY_LEVELS:
+        if privacy not in Album.Privacy.LEVELS:
             raise AlbumError("invalid privacy level: %s" % privacy)
         with s._lock:
-            s._privacy = privacy
+            s._privacy = Album.Privacy(privacy)
 
     # ----- the tree of albums: parent and children -----
 
@@ -560,8 +571,7 @@ class Album():
                     break
             if row is None:
                 linkName = s.albums.uniqueLinkName(linkNameOrig, s.links)
-                if not s.albums._createSymlink(s.absPath(), linkName,
-                                               blobName):
+                if not s.albums._createSymlink(s, linkName, blobName):
                     raise PhotoError("can't create link %s" % linkName)
                 s.links[linkName] = blobName
                 row = s.presenter().photoDict(linkName)
@@ -601,7 +611,7 @@ class Album():
                     # idempotent
                     return s.presenter().photoDict(linkName)
             linkName = s.albums.uniqueLinkName(linkNameOrig, s.links)
-            if not s.albums._createSymlink(s.absPath(), linkName, blobName):
+            if not s.albums._createSymlink(s, linkName, blobName):
                 raise PhotoError("can't create link %s" % linkName)
             s.links[linkName] = blobName
             s.albums.saveTree()
@@ -681,12 +691,12 @@ class Album():
         return s.createSubalbum(title, description, tags, createdBy)
 
     def link(s, name):
-        """The Link object of a link name.
+        """The Album.Link object of a link name.
 
         Args:
             name (str): the name of the link inside the album.
         Returns:
-            Link: the link object.
+            AlbumLink: the link object.
         Raises:
             LinkNotFound: the album has no link with that name.
         """
@@ -698,8 +708,8 @@ class Album():
         Args:
             name (str): the name of the link inside the album.
         Returns:
-            Photo or Video: the blob object (meta(), hash(), path(),
-                links() and remove() are there).
+            Album.Photo or Album.Video: the media object (meta(), hash(),
+                path(), links() and remove() are there).
         """
         return s.links.link(name).blob()
 
@@ -709,7 +719,8 @@ class Album():
         Args:
             kind (str or None): 'photo', 'video' or None for both.
         Returns:
-            list: Photo or Video objects sorted by link names.
+            list: Album.Photo or Album.Video objects sorted by link
+                names.
         """
         rows = []
         for link in s.links.links():
@@ -722,7 +733,7 @@ class Album():
         """The photos of the album, sorted by link names.
 
         Returns:
-            list: Photo objects of the links of the album.
+            list: Album.Photo objects of the links of the album.
         """
         return s.media('photo')
 
@@ -730,7 +741,7 @@ class Album():
         """The videos of the album, sorted by link names.
 
         Returns:
-            list: Video objects of the links of the album.
+            list: Album.Video objects of the links of the album.
         """
         return s.media('video')
 
@@ -761,7 +772,8 @@ class Album():
                 of the local file by default.
             createdBy (int or None): the id of the user of the record.
         Returns:
-            Link: the new link of the album (its blob is link.blob()).
+            AlbumLink: the new link of the album (its blob is
+                link.blob()).
         Raises:
             FileError: the file cannot be read.
             UploadError: not a photo or a video, too big, no free space.
@@ -783,7 +795,7 @@ class Album():
             filePaths (list): the paths of the local files.
             createdBy (int or None): the id of the user of the record.
         Returns:
-            list: the new Link objects in the order of the files.
+            list: the new AlbumLink objects in the order of the files.
         """
         return [s.addPhoto(path, createdBy=createdBy) for path in filePaths]
 
@@ -796,7 +808,8 @@ class Album():
             folderPath (str): the path of the local folder.
             createdBy (int or None): the id of the user of the record.
         Returns:
-            list: the new Link objects of the files that were taken.
+            list: the new AlbumLink objects of the files that were
+                taken.
         Raises:
             FileError: the folder is not found.
         """
@@ -837,7 +850,7 @@ class Album():
             origName (str or None): the new original file name.
             privacy (str or None): the new privacy level.
         Returns:
-            Meta: the metadata of the blob after the change.
+            AlbumMeta: the metadata of the blob after the change.
         """
         return s.albums.updatePhotoMeta(s.links.link(name).hash(),
                                         description=description, tags=tags,
@@ -919,7 +932,7 @@ class Album():
                             s.albums._removeLinkFile(s, linkName)
                         continue
                     newName = s.albums.uniqueLinkName(linkName, target.links)
-                    if not s.albums._createSymlink(target.absPath(), newName,
+                    if not s.albums._createSymlink(target, newName,
                                                    blobName):
                         raise PhotoError("can't create link %s" % newName)
                     target.links[newName] = blobName
@@ -1226,7 +1239,7 @@ class Album():
             blob = link.blob()
             meta = blob.meta()
             rows.append((link.name(), blob.kind(),
-                         '%.1f МБ' % (meta.get('size', 0) / 1048576.0),
+                         humanSize(meta.get('size', 0)),
                          str(blob.hash())[:12],
                          ', '.join(meta.get('tags', []))))
         widths = [max(len(str(row[i])) for row in rows) for i in range(5)]
@@ -1251,4 +1264,32 @@ Album.Presenter = AlbumPresenter
 from Album_Archive import AlbumArchive
 Album.Archive = AlbumArchive
 
-Album.Links = LinkCollection
+from Album_Link import AlbumLink
+Album.Link = AlbumLink
+
+from Album_Links import AlbumLinks
+Album.Links = AlbumLinks
+
+from Album_Tags import AlbumTags
+Album.Tags = AlbumTags
+
+from Album_Privacy import AlbumPrivacy
+Album.Privacy = AlbumPrivacy
+
+from Album_Meta import AlbumMeta
+Album.Meta = AlbumMeta
+
+from Album_Blob import AlbumBlob
+Album.Blob = AlbumBlob
+
+from Album_Photo import AlbumPhoto
+Album.Photo = AlbumPhoto
+
+from Album_Video import AlbumVideo
+Album.Video = AlbumVideo
+
+# 27.x: the media of the album know their metadata, tags and privacy
+# through the base entity as well: Album.Photo.Meta, Album.Video.Tags...
+Album.Blob.Meta = AlbumMeta
+Album.Blob.Tags = AlbumTags
+Album.Blob.Privacy = AlbumPrivacy

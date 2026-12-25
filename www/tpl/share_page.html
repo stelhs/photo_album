@@ -5,7 +5,6 @@
        breadcrumbs_html - the path chain (w_breadcrumbs_share parts)
        description      - folder description (when present)
        tags / tag       - folder tags (when present)
-       parent_nav       - go to the parent level
        folders_section  - subfolders (folder_row repeats)
        photos_section   - photos (photo_row repeats)
        videos_section   - videos (video_row repeats)
@@ -61,19 +60,6 @@
             </div>
         </div>
         <div id="archive_status" style="display: none"></div>
-        <!-- The "Up" link (when not the share root) -->
-        <!-- START BLOCK: parent_nav -->
-            <div class="album_list">
-                <div class="album_card parent_card" data-rel="{parent_rel}"
-                     onclick="shareGo(this, event)">
-                    <div class="album_cover parent_cover">..</div>
-                    <div class="album_info">
-                        <div class="album_title">..</div>
-                        <div class="album_meta">Наверх</div>
-                    </div>
-                </div>
-            </div>
-        <!-- END BLOCK: parent_nav -->
         <!-- Subfolders -->
         <!-- START BLOCK: folders_section -->
             <div class="section_title">Папки</div>

@@ -2,10 +2,13 @@ import json
 import os
 import re
 import select
+import shlex
 import shutil
+import socket
 import subprocess
 from Exceptions import *
 from common import *
+from Task import Task
 from ExternalChanges import ExternalChanges
 
 
@@ -41,7 +44,7 @@ class Sync():
         """Creates the object.
 
         Args:
-            pa (PhotoAlbum): the application object: config, log, users,
+            pa (Application): the application object: config, log, users,
                              albums, status and the UI
         """
         s._name = 'sync'
@@ -136,6 +139,251 @@ class Sync():
             patterns.append('*.%s' % ext)
             patterns.append('*.%s' % ext.upper())
         return patterns
+
+    # ----- the lock of the site on the server (17.10) -----
+
+    def lockTimeout(s, conf=None):
+        """How long the server keeps the site closed without a heartbeat.
+
+        Args:
+            conf (dict): the "sync" section of the configuration file
+                (its own section when None).
+        Returns:
+            int: seconds; 60 by default, the site opens by itself when
+                the client is gone and does not send a heartbeat.
+        """
+        if conf is None:
+            conf = s.syncConf()
+        try:
+            value = int(conf.get('lockTimeout', 60))
+        except (TypeError, ValueError):
+            value = 60
+        return value if value >= 10 else 60
+
+    def lockInterval(s, conf=None):
+        """How often the client sends the heartbeat of the lock.
+
+        Args:
+            conf (dict): the "sync" section of the configuration file
+                (its own section when None).
+        Returns:
+            int: seconds, 20 by default and never more than a half of
+                the timeout, so the lock does not drop between two
+                heartbeats.
+        """
+        if conf is None:
+            conf = s.syncConf()
+        try:
+            value = int(conf.get('lockInterval', 20))
+        except (TypeError, ValueError):
+            value = 20
+        limit = s.lockTimeout(conf) // 2
+        if value < 1:
+            value = 1
+        if value > limit:
+            value = limit
+        return value
+
+    def lockPayload(s, conf, startedAt):
+        """The content of the lock file the server reads (17.10).
+
+        Args:
+            conf (dict): the "sync" section of the configuration file.
+            startedAt (int): unix time when the synchronization started.
+        Returns:
+            dict: until (the moment the lock ends without a new
+                heartbeat), started, title and host (this machine).
+        """
+        moment = now()
+        return {'until': int(moment) + s.lockTimeout(conf),
+                'started': int(startedAt or moment),
+                'title': 'Синхронизация с клиентом',
+                'host': socket.gethostname()}
+
+    def putRemoteFile(s, conf, localFile, relName):
+        """Copies one local file into the .cache/ of the server storage.
+
+        Args:
+            conf (dict): the "sync" section of the configuration file.
+            localFile (str): the path of the local file to copy.
+            relName (str): the name of the file inside .cache/.
+        Returns:
+            bool: True when the file is on the server.
+        """
+        remote = "%s:%s/.cache/%s" % (
+            s.remoteAuthority(conf),
+            str(conf.get('storagePath', '')).rstrip('/'), relName)
+        try:
+            s.remoteCacheDir(conf)
+            cmd = [s.rsyncBinary(), '-a', '-e', ' '.join(s.sshArgs(conf)),
+                   localFile, remote]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT,
+                                 text=True, errors='replace')
+        except Exception as e:
+            s.log.err("can't put %s on the server: %s" % (relName, e))
+            return False
+        if res.returncode != 0:
+            s.log.err("can't put %s on the server: %s" % (
+                relName, (res.stdout or '').strip()[-300:]))
+            return False
+        return True
+
+    def remoteCacheDir(s, conf):
+        """Creates the .cache/ directory of the server storage.
+
+        Args:
+            conf (dict): the "sync" section of the configuration file.
+        Returns:
+            bool: True when the directory is there.
+        """
+        path = "%s/.cache" % str(conf.get('storagePath', '')).rstrip('/')
+        cmd = s.sshArgs(conf) + [s.remoteAuthority(conf),
+                                 'mkdir -p %s' % shlex.quote(path)]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, text=True,
+                                 errors='replace', timeout=20)
+        except Exception as e:
+            s.log.err("can't create the remote .cache: %s" % e)
+            return False
+        return res.returncode == 0
+
+    def removeRemoteFile(s, conf, relName):
+        """Removes one file from the .cache/ of the server storage.
+
+        Args:
+            conf (dict): the "sync" section of the configuration file.
+            relName (str): the name of the file inside .cache/.
+        Returns:
+            bool: True when the file is gone.
+        """
+        path = "%s/.cache/%s" % (
+            str(conf.get('storagePath', '')).rstrip('/'), relName)
+        cmd = s.sshArgs(conf) + [s.remoteAuthority(conf),
+                                 'rm -f %s' % shlex.quote(path)]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, text=True,
+                                 errors='replace', timeout=20)
+        except Exception as e:
+            s.log.err("can't remove %s on the server: %s" % (relName, e))
+            return False
+        if res.returncode != 0:
+            s.log.err("can't remove %s on the server: %s" % (
+                relName, (res.stdout or '').strip()[-300:]))
+            return False
+        return True
+
+    def sendLock(s, conf, startedAt):
+        """Sends one heartbeat of the site lock to the server (17.10).
+
+        Args:
+            conf (dict): the "sync" section of the configuration file.
+            startedAt (int): unix time when the synchronization started.
+        Returns:
+            bool: True when the server has the fresh lock file.
+        """
+        cacheDir = s.albums.cacheDirPath()
+        localFile = os.path.join(cacheDir, ExternalChanges.LOCK_NAME + '.tmp')
+        try:
+            os.makedirs(cacheDir, exist_ok=True)
+            content = json.dumps(s.lockPayload(conf, startedAt),
+                                 ensure_ascii=False)
+            with open(localFile, 'w', encoding='utf-8') as f:
+                f.write(content)
+        except OSError as e:
+            s.log.err("can't write the sync lock: %s" % e)
+            return False
+        try:
+            return s.putRemoteFile(conf, localFile,
+                                   ExternalChanges.LOCK_NAME)
+        finally:
+            try:
+                os.remove(localFile)
+            except OSError:
+                pass
+
+    def releaseLock(s, conf):
+        """Tells the server that the synchronization is over (17.10).
+
+        The site opens at once; when the message is lost the server
+        opens the site by itself when the lock expires.
+
+        Args:
+            conf (dict): the "sync" section of the configuration file.
+        Returns:
+            bool: True when the lock file is removed from the server.
+        """
+        return s.removeRemoteFile(conf, ExternalChanges.LOCK_NAME)
+
+    def startLock(s, conf, startedAt=None):
+        """Closes the site on the server for the time of the sync.
+
+        The first heartbeat is sent at once and then every
+        lockInterval() seconds: the lock has a watchdog on the server
+        side, so a broken client never closes the site forever.
+
+        Args:
+            conf (dict): the "sync" section of the configuration file.
+            startedAt (int or None): unix time when the sync started.
+        Returns:
+            Task or None: the periodic task of the heartbeat, None when
+                the lock could not be sent.
+        """
+        if startedAt is None:
+            startedAt = now()
+        old = Task.taskByName('periodic_task_%s' % s.lockTaskName())
+        if old is not None:
+            try:
+                old.remove()
+            except Task.Err:
+                pass
+        if not s.sendLock(conf, startedAt):
+            s.log.err("sync lock was not sent: the site stays open")
+            return None
+        interval = s.lockInterval(conf) * 1000
+
+        def beat():
+            try:
+                s.sendLock(conf, startedAt)
+            except Exception as e:
+                s.log.err("sync lock heartbeat error: %s" % e)
+
+        task = Task.setPeriodic(s.lockTaskName(), interval, beat)
+        s.log.info("sync lock: the site is closed on %s for %d s "
+                   "(heartbeat every %d s)" % (
+                       s.remoteAuthority(conf), s.lockTimeout(conf),
+                       s.lockInterval(conf)))
+        return task
+
+    def lockTaskName(s):
+        """The name of the periodic task of the lock heartbeat.
+
+        Returns:
+            str: the task name.
+        """
+        return 'sync_lock'
+
+    def stopLock(s, task, conf):
+        """Opens the site on the server after the synchronization.
+
+        Args:
+            task (Task or None): the heartbeat task of startLock().
+            conf (dict): the "sync" section of the configuration file.
+        Returns:
+            None: the method stops the heartbeat, releases the lock
+                and returns nothing.
+        """
+        if task is not None:
+            try:
+                task.remove()
+            except Task.Err as e:
+                s.log.err("can't stop the sync lock heartbeat: %s" % e)
+        if s.releaseLock(conf):
+            s.log.info("sync lock: released on %s" % s.remoteAuthority(conf))
 
     def localPath(s, conf=None):
         """Returns the local path.
@@ -479,9 +727,30 @@ class Sync():
             progress.setMessage("Проверка SSH-соединения: %s" % (
                 s.sshAddress(conf)))
         s.checkSsh(conf)
+        # 17.10: the server closes its site while the files are moved;
+        # the lock is a heartbeat, so a broken client cannot leave the
+        # site closed and the "finish" message opens it at once
+        startedAt = now()
+        lockTask = s.startLock(conf, startedAt)
+        try:
+            result = s.runWork(conf, progress, startedAt)
+        finally:
+            s.stopLock(lockTask, conf)
+        return result
+
+    def runWork(s, conf, progress, startedAt):
+        """The transfers of one synchronization run (inside the lock).
+
+        Args:
+            conf (dict): the "sync" section of the configuration file.
+            progress (StatusProgress): the progress of the running task.
+            startedAt (int): unix time when the synchronization started.
+        Returns:
+            dict: what was downloaded, uploaded and deleted.
+        """
+        local = s.localPath(conf)
         if progress:
             progress.setMessage("Актуализация перед синхронизацией")
-        startedAt = now()
         s.albums.actualize(progress)
         state = s.readState()
         manifest = state.get('files')
@@ -576,30 +845,18 @@ class Sync():
         # into its .cache/: the server will run "Actualize" itself.
         # A notification error never breaks the synchronisation.
         try:
-            rsync = s.rsyncBinary()
             localFile = os.path.join(s.albums.cacheDirPath(),
                                      ExternalChanges.REQUEST_NAME)
             os.makedirs(s.albums.cacheDirPath(), exist_ok=True)
             with open(localFile, 'w', encoding='utf-8') as f:
                 f.write(str(now()))
-            remote = "%s:%s/.cache/%s" % (
-                s.remoteAuthority(conf),
-                str(conf.get('storagePath', '')).rstrip('/'),
-                ExternalChanges.REQUEST_NAME)
-            cmd = [rsync, '-a', '-e', ' '.join(s.sshArgs(conf)),
-                   localFile, remote]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT,
-                                 text=True, errors='replace')
+            ok = s.putRemoteFile(conf, localFile,
+                                 ExternalChanges.REQUEST_NAME)
             try:
                 os.remove(localFile)
             except OSError:
                 pass
-            if res.returncode != 0:
-                s.log.err("can't notify server about changes: %s" %
-                          res.stdout.strip())
-                return False
-            return True
+            return ok
         except Exception as e:
             s.log.err("can't notify server about changes: %s" % e)
             return False
