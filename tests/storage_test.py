@@ -936,6 +936,27 @@ ck.check('deleteMediaHash of an unknown hash raises PhotoNotFound',
 
 ck.section('summary, tops and stats')
 videosTop = albums.videosTop(20)
+# 13.2: a poster is shown only when the poster file exists: the
+# metadata of a video synced from a client keeps "poster", while the
+# cache with posters is not synchronised and a server may have no ffmpeg
+if os.path.isfile(blobs.posterPath(clipHash)):
+    os.remove(blobs.posterPath(clipHash))
+videoMetaRow = blobs.meta(clipHash, kind='video')
+videoMetaRow['poster'] = True
+blobs.saveMeta(clipHash, videoMetaRow, kind='video')
+ck.check('videosTop shows no poster while the poster file is missing',
+         all(row.get('poster') is None for row in albums.videosTop(20)
+             if row.get('hash') == clipHash) and
+         albums.posterUrl(clipHash) is None)
+write_bytes(blobs.posterPath(clipHash), PNG)
+ck.check('videosTop gives the poster url once the file exists',
+         albums.posterUrl(clipHash) == '/api/poster/%s' % clipHash and
+         any(row.get('poster') == '/api/poster/%s' % clipHash
+             for row in albums.videosTop(20)
+             if row.get('hash') == clipHash))
+os.remove(blobs.posterPath(clipHash))
+videoMetaRow['poster'] = None
+blobs.saveMeta(clipHash, videoMetaRow, kind='video')
 ck.check('videosTop returns the uploaded video with folder links',
          len(videosTop) >= 1 and
          videosTop[0].get('hash') == clipHash and

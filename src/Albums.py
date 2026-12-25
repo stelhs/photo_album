@@ -33,7 +33,7 @@ class Albums():
         s.log = pa.log
         s.lock = threading.RLock()
         s.folders = {}  # slug path -> Folder
-        # 21.x: parent path -> folders, built on demand (see
+        # 21.11: parent path -> folders, built on demand (see
         # childrenIndex): childFolders() is asked for every folder of a
         # list and walking the whole map each time is quadratic
         s._children = None
@@ -416,7 +416,7 @@ class Albums():
         return None
 
     def foldersTouched(s):
-        # 21.x: the folder map has changed; the children index is built
+        # 21.11: the folder map has changed; the children index is built
         # again on the next childFolders()
         s._children = None
 
@@ -510,6 +510,15 @@ class Albums():
                 if cover:
                     return cover
         return None
+
+    def posterUrl(s, hash):
+        # 8.4: the poster is a derived file in .cache/posters: the
+        # metadata of a video synced from a client says "poster", but
+        # the cache is not synchronised and a server without ffmpeg
+        # cannot make one - then there is no poster to show
+        if not os.path.isfile(s.blobs.posterPath(hash)):
+            return None
+        return '/api/poster/%s' % hash
 
     def shareLifetime(s):
         try:
@@ -1411,7 +1420,7 @@ class Albums():
         ext = os.path.splitext(blobName)[1].lstrip('.')
         poster = None
         if kind == 'video':
-            poster = ('/api/poster/%s' % hash) if meta.get('poster') else None
+            poster = s.posterUrl(hash)
             thumb = poster
         else:
             thumb = '/api/media/%s?size=thumb' % hash
@@ -2059,8 +2068,7 @@ class Albums():
                          'size': size,
                          'duration': meta.get('duration'),
                          'added': meta.get('added'),
-                         'poster': ('/api/poster/%s' % hash
-                                    if meta.get('poster') else None),
+                         'poster': s.posterUrl(hash),
                          'folders': [], 'folderCount': 0})
         rows.sort(key=lambda row: row['size'], reverse=True)
         rows = rows[:limit]

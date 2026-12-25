@@ -71,7 +71,7 @@ class AlbumsBlobs():
         s.ffprobe = None
         s.exif = AlbumsBlobs.Exif(s)
         s.videoMeta = AlbumsBlobs.VideoMeta(s)
-        # 21.x: parsed blob metadata kept in memory (see metaJson)
+        # 21.11: parsed blob metadata kept in memory (see metaJson)
         s._metaCache = {}
         s._metaResult = {}
         s._metaGen = 0
@@ -131,7 +131,7 @@ class AlbumsBlobs():
             raise FileError("writeJson(%s) error: %s" % (path, e)) from e
 
     def metaCacheClear(s):
-        # 21.x: drops the metadata cache and starts a new generation.
+        # 21.11: drops the metadata cache and starts a new generation.
         # Every write of a <hash>.json, the orphans cleanup and the
         # actualization call it, so a cached answer is never stale
         with s.lock:
@@ -140,7 +140,7 @@ class AlbumsBlobs():
             s._metaGen += 1
 
     def metaJson(s, hash, kind, renameBroken=True):
-        # 21.x: blob metadata is asked for on every request (privacy of
+        # 21.11: blob metadata is asked for on every request (privacy of
         # a link, covers, sizes, the status page). On a 19 GB storage on
         # NFS that is thousands of small file reads per click, so the
         # parsed file is cached until the next metadata write
@@ -184,7 +184,7 @@ class AlbumsBlobs():
 
     @staticmethod
     def kindOfBlob(blobName):
-        # 21.x: called for every link of every folder; no path helpers
+        # 21.11: called for every link of every folder; no path helpers
         # here, only the extension after the last dot
         name = str(blobName or '').lower()
         dot = name.rfind('.')
@@ -421,7 +421,7 @@ class AlbumsBlobs():
         return meta
 
     def meta(s, hash, renameBroken=True, kind=None):
-        # 21.x: the full answer is cached too: the status page and a
+        # 21.11: the full answer is cached too: the status page and a
         # folder list ask for the metadata of every link (privacy,
         # covers, sizes) and building it from the defaults each time is
         # the second half of the cost on a big storage. Callers get a
