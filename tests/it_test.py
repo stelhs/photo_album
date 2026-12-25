@@ -9,7 +9,6 @@
 import io
 import json
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -23,40 +22,15 @@ WORK = os.environ.get('PA_TEST_WORK') or os.path.join(
     tempfile.gettempdir(), 'photoalbum_it_test')
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-from testlib import pick_port
+from testlib import pick_port, prepare_work
 PORT = pick_port(18095, 'PA_TEST_PORT')
 
 
 def prepare():
     # working directory: symlinks to the project code + own config
-    os.makedirs(WORK, exist_ok=True)
-    for name in ('lib', 'src', 'www'):
-        dst = os.path.join(WORK, name)
-        if os.path.islink(dst) or os.path.isfile(dst):
-            os.remove(dst)
-        elif os.path.isdir(dst):
-            shutil.rmtree(dst)
-        os.symlink(os.path.join(ROOT, name), dst)
-    dst = os.path.join(WORK, 'photoalbum.py')
-    if os.path.islink(dst) or os.path.isfile(dst):
-        os.remove(dst)
-    os.symlink(os.path.join(ROOT, 'photoalbum.py'), dst)
-    with open(os.path.join(ROOT, 'configs', 'photoalbum.conf'),
-              encoding='utf-8') as f:
-        conf = f.read()
-    conf = re.sub(r'"web_host"\s*:\s*"[^"]*"', '"web_host": "127.0.0.1"',
-                  conf, count=1)
-    conf = re.sub(r'"web_port"\s*:\s*\d+', '"web_port": %d' % PORT,
-                  conf, count=1)
-    confDir = os.path.join(WORK, 'configs')
-    os.makedirs(confDir, exist_ok=True)
-    confPath = os.path.join(confDir, 'photoalbum.conf')
-    with open(confPath, 'w', encoding='utf-8') as f:
-        f.write(conf)
-    with open(os.path.join(WORK, '.configs_dir'), 'w',
-              encoding='utf-8') as f:
-        f.write(confDir + os.sep)
-    shutil.rmtree(os.path.join(WORK, 'storage'), ignore_errors=True)
+    # (testlib forces storageDir inside the work dir and drops the disk
+    # reserve, so a test never touches the real storage of the machine)
+    prepare_work(WORK, port=PORT)
 
 
 prepare()

@@ -1108,8 +1108,9 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      имена наборов (python3 tests/run_all.py features_test) или --list.
      tests/testlib.py — общий каркас: выбор свободных портов
      (pick_ports/pick_port), подготовка изолированной рабочей папки
-     (prepare_work/start_photoalbum), HTTP-клиент (Client), Checker
-     (check/section/finish), wait_idle/wait_archive. Тесты не касаются
+     (prepare_work/start_photoalbum; её же зовут it_test и reliability_test,
+     своих копий подготовки конфига у наборов нет), HTTP-клиент (Client),
+     Checker (check/section/finish), wait_idle/wait_archive. Тесты не касаются
      рабочего storage/: в скопированном конфиге теста prepare_work()
      принудительно ставит "storageDir": "storage" (рабочая папка теста) и
      "minFreeDiskSpace": 0 (резерв места — настройка боевого сервера, тест
