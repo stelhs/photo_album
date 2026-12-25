@@ -84,8 +84,15 @@ def prepare_work(work, port=None, confHook=None):
                   conf, count=1)
     conf = re.sub(r'"web_port"\s*:\s*\d+', '"web_port": %d' % int(port),
                   conf, count=1)
+    # 27.x: the storage of a test is always its own directory inside the
+    # work dir. The real config of a server points to an absolute storage
+    # (for example /storage/photo_album): copying it as it is would make
+    # a test change the real photo archive.
+    conf = re.sub(r'"storageDir"\s*:\s*"[^"]*"',
+                  '"storageDir": "storage"', conf, count=1)
     if confHook is not None:
         conf = confHook(conf)
+    checkWorkPaths(conf, work)
     confDir = os.path.join(work, 'configs')
     os.makedirs(confDir, exist_ok=True)
     confPath = os.path.join(confDir, 'photoalbum.conf')
@@ -96,6 +103,22 @@ def prepare_work(work, port=None, confHook=None):
         f.write(confDir + os.sep)
     shutil.rmtree(os.path.join(work, 'storage'), ignore_errors=True)
     return port
+
+
+def checkWorkPaths(conf, work):
+    # Guard: every path of the storage in the test config must live inside
+    # the work directory of the test. Raises RuntimeError when a key points
+    # outside (a test would touch the real storage of the machine).
+    workAbs = os.path.abspath(work)
+    for key in ('storageDir', 'storagePath'):
+        found = re.search(r'"%s"\s*:\s*"([^"]*)"' % key, conf)
+        if not found or not found.group(1):
+            continue
+        path = os.path.abspath(os.path.join(workAbs, found.group(1)))
+        if path != workAbs and not path.startswith(workAbs + os.sep):
+            raise RuntimeError(
+                'test config points "%s" outside the work dir: %s '
+                '(work dir: %s)' % (key, path, workAbs))
 
 
 def start_photoalbum(work, port=None, startUi=True, confHook=None):

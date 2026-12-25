@@ -1110,7 +1110,12 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      (pick_ports/pick_port), подготовка изолированной рабочей папки
      (prepare_work/start_photoalbum), HTTP-клиент (Client), Checker
      (check/section/finish), wait_idle/wait_archive. Тесты не касаются
-     рабочего storage/.
+     рабочего storage/: в скопированном конфиге теста prepare_work()
+     принудительно ставит "storageDir": "storage" (рабочая папка теста) и
+     проверяет checkWorkPaths(), что ни storageDir, ни storagePath синхры
+     не указывают за пределы рабочей папки — иначе RuntimeError. Это
+     важно на сервере, где боевой storageDir абсолютный
+     (/storage/photo_album): без подмены тесты писали бы в живой архив.
 25.2. tests/it_test.py — интеграционные проверки API (свой сервер в
      рабочей папке PA_TEST_WORK, порт PA_TEST_PORT, по умолчанию 18095):
      загрузка фото и видео, размеры фото, квота и резерв места, архивы,
@@ -1141,8 +1146,8 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      скрытые объекты), аудит (фильтры/страницы, JSON Lines, отсутствие
      паролей), статус (сводка, security, syncDisabled, restore ссылки),
      архивы (admin/пользователь, видимость, чужие архивы, ошибки).
-25.4. tests/storage_test.py — белый ящик хранилища и парсеров (230
-     проверок, без HTTP): именование (normalizeTags, transliterate,
+25.4. tests/storage_test.py — белый ящик хранилища и парсеров (232
+     проверки, без HTTP): именование (normalizeTags, transliterate,
      titleToDirName, cleanLinkName, uniqueLinkName, normalizePath, kind/
      mime/sniff/ext, imageSizeByHeader), EXIF (JPEG/PNG/WebP/TIFF, нулевая
      дата, ориентация, GPS, exposure/ISO, cleanText/isoDate), видео
@@ -1182,7 +1187,9 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      treeLoad/treeData), удаление дерева без Albums_Tree, имена альбома
      (name() = слаг каталога, title() = имя для показа, каталог
      album.name()/metadata.json/albumBrief: name = title, dirName = name,
-     byName по name и по title, rename меняет title и слаг).
+     byName по name и по title, rename меняет title и слаг), защита от
+     выхода теста за рабочую папку (хранилище теста внутри WORK,
+     checkWorkPaths отвергает внешний storageDir).
 25.5. tests/reliability_test.py — проверки надёжности (порт 18096):
      идемпотентность миграции, обрыв загрузки, нехватка места, битые
      metadata.json, проверка архива, отмена сборки архива, перенос папки
@@ -1221,7 +1228,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      статические ссылки index.html/share.html, наличие PhotoSwipe и
      ui.css, UTF-8 шаблонов.
 25.9. Критерии готовности: всё из разделов 8–24 работает; python3
-     tests/run_all.py завершается с failed checks: 0 (755 проверок);
+     tests/run_all.py завершается с failed checks: 0 (757 проверок);
      на пустом хранилище создаётся пользователь defaultUser и пустое
      дерево; на существующем хранилище миграции идут сами; сервер работает
      и без PIL/ffmpeg (миниатюры/постеры не создаются, остальное — да,

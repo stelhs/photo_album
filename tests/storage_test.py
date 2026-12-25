@@ -22,7 +22,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 from testlib import (start_photoalbum, Checker, read_bytes, read_json,
-                     write_bytes, write_json, dir_names, pick_port)
+                     write_bytes, write_json, dir_names, pick_port,
+                     checkWorkPaths)
 
 WORK = os.environ.get('PA_TEST_WORK') or os.path.join(
     tempfile.gettempdir(), 'photoalbum_storage_test')
@@ -32,6 +33,20 @@ pa, _ = start_photoalbum(WORK, port=PORT, startUi=False)
 ck = Checker()
 STORAGE = os.path.join(WORK, 'storage')
 import exif_fixture as fx
+
+# the tests never touch the real storage: their config always points the
+# storage inside their own work dir (on a server the real one is absolute)
+ck.check('the test storage lives inside the work dir of the test',
+         os.path.abspath(pa.albums.storageDir()) == os.path.abspath(STORAGE)
+         and os.path.abspath(pa.albums.storageDir()).startswith(
+             os.path.abspath(WORK) + os.sep), pa.albums.storageDir())
+try:
+    checkWorkPaths('{"storageDir": "/storage/photo_album"}', WORK)
+    outsideErr = ''
+except RuntimeError:
+    outsideErr = 'RuntimeError'
+ck.check('a config pointing the storage outside the work dir is rejected',
+         outsideErr == 'RuntimeError', outsideErr)
 
 with open(os.path.join(HERE, 'fixtures', 'test.png'), 'rb') as f:
     PNG = f.read()

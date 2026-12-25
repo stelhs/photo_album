@@ -50,7 +50,7 @@ python3 -i photoalbum.py          # интерактивная консоль ph
 python3 tests/run_all.py           # все 7 наборов, свои временные папки и порты
 python3 tests/it_test.py           # 132 проверки API
 python3 tests/features_test.py     # 221 проверка API: роли, приватность, папки, поиск, ссылки
-python3 tests/storage_test.py      # 230 проверок хранилища, актуализации, консоли
+python3 tests/storage_test.py      # 232 проверки хранилища, актуализации, консоли
 python3 tests/sync_test.py         # 36 проверок синхронизации (локально, без SSH)
 python3 tests/http_test.py         # 49 проверок встроенного HttpServer
 python3 tests/reliability_test.py  # 68 проверок надёжности хранилища
@@ -521,7 +521,7 @@ Photo_album/
 │   ├── testlib.py           # общий каркас: порты, рабочая папка, Client, check
 │   ├── it_test.py           # 132 проверки API
 │   ├── features_test.py     # 221 проверка API (роли, папки, поиск, ссылки)
-│   ├── storage_test.py      # 230 проверок хранилища, актуализации, консоли
+│   ├── storage_test.py      # 232 проверки хранилища, актуализации, консоли
 │   ├── sync_test.py         # 36 проверок синхронизации (без SSH)
 │   ├── reliability_test.py  # 68 проверок надёжности
 │   ├── http_test.py         # 49 проверок lib/HttpServer.py
