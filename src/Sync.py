@@ -22,6 +22,15 @@ class Sync():
     # server does not have it: local data goes up to the server, only
     # the deletions the server made since the last sync are mirrored
     # (SyncFiles.plan()).
+    """The synchronisation service of the client role (13.7, 13.8, 18.x).
+
+    Pulls the storage of the server over SSH with rsync (the server is
+    the source of truth), pushes the files the server does not have
+    yet, mirrors the deletions the server made and keeps the local
+    manifest, so a local file is never deleted just because the server
+    does not have it. Reads the rsync output with a timeout, so the
+    task can be stopped while rsync is silent.
+    """
     ROLES = ('server', 'client')
     # Not synchronised: local derived and service files
     # (video posters live in .cache/posters, 4.7)
@@ -29,19 +38,40 @@ class Sync():
                        'tree.json', 'blob_photo/metadata.json',
                        'blob_video/metadata.json']
     def __init__(s, pa):
+        """Creates the object.
+
+        Args:
+            pa (PhotoAlbum): the application object: config, log, users,
+                             albums, status and the UI
+        """
+        s._name = 'sync'
         s.pa = pa
         s.conf = pa.conf
         s.log = pa.log
         s.albums = pa.albums
         s.files = Sync.Files(s)
 
+    def name(s):
+        return s._name
+
     def syncConf(s):
+        """Synchronizes the conf.
+        Returns:
+            dict: the sync conf
+        """
         conf = s.conf.photoalbum.get('sync', {})
         if not isinstance(conf, dict):
             conf = {}
         return conf
 
     def role(s, conf=None):
+        """Returns the role.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            str: the role
+        """
         if conf is None:
             conf = s.syncConf()
         role = str(conf.get('role', 'server') or 'server').strip().lower()
@@ -50,9 +80,22 @@ class Sync():
         return role
 
     def isClient(s):
+        """Answers whether the object is client.
+        Returns:
+            bool: True when the object is client
+        """
         return s.role() == 'client'
 
     def boolValue(s, conf, key, default):
+        """Returns the bool value.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            key (str): the key of the field
+            default (any): the value that is taken when the option is absent
+        Returns:
+            bool: True or False: the answer of the check "bool value"
+        """
         value = conf.get(key, default)
         if isinstance(value, bool):
             return value
@@ -60,6 +103,13 @@ class Sync():
                                               'да')
 
     def allowDownloadVideo(s, conf=None):
+        """Returns the allow download video.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            bool: True or False: the answer of the check "allow download video"
+        """
         # true: videos are pulled from the server to the client too;
         # false (default): videos are never pulled, while videos
         # uploaded on the client are always pushed to the server.
@@ -73,6 +123,10 @@ class Sync():
         return False
 
     def videoPatterns(s):
+        """Returns the video patterns.
+        Returns:
+            list: the video patterns
+        """
         # Names of video links excluded from a pull when videos are
         # not downloaded from the server (rsync patterns are case
         # sensitive, so the upper case spelling is listed as well)
@@ -84,6 +138,13 @@ class Sync():
         return patterns
 
     def localPath(s, conf=None):
+        """Returns the local path.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            str: the local path
+        """
         if conf is None:
             conf = s.syncConf()
         value = str(conf.get('localPath', '') or '').strip()
@@ -94,11 +155,25 @@ class Sync():
         return os.path.abspath(value)
 
     def remoteAuthority(s, conf):
+        """Returns the remote authority.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            str: the remote authority
+        """
         host = str(conf.get('host', '') or '').strip()
         user = str(conf.get('user', '') or '').strip()
         return "%s@%s" % (user, host) if user else host
 
     def checkConfig(s, conf=None):
+        """Checks the config.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            list: the check config
+        """
         if conf is None:
             conf = s.syncConf()
         host = str(conf.get('host', '') or '').strip()
@@ -115,6 +190,10 @@ class Sync():
         return conf
 
     def configured(s):
+        """Returns the configured.
+        Returns:
+            bool: True or False: the answer of the check "configured"
+        """
         try:
             s.checkConfig()
             return True
@@ -122,9 +201,17 @@ class Sync():
             return False
 
     def statePath(s):
+        """Returns the state path.
+        Returns:
+            str: the state path
+        """
         return os.path.join(s.albums.cacheDirPath(), 'sync.json')
 
     def readState(s):
+        """Reads the state.
+        Returns:
+            dict: the read state
+        """
         try:
             with open(s.statePath(), 'r', encoding='utf-8') as f:
                 data = json.load(f)
@@ -133,6 +220,12 @@ class Sync():
         return data if isinstance(data, dict) else {}
 
     def writeState(s, lastSync, files=None):
+        """Writes the state.
+
+        Args:
+            lastSync (int or None): the unix time of the last synchronization
+            files (list): the files of the tree
+        """
         # The state keeps the time of the sync and the manifest: every
         # file the server had at that moment. A later run mirrors only
         # the deletions of these files, so a file that was never on the
@@ -149,6 +242,10 @@ class Sync():
 
 
     def info(s):
+        """Returns the info.
+        Returns:
+            dict: the info
+        """
         conf = s.syncConf()
         return {'role': s.role(conf),
                 'configured': s.configured(),
@@ -159,6 +256,15 @@ class Sync():
                 'allowDownloadVideo': s.allowDownloadVideo(conf)}
 
     def excludes(s, conf, push=False):
+        """Returns the excludes.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            push (bool): True to send the files from the client to the server,
+                         False to pull them
+        Returns:
+            list: the excludes
+        """
         # Push (client -> server) always sends videos: nothing about
         # blob_video is excluded there. Pull (server -> client) skips
         # videos when allowDownloadVideo is off: the blob directory
@@ -174,12 +280,34 @@ class Sync():
         return items
 
     def sshPort(s, conf):
+        """Returns the ssh port.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            str: the ssh port
+        """
         return str(conf.get('port', '') or '').strip() or '22'
 
     def sshAddress(s, conf):
+        """Returns the ssh address.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            str: the ssh address
+        """
         return "%s:%s" % (s.remoteAuthority(conf), s.sshPort(conf))
 
     def sshHint(s, conf, text):
+        """Returns the ssh hint.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            text (str): the text to work with
+        Returns:
+            str: the ssh hint
+        """
         # Human readable hints for typical rsync/ssh failures
         low = str(text or '').lower()
         address = s.sshAddress(conf)
@@ -213,6 +341,13 @@ class Sync():
         return ''
 
     def sshArgs(s, conf):
+        """Returns the ssh args.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            list: the ssh args
+        """
         args = ['ssh', '-o', 'BatchMode=yes',
                 '-o', 'StrictHostKeyChecking=accept-new',
                 '-o', 'ConnectTimeout=10']
@@ -225,6 +360,11 @@ class Sync():
         return args
 
     def checkSsh(s, conf):
+        """Checks the ssh.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        """
         # Quick SSH check before any transfer: gives a clear error
         # (wrong port, rejected key, unreachable host) instead of a
         # silent rsync hang when the port is not an SSH server
@@ -254,12 +394,25 @@ class Sync():
         s.log.info("sync: ssh %s ok" % s.sshAddress(conf))
 
     def rsyncBinary(s):
+        """Returns the rsync binary.
+        Returns:
+            str: the rsync binary
+        """
         found = shutil.which('rsync')
         if not found:
             raise SyncError("rsync is not installed (needed for sync)")
         return found
 
     def buildCommand(s, conf, push=False):
+        """Builds the command.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            push (bool): True to send the files from the client to the server,
+                         False to pull them
+        Returns:
+            list: the build command
+        """
         # push=True: local -> server (only the files the server has no
         #   such file for, the list goes through --files-from);
         # push=False: server -> local. The pull uses no --delete: a
@@ -284,6 +437,14 @@ class Sync():
         return cmd
 
     def pushBytes(s, conf, files):
+        """Returns the push bytes.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            files (list): the files of the tree
+        Returns:
+            int: the push bytes
+        """
         # Total size of the files going to the server (progress line)
         local = s.localPath(conf)
         total = 0
@@ -295,6 +456,15 @@ class Sync():
         return total
 
     def run(s, progress=None):
+        """Runs the object.
+
+        Args:
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        Returns:
+            dict: the run
+        """
         conf = s.syncConf()
         if s.role(conf) != 'client':
             raise SyncError(
@@ -395,6 +565,13 @@ class Sync():
         return result
 
     def notifyServer(s, conf):
+        """Notifies the server.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+        Returns:
+            bool: True or False: the answer of the check "notify server"
+        """
         # 13.9: tell the server that files changed - put a request file
         # into its .cache/: the server will run "Actualize" itself.
         # A notification error never breaks the synchronisation.
@@ -429,6 +606,20 @@ class Sync():
 
     def runPhase(s, label, conf, push=False, progress=None,
                  filesFrom=None):
+        """Runs the phase.
+
+        Args:
+            label (str): the name of the phase for the progress message
+            conf (dict): the "photoalbum" section of the configuration file
+            push (bool): True to send the files from the client to the server,
+                         False to pull them
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+            filesFrom (list): the relative paths of the files to take
+        Returns:
+            dict: the run phase
+        """
         # One rsync phase: parse --info=progress2 and --stats
         cmd = s.buildCommand(conf, push=push)
         if filesFrom is not None:
@@ -493,6 +684,17 @@ class Sync():
         return stats
 
     def readRsync(s, proc, label, state, stats, progress):
+        """Reads the rsync.
+
+        Args:
+            proc (subprocess.Popen): the running rsync process to read from
+            label (str): the name of the phase for the progress message
+            state (dict): a plain dictionary with the stored state
+            stats (dict): the counters collected so far
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        """
         # The progress lines of rsync (Sync.runPhase). The output is
         # read with a timeout: rsync is silent while it builds the
         # file list, and the "Stop" request must be noticed at once
@@ -519,6 +721,17 @@ class Sync():
 
 
     def rsyncLine(s, line, label, state, stats, progress):
+        """Returns the rsync line.
+
+        Args:
+            line (str): one line of the text to parse
+            label (str): the name of the phase for the progress message
+            state (dict): a plain dictionary with the stored state
+            stats (dict): the counters collected so far
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        """
         # One line of the rsync output (Sync.readRsync)
         line = line.rstrip('\r\n')
         if not line.strip():
@@ -535,6 +748,14 @@ class Sync():
 
 
     def parseProgress(s, line, state):
+        """Parses the progress.
+
+        Args:
+            line (str): one line of the text to parse
+            state (dict): a plain dictionary with the stored state
+        Returns:
+            bool: True or False: the answer of the check "parse progress"
+        """
         # An rsync --info=progress2 line:
         # "  1,234,567  42%   12.34MB/s    0:01:23 (xfr#12, to-chk=34/128)"
         if '%' not in line or 'B/s' not in line:
@@ -559,6 +780,15 @@ class Sync():
         return True
 
     def updateProgress(s, label, state, progress):
+        """Updates the progress.
+
+        Args:
+            label (str): the name of the phase for the progress message
+            state (dict): a plain dictionary with the stored state
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        """
         if not progress:
             return
         if state['total']:
@@ -579,6 +809,12 @@ class Sync():
         progress.setMessage(', '.join(parts))
 
     def parseStat(s, line, stats):
+        """Parses the stat.
+
+        Args:
+            line (str): one line of the text to parse
+            stats (dict): the counters collected so far
+        """
         # rsync --stats totals: numbers may have thousand separators
         # ("59,171 bytes")
         text = line.strip()
@@ -596,6 +832,11 @@ class Sync():
         elif text.startswith('Number of files:'):
             stats['total'] = value
 
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())
 
 from Sync_Files import SyncFiles
 Sync.Files = SyncFiles

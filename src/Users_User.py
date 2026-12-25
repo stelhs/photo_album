@@ -2,7 +2,19 @@ from Exceptions import *
 from common import *
 
 
+from Options import Options
+
+
 class UsersUser():
+    """One user of the album: the entity with identity and sessions (9.x).
+
+    Holds the login, the password hash, the name, the enabled state,
+    the browser sessions (an auth code per device, so several devices
+    may be logged in at once) and the permissions (an Options value
+    object: administrator, private objects, read only, folder scope,
+    super private). Gives the public and the administrator JSON of
+    the user.
+    """
     DEFAULT_OPTIONS = {'is_admin': False,
                        'can_view_private': False,
                        'read_only': False,
@@ -10,6 +22,17 @@ class UsersUser():
                        'show_superprivate': True}
 
     def __init__(s, users, id, name, login, encPassword, isEnabled):
+        """Creates the object.
+
+        Args:
+            users (Users): the users.
+            id (str): the identifier of the object
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            login (str): the login of the user
+            encPassword (str): the sha256 hash of the password
+            isEnabled (bool): True when the user is enabled (may log in)
+        """
         s.users = users
         s._id = id
         s._name = name
@@ -30,6 +53,12 @@ class UsersUser():
 
 
     def setName(s, name):
+        """Sets the name of the user.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+        """
         s._name = str(name)
 
 
@@ -42,6 +71,11 @@ class UsersUser():
 
 
     def setLogin(s, login):
+        """Sets the login.
+
+        Args:
+            login (str): the login of the user
+        """
         s._login = str(login)
 
 
@@ -50,11 +84,19 @@ class UsersUser():
 
 
     def sessions(s):
+        """Returns the sessions.
+        Returns:
+            list: the sessions
+        """
         return [{'code': item['code'], 'expired': item['expired']}
                 for item in s._sessions]
 
 
     def authCode(s):
+        """Returns the auth code.
+        Returns:
+            str: the auth code
+        """
         # the last issued code (compatibility with the old format)
         if not s._sessions:
             return None
@@ -62,12 +104,23 @@ class UsersUser():
 
 
     def authCodeExpiredTime(s):
+        """Returns the auth code expired time.
+        Returns:
+            int: the auth code expired time
+        """
         if not s._sessions:
             return None
         return s._sessions[-1]['expired']
 
 
     def setSavedAuthCode(s, authCode, expiredTime, sessions=None):
+        """Sets the saved auth code.
+
+        Args:
+            authCode (str): the auth code.
+            expiredTime (int or None): the unix time when the code expires
+            sessions (list or None): the sessions of the user (code and expiry)
+        """
         # authCode survives server restart so browser stays logged in
         s._sessions = []
         if sessions:
@@ -85,6 +138,8 @@ class UsersUser():
 
 
     def pruneSessions(s):
+        """Prunes the sessions.
+        """
         # drops expired sessions without saving the file
         timeNow = now()
         s._sessions = [item for item in s._sessions
@@ -93,6 +148,11 @@ class UsersUser():
 
 
     def setAuthCode(s, authCode):
+        """Sets the auth code.
+
+        Args:
+            authCode (str): the auth code.
+        """
         conf = s.users.conf.photoalbum
         if s.isAdmin():
             timeout = conf.get('adminSessionTimeout', 31536000)
@@ -105,6 +165,13 @@ class UsersUser():
 
 
     def hasAuthCode(s, authCode):
+        """Answers whether the object has auth code.
+
+        Args:
+            authCode (str): the auth code.
+        Returns:
+            bool: True when the object has auth code
+        """
         if not authCode:
             return False
         for item in s._sessions:
@@ -114,6 +181,13 @@ class UsersUser():
 
 
     def isAuthCodeExpired(s, authCode=None):
+        """Answers whether the object is auth code expired.
+
+        Args:
+            authCode (str): the auth code.
+        Returns:
+            bool: True when the object is auth code expired
+        """
         if authCode is None:
             if not s._sessions:
                 return True
@@ -128,6 +202,11 @@ class UsersUser():
 
 
     def removeAuthCode(s, authCode):
+        """Removes the auth code.
+
+        Args:
+            authCode (str): the auth code.
+        """
         # finishes a single session (logout on one device)
         s._sessions = [item for item in s._sessions
                        if item.get('code') != authCode]
@@ -135,6 +214,8 @@ class UsersUser():
 
 
     def clearAuthCode(s):
+        """Clears the auth code.
+        """
         # finishes all sessions of the user
         s._sessions = []
         s.users.save()
@@ -145,93 +226,105 @@ class UsersUser():
 
 
     def setEnabled(s, value):
+        """Sets the enabled.
+
+        Args:
+            value (bool): True to turn the option on, False to turn it off
+        """
         s._isEnabled = bool(value)
 
 
     def touch(s):
+        """Touches the object.
+        """
         s._lastAccessTime = now()
 
 
     # ----- options -----
 
     def loadOptions(s, data):
+        """Loads the options.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+        """
+        # 27.x: the permissions are a Users.Options value object
         if not isinstance(data, dict):
             return
-        s._options['is_admin'] = bool(data.get('is_admin', False))
-        s._options['can_view_private'] = bool(
-            data.get('can_view_private', False))
-        s._options['read_only'] = bool(data.get('read_only', False))
-        folders = data.get('folders', [])
-        if isinstance(folders, str):
-            folders = [folders]
-        if not isinstance(folders, (list, tuple)):
-            folders = []
-        s._options['folders'] = [str(item).strip() for item in folders
-                                 if str(item).strip()]
-        s._options['show_superprivate'] = bool(
-            data.get('show_superprivate', True))
+        s._options = Options(data)
 
 
     def options(s):
-        return {'is_admin': bool(s._options['is_admin']),
-                'can_view_private': bool(s._options['can_view_private']),
-                'read_only': bool(s._options['read_only']),
-                'folders': list(s._options['folders']),
-                'show_superprivate': bool(s._options['show_superprivate'])}
+        return s._options
 
 
     def setOptions(s, data):
+        """Sets the options.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+        """
         if isinstance(data, dict):
-            current = s.options()
-            if 'is_admin' in data:
-                current['is_admin'] = bool(data['is_admin'])
-            if 'can_view_private' in data:
-                current['can_view_private'] = bool(
-                    data['can_view_private'])
-            if 'read_only' in data:
-                current['read_only'] = bool(data['read_only'])
-            if 'folders' in data:
-                folders = data['folders']
-                if isinstance(folders, str):
-                    folders = [folders]
-                if not isinstance(folders, (list, tuple)):
-                    folders = []
-                current['folders'] = [str(item).strip() for item in folders
-                                      if str(item).strip()]
-            if 'show_superprivate' in data:
-                current['show_superprivate'] = bool(
-                    data['show_superprivate'])
-            s.loadOptions(current)
+            s._options = s._options.updated(data)
         s.users.save()
 
 
     def isAdmin(s):
-        return bool(s._options['is_admin'])
+        """Answers whether the object is admin.
+        Returns:
+            bool: True when the object is admin
+        """
+        return s._options.isAdmin()
 
 
     def canViewPrivate(s):
-        return bool(s._options['can_view_private'])
+        """Answers whether it can view private.
+        Returns:
+            bool: True when can view private
+        """
+        return s._options.canViewPrivate()
 
 
     def readOnly(s):
-        # read_only does not apply to administrator (6.5)
-        if s.isAdmin():
-            return False
-        return bool(s._options['read_only'])
+        """Reads the only.
+        Returns:
+            bool: True or False: the answer of the check "read only"
+        """
+        return s._options.readOnly()
 
 
     def folders(s):
-        return list(s._options['folders'])
+        """Returns the folders.
+        Returns:
+            list: the folders
+        """
+        return list(s._options.folderScope())
+
+
+    def folderScope(s):
+        """Returns the folder scope.
+        Returns:
+            FolderScope: the folder scope
+        """
+        return s._options.folderScope()
 
 
     def showSuperprivate(s):
-        # the checkbox has sense only for administrator (4.3)
-        if not s.isAdmin():
-            return False
-        return bool(s._options['show_superprivate'])
+        """Returns the show superprivate.
+        Returns:
+            bool: True or False: the answer of the check "show superprivate"
+        """
+        return s._options.showSuperprivate()
 
 
     def setShowSuperprivate(s, value):
+        """Sets the show superprivate.
+
+        Args:
+            value (bool): True to turn the option on, False to turn it off
+        """
         s._options['show_superprivate'] = bool(value)
         s.users.save()
 
@@ -239,6 +332,10 @@ class UsersUser():
     # ----- info -----
 
     def publicInfo(s):
+        """Returns the public info.
+        Returns:
+            dict: the public info
+        """
         return {'name': s.name(),
                 'login': s.login(),
                 'isAdmin': s.isAdmin(),
@@ -249,25 +346,39 @@ class UsersUser():
 
 
     def adminInfo(s):
+        """Returns the admin info.
+        Returns:
+            dict: the admin info
+        """
         return {'id': s.id(),
                 'name': s.name(),
                 'login': s.login(),
                 'is_enabled': s.isEnabled(),
-                'options': s.options()}
+                'options': s.options().toJson()}
 
 
     def lock(s):
+        """Locks the object.
+        """
         s._isEnabled = False
         s._sessions = []
         s.users.save()
 
 
     def unlock(s):
+        """Unlocks the object.
+        """
         s._isEnabled = True
         s.users.save()
 
 
     def changePassword(s, password=None, keepAuthCode=False):
+        """Returns the change password.
+
+        Args:
+            password (str): the password of the user
+            keepAuthCode (bool): True to keep the other sessions of the user
+        """
         if not password:
             password = s.users.randomPassword()
 
@@ -279,4 +390,4 @@ class UsersUser():
 
 
     def __repr__(s):
-        return "Users.User: %s" % s.name()
+        return "%s:%s" % (type(s).__name__, s.name())

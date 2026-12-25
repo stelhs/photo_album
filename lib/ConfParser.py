@@ -4,10 +4,17 @@ import os
 import json
 
 class ConfParser():
+    """The reader of the configuration files of the project (7.x).
+
+    A JSON with #-comments: strips the comments, parses the document
+    into dictionaries named by section, keeps the directory of the
+    configs (from .configs_dir next to the program or "configs/").
+    """
     class Error(Exception):
         pass
 
     def __init__(s):
+        s._name = 'confParser'
         s.log = Syslog('Conf')
         s.confDirectory = "configs/"
         try:
@@ -15,8 +22,18 @@ class ConfParser():
         except:
             pass
 
+    def name(s):
+        return s._name
+
 
     def stripComments(s, text):
+        """Returns the strip comments.
+
+        Args:
+            text (str): the text to work with
+        Returns:
+            str: the strip comments
+        """
         stripped = ""
         lines = text.split("\n")
         for line in lines:
@@ -28,6 +45,13 @@ class ConfParser():
 
 
     def loadConfig(s, fileName):
+        """Loads the config.
+
+        Args:
+            fileName (str): the name of the file
+        Returns:
+            dict: the load config
+        """
         try:
             c = fileGetContent("%s/%s" % (s.confDirectory, fileName))
         except Exception as e:
@@ -46,7 +70,18 @@ class ConfParser():
 
 
     def addConfig(s, var, fileName):
+        """Adds the config.
+
+        Args:
+            var (str): the name of the variable
+            fileName (str): the name of the file
+        """
         conf = s.loadConfig(fileName)
         exec('s.%s = %s' % (var, conf))
 
 
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())

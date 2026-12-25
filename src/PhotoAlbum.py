@@ -5,6 +5,7 @@ from HttpServer import *
 from ConfPhotoAlbum import *
 from Task import *
 from Users import Users
+from Sync import Sync
 from Albums import Albums
 from Audit import Audit
 from Status import Status
@@ -14,15 +15,43 @@ from Exceptions import *
 
 
 class PhotoAlbum():
-    def __init__(s, startUi=True):
+    """The composition root of the application (27.x).
+
+    Creates and wires the objects of the program in the right order:
+    log, config, users, albums (with the blobs and the folder tree),
+    audit, status (tasks and the status file), the external changes
+    watcher and the UI (the HTTP server). Owns start and destroy; the
+    domain work is done by the objects it holds, the short console
+    helpers below only name the common entry points (27.x).
+    """
+
+    def __init__(s, startUi=True, progress=None):
+        """Creates the objects of the program and runs the start-up.
+
+        Args:
+            startUi (bool): start the HTTP server (the browser UI).
+            progress (callable or None): called with the text of every
+                start-up step (photoalbum.py prints it to stdout so the
+                user sees what is being started before the console
+                prompt).
+        Returns:
+            PhotoAlbum: the new application.
+        """
+        s._name = 'photoAlbum'
+        s._progress = progress
+        s.step('запуск photo album')
         s.log = Syslog("PhotoAlbum")
+        s.step('читаю конфигурацию')
         s.conf = ConfPhotoAlbum()
         storageDir = s.conf.photoalbum['storageDir']
         try:
             os.makedirs(storageDir, exist_ok=True)
         except OSError as e:
             s.log.err("can't create storage dir %s: %s" % (storageDir, e))
+        s.step('хранилище: %s' % storageDir)
+        s.step('загружаю пользователей')
         s.users = Users(s)
+        s.step('актуализирую альбомы: %s' % s.albumsDirHint(storageDir))
         s.albums = Albums(s)
         s.audit = Audit(s)
         # 4.5.4: the blob directory migration is written to the log and
@@ -35,6 +64,9 @@ class PhotoAlbum():
                         str(migration.get('to', '')),
                         details=migration)
             s.log.info("storage migrated: %s" % migration)
+        s.step('альбомов: %d, фото: %d, видео: %d' % (
+            len(s.albums.albums), len(s.albums.blobs.physical),
+            len(s.albums.blobs.physicalVideo)))
         s.status = Status(s)
         # 13.9: the server picks up changes made from the outside
         # (for example, after a client synchronisation)
@@ -44,19 +76,190 @@ class PhotoAlbum():
         # the background at start (the task is not started when there is
         # nothing to read)
         s.status.startMetaFillIfNeeded()
+        if startUi:
+            s.step('запускаю HTTP-сервер')
         s.ui = Ui(s) if startUi else None
+        if s.ui:
+            s.step('сервер: %s' % s.ui.httpServer.addr())
+        s.step('готово')
+
+    def step(s, text):
+        """Tells the console about the next start-up step.
+
+        Args:
+            text (str): what is being done now (Russian, for the user).
+        """
+        if s._progress is not None:
+            s._progress(text)
+
+    def albumsDirHint(s, storageDir):
+        """The folder of the albums of a storage directory.
+
+        Args:
+            storageDir (str): the storage directory from the config.
+        Returns:
+            str: the path of the albums directory.
+        """
+        return os.path.join(str(storageDir), 'albums')
+
+    # ----- console helpers (27.x: the repository from the python
+    # console, see project_architecture.txt) -----
+
+    def album(s, path):
+        """An album by its slug path or by its display path.
+
+        Args:
+            path (str): "bunkery/granit" or "Бункеры / Гранит".
+        Returns:
+            Album: the album of the storage.
+        Raises:
+            FolderNotFound: the album is not in the storage.
+        """
+        return s.albums.byName(path)
+
+    def createAlbum(s, name, parentPath='', description='', tags=None,
+                    createdBy=None):
+        """Creates an album (or a subalbum) in the storage.
+
+        Args:
+            name (str): the display name of the new album.
+            parentPath (str): the album to create inside ('' is the root).
+            description (str): what is inside the album.
+            tags (list or None): the tags of the album.
+            createdBy (int or None): the id of the user of the record.
+        Returns:
+            Album: the new album.
+        """
+        return s.albums.createAlbum(parentPath, name, description, tags,
+                                     createdBy=createdBy)
+
+    def upload(s, albumPath, filePath, name=None, createdBy=None):
+        """Uploads a local file into an album (a photo or a video).
+
+        Args:
+            albumPath (str): the album ("bunkery/granit").
+            filePath (str): the path of the local file.
+            name (str or None): the link name; the file name by default.
+            createdBy (int or None): the id of the user of the record.
+        Returns:
+            Link: the new link of the album.
+        """
+        return s.albums.byName(albumPath).addPhoto(filePath, name=name,
+                                                   createdBy=createdBy)
+
+    def user(s, name):
+        """A user by name, login or id (for console scripts).
+
+        Args:
+            name (str or int): the name, login or id of the user.
+        Returns:
+            UsersUser: the user object.
+        """
+        return s.users.byName(name)
+
+    def actualize(s, meta=True, background=False, timeout=None):
+        """Runs the actualization of the storage.
+
+        Args:
+            meta (bool): read exif/video metadata of the blobs too.
+            background (bool): run it as the background task of Status
+                instead of waiting for it right here.
+            timeout (int or None): how long to wait for the task.
+        Returns:
+            list: the warnings of the actualization (AlbumsWarning
+                objects), empty when everything was in place, or the
+                state of the task in the background mode.
+        """
+        if background:
+            s.status.startActualize()
+            return s.status.wait(timeout)
+        return s.albums.actualize(meta=meta)
+
+    def sync(s, timeout=None, background=False):
+        """Runs the synchronisation with the paired server (Sync, 10.x).
+
+        Args:
+            timeout (int or None): how long to wait for the task.
+            background (bool): run it as the background task of Status.
+        Returns:
+            dict: the sync
+        """
+        if background:
+            s.status.startSync()
+            return s.status.wait(timeout)
+        return Sync(s).run()
+
+    def integrity(s, background=False, timeout=None):
+        """Checks every blob of the storage (sha256 and sizes, 22.3.3).
+
+        Args:
+            background (bool): run it as the background task of Status.
+            timeout (int or None): how long to wait for the task.
+        Returns:
+            dict: the integrity
+        """
+        if background:
+            s.status.startIntegrity()
+            return s.status.wait(timeout)
+        return s.albums.checkIntegrity()
+
+    def stopTasks(s, timeout=15):
+        """Stops the background task (metadata fill or another one).
+
+        Args:
+            timeout (int): how long to wait for the task to stop.
+        Returns:
+            dict: the stop tasks
+        """
+        s.status.stopBackground(timeout=timeout)
+        return s.status.state()
+
+    def search(s, query, limit=50):
+        """Finds albums and media of the whole storage by a text.
+
+        Args:
+            query (str): what to look for (a name, a tag, a description).
+            limit (int): how many rows of each kind to return.
+        Returns:
+            dict: folders, photos, videos and their totals.
+        """
+        return s.albums.search(query, limit=limit)
+
+    def warnings(s):
+        """The warnings of the last actualization (bad files and links).
+
+        Returns:
+            list: AlbumsWarning objects with the paths they are about.
+        """
+        return list(s.albums.warnings)
+
+    def statusInfo(s):
+        """The current state of the tasks of the application.
+
+        Returns:
+            dict: the same answer as the /api/status route.
+        """
+        return s.status.state()
+
+    def summary(s):
+        """The summary of the storage (folders, media, disk, warnings).
+
+        Returns:
+            dict: the same answer as the status page.
+        """
+        return s.albums.summary()
+
+    def name(s):
+        return s._name
 
 
     def __repr__(s):
-        text = "PhotoAlbum\n"
-        text += "  users: %d\n" % len(s.users.list)
-        text += "  folders: %d\n" % len(s.albums.folders)
-        text += "  blobs: %d\n" % len(s.albums.blobs.physical)
-        return text
+        return "%s:%s" % (type(s).__name__, s.name())
 
 
     def destroy(s):
-        print("destroy\n")
+        """Stops the background tasks and the HTTP server of the app.
+        """
         if getattr(s, 'externalChanges', None):
             s.externalChanges.stop()
         if s.ui:

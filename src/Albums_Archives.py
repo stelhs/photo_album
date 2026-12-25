@@ -12,48 +12,105 @@ from common import *
 from Task import Task
 
 
-class Archives():
+class AlbumsArchives():
     # Manager of export archives (section 14 of todo3). Every archive is
     # packed by its own Task into archivesDir as <id>.zip, its state and
     # progress are kept in <id>.json next to it.
+    """The archives service of the storage (Albums.Archives, 14.x).
+
+    Creates archives of album folders (photos or videos, with or
+    without subfolders) in the background, keeps their state files in
+    archives/, enforces the limits (size, count per user, lifetime)
+    and removes expired archives, including the archives made by a
+    public share link.
+    """
     ID_RE = re.compile(r'^[0-9a-f]{32}$')
     KIND_NAMES = {'photos': 'фото', 'videos': 'видео'}
     ERROR_TTL = 600
 
-    def __init__(s, pa):
-        s.pa = pa
-        s.conf = pa.conf
-        s.log = pa.log
+    def __init__(s, albums):
+        """Creates the archives service of the storage.
+
+        Args:
+            albums (Albums): the albums collection that owns the service
+                (it gives the config, the log and the albums directory).
+        Returns:
+            AlbumsArchives: the new archives service.
+        """
+        s._name = 'archives'
+        s.albums = albums
+        s.pa = albums.pa
+        s.conf = albums.conf
+        s.log = albums.log
         s.lock = threading.RLock()
         s.cleanerTask = None
         s.cleanExpired()
         s.startCleaner()
 
+    def name(s):
+        return s._name
+
     # ----- paths and settings -----
 
     def dirPath(s):
-        return s.pa.albums.archivesDirPath()
+        """Returns the dir path.
+        Returns:
+            str: the dir path
+        """
+        return s.albums.archivesDirPath()
 
     def metaPath(s, id):
+        """Returns the meta path.
+
+        Args:
+            id (str): the identifier of the object
+        Returns:
+            str: the meta path
+        """
         return "%s/%s.json" % (s.dirPath(), id)
 
     def zipPath(s, id):
+        """Returns the zip path.
+
+        Args:
+            id (str): the identifier of the object
+        Returns:
+            str: the zip path
+        """
         return "%s/%s.zip" % (s.dirPath(), id)
 
     def lifetime(s):
+        """Returns the lifetime.
+        Returns:
+            int: the lifetime
+        """
         return confInt(s.conf.photoalbum, 'archiveLifetime', 86400)
 
     def perUserLimit(s):
+        """Returns the per user limit.
+        Returns:
+            int: the per user limit
+        """
         return confInt(s.conf.photoalbum, 'maxArchivesPerUser', 2)
 
     def shareMaxSize(s):
+        """Shares the max size.
+        Returns:
+            int: the share max size
+        """
         return confInt(s.conf.photoalbum, 'shareArchiveMaxSize',
                        1073741824)
 
     def shareLimit(s):
+        """Shares the limit.
+        Returns:
+            int: the share limit
+        """
         return confInt(s.conf.photoalbum, 'shareArchivesLimit', 3)
 
     def startCleaner(s):
+        """Starts the cleaner.
+        """
         if s.cleanerTask is not None:
             return
         def clean():
@@ -70,6 +127,13 @@ class Archives():
     # ----- state files -----
 
     def _readMeta(s, id):
+        """Reads the meta.
+
+        Args:
+            id (str): the identifier of the object
+        Returns:
+            dict or None: the read meta
+        """
         path = s.metaPath(id)
         if not os.path.isfile(path):
             return None
@@ -82,6 +146,12 @@ class Archives():
         return data
 
     def _writeMeta(s, id, state):
+        """Writes the meta.
+
+        Args:
+            id (str): the identifier of the object
+            state (dict): a plain dictionary with the stored state
+        """
         with s.lock:
             try:
                 os.makedirs(s.dirPath(), exist_ok=True)
@@ -91,6 +161,10 @@ class Archives():
                 s.log.err("can't write archive state %s: %s" % (id, e))
 
     def _listIds(s):
+        """Lists the ids.
+        Returns:
+            list: the list ids
+        """
         try:
             names = os.listdir(s.dirPath())
         except OSError:
@@ -100,11 +174,18 @@ class Archives():
             if not name.endswith('.json'):
                 continue
             id = name[:-5]
-            if Archives.ID_RE.match(id):
+            if AlbumsArchives.ID_RE.match(id):
                 ids.append(id)
         return ids
 
     def _publicState(s, state):
+        """Returns the public state.
+
+        Args:
+            state (dict): a plain dictionary with the stored state
+        Returns:
+            dict: the public state
+        """
         row = dict(state)
         id = row.get('id')
         if row.get('source') == 'share' and row.get('shareToken'):
@@ -120,6 +201,14 @@ class Archives():
         return row
 
     def list(s, access=None):
+        """Lists the object.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+        Returns:
+            list: the rows of the archives, newest first
+        """
         # 13.3.1: all archives of the server, newest first
         s.cleanExpired()
         rows = []
@@ -149,8 +238,15 @@ class Archives():
         return rows
 
     def get(s, id):
+        """Returns the object.
+
+        Args:
+            id (str): the identifier of the object
+        Returns:
+            dict: the stored state of the archive
+        """
         id = str(id or '')
-        if not Archives.ID_RE.match(id):
+        if not AlbumsArchives.ID_RE.match(id):
             raise ArchiveNotFound("archive is not found",
                                   code='archiveNotFound')
         state = s._readMeta(id)
@@ -159,7 +255,40 @@ class Archives():
                                   code='archiveNotFound')
         return state
 
+    def row(s, id):
+        """The public row of one archive (with the download url).
+
+        Args:
+            id (str): the id of the archive.
+        Returns:
+            dict: the stored state plus 'downloadUrl' and 'expiresIn'.
+        Raises:
+            ArchiveNotFound: there is no archive with that id.
+        """
+        return s._publicState(s.get(id))
+
+    def byName(s, id):
+        """An archive by its id (27.x: the console form of get()).
+
+        Args:
+            id (str): the archive id.
+        Returns:
+            dict: the stored state of the archive (the answer of get).
+        Raises:
+            ArchiveNotFound: there is no archive with that id.
+        """
+        return s.get(id)
+
     def getForShare(s, token, id):
+        """Returns the for share.
+
+        Args:
+            token (str or None): the share token (32 hex digits), None when the
+                                 album is not shared
+            id (str): the identifier of the object
+        Returns:
+            dict: the for share
+        """
         state = s.get(id)
         if state.get('shareToken') != token:
             raise ArchiveNotFound("archive is not found",
@@ -169,23 +298,48 @@ class Archives():
     # ----- creating -----
 
     def archiveName(s, rootName, kind):
+        """Returns the archive name.
+
+        Args:
+            rootName (str): the name of the archive root folder
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str: the archive name
+        """
         date = datetime.datetime.now().strftime('%Y%m%d')
         suffix = 'videos' if kind == 'videos' else 'photos'
         return "%s-%s-%s.zip" % (rootName or 'photo_album', suffix, date)
 
     def create(s, kind, path='', subfolders=True, user=None, access=None,
                source='user', shareToken=None, relPath=''):
+        """Creates the object.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+            subfolders (bool): True to include the subalbums of the album
+            user (UsersUser): the user of the request
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+            source (str): where the request came from: "user" or "share"
+            shareToken (str or None): the share token of the public link, None
+                                      when it is not shared
+            relPath (str): the slug path relative to the album directory
+        Returns:
+            dict: the state of the new archive (id, state, name, progress)
+        """
         # 14.6.2: creates the state and starts a Task, returns the state
         if kind not in ('photos', 'videos'):
             raise ArchiveError("invalid archive kind: %s" % kind,
                                code='badRequest')
-        albums = s.pa.albums
+        albums = s.albums
         mediaKind = 'video' if kind == 'videos' else 'photo'
         if source == 'share':
             tree = albums.shareMediaTree(shareToken, mediaKind, relPath,
                                          subfolders)
             subfolders = bool(subfolders and
-                              albums.folderByShareToken(
+                              albums.albumByShareToken(
                                   shareToken).shareSubfolders())
             access = None
         else:
@@ -197,7 +351,7 @@ class Archives():
                 totalFiles += 1
                 totalBytes += file['size']
         if source == 'share' and totalBytes > s.shareMaxSize():
-            raise Archives.TooLarge(
+            raise AlbumsArchives.TooLarge(
                 "share archive max size is %s (need %s)" % (
                     humanSize(s.shareMaxSize()), humanSize(totalBytes)))
         blobs = albums.blobs
@@ -269,6 +423,14 @@ class Archives():
         return s._publicState(state)
 
     def _checkLimits(s, user, source, shareToken):
+        """Checks the limits.
+
+        Args:
+            user (UsersUser): the user of the request
+            source (str): where the request came from: "user" or "share"
+            shareToken (str or None): the share token of the public link, None
+                                      when it is not shared
+        """
         # 14.6.1.3 / 20.5.4
         rows = []
         for id in s._listIds():
@@ -306,12 +468,27 @@ class Archives():
     # ----- building -----
 
     def _zipDirName(s, rootName, rel):
+        """Returns the zip dir name.
+
+        Args:
+            rootName (str): the name of the archive root folder
+            rel (str): the path relative to the album directory
+        Returns:
+            str: the zip dir name
+        """
         rel = s._safeRel(rel)
         if not rel:
             return rootName
         return "%s/%s" % (rootName, rel)
 
     def _safeRel(s, rel):
+        """Returns the safe rel.
+
+        Args:
+            rel (str): the path relative to the album directory
+        Returns:
+            str: the safe rel
+        """
         parts = []
         for part in str(rel or '').split('/'):
             part = s._safeName(part)
@@ -321,6 +498,14 @@ class Archives():
 
     @staticmethod
     def _safeName(name):
+        """Returns the safe name.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+        Returns:
+            str: the safe name
+        """
         name = str(name or '')
         name = name.replace('/', '_').replace('\\', '_')
         name = ''.join(ch for ch in name
@@ -331,6 +516,16 @@ class Archives():
         return name[:200]
 
     def _progress(s, id, state, done, bytesTotal, filesDone, skipped):
+        """Returns the progress.
+
+        Args:
+            id (str): the identifier of the object
+            state (dict): a plain dictionary with the stored state
+            done (int): how many items are already done
+            bytesTotal (int): the total size of the files to pack in bytes
+            filesDone (int): how many files are already packed
+            skipped (int): how many files were skipped
+        """
         state['bytesDone'] = done
         state['current'] = filesDone
         if bytesTotal:
@@ -340,6 +535,13 @@ class Archives():
         s._writeMeta(id, state)
 
     def _build(s, id, tree, kind):
+        """Builds the object.
+
+        Args:
+            id (str): the identifier of the object
+            tree (dict): the media tree: directories and files to pack
+            kind (str): the kind of media: "photo", "video" or None for both
+        """
         state = s._readMeta(id) or {'id': id}
         tmpPath = "%s.tmp" % s.zipPath(id)
         zf = None
@@ -450,6 +652,11 @@ class Archives():
 
     @staticmethod
     def _closeZip(zf):
+        """Closes the zip.
+
+        Args:
+            zf (zipfile.ZipFile): the open ZIP file to write the entries to
+        """
         if zf is None:
             return
         try:
@@ -459,6 +666,12 @@ class Archives():
 
     @staticmethod
     def _removeFile(path):
+        """Removes the file.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        """
         try:
             if path and os.path.isfile(path):
                 os.remove(path)
@@ -468,13 +681,25 @@ class Archives():
     # ----- deleting and cancelling -----
 
     def removeFile(s, id):
-        if not id or not Archives.ID_RE.match(str(id)):
+        """Removes the file.
+
+        Args:
+            id (str): the identifier of the object
+        """
+        if not id or not AlbumsArchives.ID_RE.match(str(id)):
             return
         s._removeFile(s.zipPath(id))
         s._removeFile("%s.tmp" % s.zipPath(id))
         s._removeFile(s.metaPath(id))
 
     def _checkAccess(s, state, user, isAdmin):
+        """Checks the access.
+
+        Args:
+            state (dict): a plain dictionary with the stored state
+            user (UsersUser): the user of the request
+            isAdmin (bool): True when the caller is an administrator
+        """
         userId = user.id() if user else None
         if isAdmin:
             return
@@ -483,6 +708,15 @@ class Archives():
         raise ArchiveError("access to the archive is denied", code='accessDenied')
 
     def delete(s, id, user=None, isAdmin=False):
+        """Deletes the object.
+
+        Args:
+            id (str): the identifier of the object
+            user (UsersUser): the user of the request
+            isAdmin (bool): True when the caller is an administrator
+        Returns:
+            dict: the delete
+        """
         state = s.get(id)
         s._checkAccess(state, user, isAdmin)
         if state.get('state') == 'building':
@@ -491,6 +725,15 @@ class Archives():
         return state
 
     def cancel(s, id, user=None, isAdmin=False):
+        """Returns the cancel.
+
+        Args:
+            id (str): the identifier of the object
+            user (UsersUser): the user of the request
+            isAdmin (bool): True when the caller is an administrator
+        Returns:
+            bool: True or False: the answer of the check "cancel"
+        """
         state = s.get(id)
         s._checkAccess(state, user, isAdmin)
         if state.get('state') != 'building':
@@ -501,6 +744,10 @@ class Archives():
         return state
 
     def cleanExpired(s):
+        """Cleans the expired.
+        Returns:
+            int: the clean expired
+        """
         # 14.8.2: expired archives and old errors are removed
         removed = []
         for id in s._listIds():
@@ -516,7 +763,7 @@ class Archives():
                     removed.append(id)
             elif st in ('error', 'cancelled'):
                 finished = state.get('finished') or state.get('created') or 0
-                if now() - finished > Archives.ERROR_TTL:
+                if now() - finished > AlbumsArchives.ERROR_TTL:
                     s.removeFile(id)
                     removed.append(id)
             elif st == 'building':
@@ -536,13 +783,21 @@ class Archives():
             if not name.endswith('.zip'):
                 continue
             id = name[:-4]
-            if not Archives.ID_RE.match(id):
+            if not AlbumsArchives.ID_RE.match(id):
                 continue
             if not os.path.isfile(s.metaPath(id)):
                 s._removeFile("%s/%s" % (s.dirPath(), name))
         return removed
 
     def removeByShareToken(s, token):
+        """Removes the by share token.
+
+        Args:
+            token (str or None): the share token (32 hex digits), None when the
+                                 album is not shared
+        Returns:
+            int: the remove by share token
+        """
         # 20.5.5: closing the share removes its archives
         token = str(token or '')
         if not token:
@@ -563,6 +818,15 @@ class Archives():
         return removed
 
     def activeBuilding(s, shareToken=None, userId=None):
+        """Returns the active building.
+
+        Args:
+            shareToken (str or None): the share token of the public link, None
+                                      when it is not shared
+            userId (int or None): the id of the user
+        Returns:
+            list: the active building
+        """
         rows = []
         for id in s._listIds():
             state = s._readMeta(id)
@@ -574,3 +838,8 @@ class Archives():
             elif userId is not None and state.get('userId') == userId:
                 rows.append(state)
         return rows
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())

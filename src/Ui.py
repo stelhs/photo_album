@@ -4,7 +4,21 @@ from Exceptions import *
 
 
 class Ui():
+    """The HTTP front of the application (19.x, 24.x).
+
+    Creates the HTTP server of the project, fills the shared templates
+    and static files, registers the API handlers (UiHttpHandlers) and
+    the public share handlers (UiShareHandlers); keeps the security
+    counters of the status page and the login throttling.
+    """
     def __init__(s, pa):
+        """Creates the object.
+
+        Args:
+            pa (PhotoAlbum): the application object: config, log, users,
+                             albums, status and the UI
+        """
+        s._name = 'ui'
         s.pa = pa
         s.conf = pa.conf
         s.log = Syslog("Ui")
@@ -35,8 +49,17 @@ class Ui():
         elif secure in ('0', 'false', 'no', 'off'):
             HttpServer.secureCookies = False
 
+    def name(s):
+        return s._name
+
 
     def securityEvent(s, kind, detail=''):
+        """Returns the security event.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+            detail (dict): the extra fields of the record
+        """
         # 21.6.1: security events are written to audit and shown in
         # the status page
         handlers = getattr(s, 'httpHandlers', None)
@@ -51,9 +74,7 @@ class Ui():
 
 
     def __repr__(s):
-        text = "Ui\n"
-        text += "\t%s\n" % s.httpServer
-        return text
+        return "%s:%s" % (type(s).__name__, s.name())
 
 
 from Ui_HttpHandlers import UiHttpHandlers

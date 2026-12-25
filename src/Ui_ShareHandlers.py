@@ -10,9 +10,23 @@ class UiShareHandlers():
     # granted by unguessable shareToken of folder metadata.json. Share
     # link shows the shared folder and its subfolders (see 20.3-20.5).
     # Every wrong token is answered with a growing delay (21.6.2).
+    """The public routes of a share link (/s/... and /api/share/..., 16.x, 20.x).
+
+    The HTTP controller of the public pages: opens the page of a
+    shared folder, answers its content, the media files, the posters
+    and the archives made by the link, without any login; everything
+    is limited by the share token and the visibility rules of the
+    shared root.
+    """
     MAX_DELAY = 2.0
 
     def __init__(s, ui):
+        """Creates the object.
+
+        Args:
+            ui (Ui): the HTTP layer: the server and the handlers
+        """
+        s._name = 'shareHandlers'
         s.ui = ui
         s.pa = ui.pa
         s.albums = s.pa.albums
@@ -47,12 +61,23 @@ class UiShareHandlers():
             "DELETE", "/api/share/{shareToken}/archive/{id}",
             s.archiveDelete)
 
+    def name(s):
+        return s._name
+
 
     def handlers(s):
         return s.ui.httpHandlers
 
 
     def remoteIp(s, conn):
+        """Returns the remote ip.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            str: the remote ip
+        """
         try:
             addr = conn.remoteAddr()
         except Exception:
@@ -63,6 +88,16 @@ class UiShareHandlers():
 
 
     def noteFail(s, conn, token):
+        """Returns the note fail.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+            token (str or None): the share token (32 hex digits), None when the
+                                 album is not shared
+        Returns:
+            int: the note fail
+        """
         # 21.6.2: the answer to an invalid token is delayed, the delay
         # grows with the number of failures from the same IP
         ip = s.remoteIp(conn)
@@ -86,6 +121,17 @@ class UiShareHandlers():
 
 
     def sharePage(s, args, conn):
+        """Shares the page.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            HttpServer.FileResponse: the share page
+        """
         token = str(args.get('shareToken', ''))
         try:
             s.folderByToken(token, conn)
@@ -102,13 +148,23 @@ class UiShareHandlers():
 
 
     def folderByToken(s, token, conn=None):
+        """Returns the folder by token.
+
+        Args:
+            token (str or None): the share token (32 hex digits), None when the
+                                 album is not shared
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            Album: the folder by token
+        """
         token = str(token or '')
         if not token or len(token) > 128:
             if conn is not None:
                 s.noteFail(conn, token)
             raise HttpHandlerError("folder is not found", "notFound")
         try:
-            return s.albums.folderByShareToken(token)
+            return s.albums.albumByShareToken(token)
         except FolderNotFound as e:
             if conn is not None:
                 s.noteFail(conn, token)
@@ -117,16 +173,37 @@ class UiShareHandlers():
 
 
     def folder(s, args, conn):
+        """Returns the folder.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the folder
+        """
         root = s.folderByToken(args['shareToken'], conn)
         try:
             relPath = s.albums.normalizePath(args.get('path', ''))
-            data = s.albums.publicFolderDict(root, relPath)
+            data = s.albums.publicAlbumDict(root, relPath)
         except FolderNotFound:
             raise HttpHandlerError("folder is not found", "notFound")
         return {'folder': data}
 
 
     def photoVisibleInShare(s, root, folder, hash):
+        """Returns the photo visible in share.
+
+        Args:
+            root (Album): the root album of the walk
+            folder (Album): the album (one directory of storage/albums)
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            bool: True or False: the answer of the check "photo visible in
+                  share"
+        """
         for linkName, blobName in folder.links.items():
             if blobName.split('.')[0] != hash:
                 continue
@@ -136,6 +213,15 @@ class UiShareHandlers():
 
 
     def mediaAllowed(s, root, hash, relPath=''):
+        """Returns the media allowed.
+
+        Args:
+            root (Album): the root album of the walk
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            relPath (str): the slug path relative to the album directory
+        Returns:
+            bool: True or False: the answer of the check "media allowed"
+        """
         # 20.4.4: only what is visible by the link: the shared folder
         # subtree, its privacy rules, no foreign media, no superPrivate
         relPath = s.albums.normalizePath(relPath)
@@ -144,13 +230,13 @@ class UiShareHandlers():
             fullPath = ("%s/%s" % (rootPath, relPath) if rootPath
                         else relPath)
             with s.albums.lock:
-                target = s.albums.folders.get(fullPath)
+                target = s.albums.albums.get(fullPath)
             if target is None:
                 return False
             candidates = [target]
         else:
             with s.albums.lock:
-                allFolders = list(s.albums.folders.values())
+                allFolders = list(s.albums.albums.values())
             candidates = []
             for folder in allFolders:
                 if folder.path() == rootPath:
@@ -162,7 +248,7 @@ class UiShareHandlers():
                 if folder.path().startswith(rootPath + '/'):
                     candidates.append(folder)
         for folder in candidates:
-            if not s.albums.shareFolderVisible(root, folder):
+            if not s.albums.shareAlbumVisible(root, folder):
                 continue
             if s.photoVisibleInShare(root, folder, hash):
                 return True
@@ -170,6 +256,17 @@ class UiShareHandlers():
 
 
     def media(s, args, conn):
+        """Returns the media.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            HttpServer.FileResponse: the media
+        """
         root = s.folderByToken(args['shareToken'], conn)
         hash = str(args.get('hash', ''))
         if not AlbumsBlobs.HASH_RE.match(hash):
@@ -181,6 +278,17 @@ class UiShareHandlers():
 
 
     def poster(s, args, conn):
+        """Returns the poster.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            HttpServer.FileResponse: the poster
+        """
         root = s.folderByToken(args['shareToken'], conn)
         hash = str(args.get('hash', ''))
         if not AlbumsBlobs.HASH_RE.match(hash):
@@ -204,6 +312,17 @@ class UiShareHandlers():
 
 
     def archiveCreate(s, args, conn):
+        """Returns the archive create.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the archive create
+        """
         # 20.5: an archive made from what the link shows
         root = s.folderByToken(args['shareToken'], conn)
         data = {}
@@ -243,6 +362,17 @@ class UiShareHandlers():
 
 
     def archiveState(s, args, conn):
+        """Returns the archive state.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the archive state
+        """
         # 20.5.3: the list of archives is not shown, only the state of
         # the archive created by this link
         root = s.folderByToken(args['shareToken'], conn)
@@ -262,6 +392,17 @@ class UiShareHandlers():
 
 
     def archiveDelete(s, args, conn):
+        """Returns the archive delete.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the archive delete
+        """
         # 20.5.3: cancelling a build or deleting a ready share archive
         root = s.folderByToken(args['shareToken'], conn)
         id = str(args.get('id', ''))
@@ -277,6 +418,17 @@ class UiShareHandlers():
 
 
     def archiveDownload(s, args, conn):
+        """Returns the archive download.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            HttpServer.FileResponse: the archive download
+        """
         # 20.5.3: only the archive of this very link can be downloaded
         root = s.folderByToken(args['shareToken'], conn)
         id = str(args.get('id', ''))
@@ -293,3 +445,8 @@ class UiShareHandlers():
         return FileResponse(path, 'application/zip',
                             downloadName=(state.get('fileName') or
                                           state.get('name')))
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())

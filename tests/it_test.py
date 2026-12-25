@@ -471,7 +471,7 @@ st, hdrs, data = anon.req('GET', '/api/share/%s/../../etc/passwd' % token)
 check('share traversal rejected', st in (400, 403, 404), (st, data[:100]))
 # 20.3: expired link: the page opens (HTML), the API answers
 # with the reason, and the folder offers "Share" again
-shareFolder = pa.albums.folderByPath('alb1')
+shareFolder = pa.albums.albumByPath('alb1')
 shareFolder.setShareExpired(int(time.time()) - 10)
 shareFolder.saveMeta()
 st, out = anon.json('GET', '/api/share/%s' % token)

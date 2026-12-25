@@ -9,6 +9,14 @@ import threading
 import subprocess
 from Exceptions import *
 from common import *
+from BlobHash import BlobHash
+from BlobName import BlobName
+from Tags import Tags
+from PrivacyLevel import PrivacyLevel
+from Meta import Meta
+from Blob import Blob
+from Photo import Photo
+from Video import Video
 
 
 class AlbumsBlobs():
@@ -16,6 +24,15 @@ class AlbumsBlobs():
     # videos in blob_video/ (see 4 of todo3). Blob file name is sha256 of
     # the content plus the extension determined by the content type.
     # Metadata is stored next to the blob in <hash>.json.
+    """The collection of the media blobs of the storage (Blobs, 27.x).
+
+    Owns the flat blob storage: blob_photo/ for photos, blob_video/ for
+    videos, <hash>.json metadata next to every blob, thumbnails and
+    posters in .cache/. Scans the files, imports media (bytes, stream,
+    file), keeps the metadata cache, checks quotas and free space,
+    verifies and quarantines broken blobs, removes orphans. Gives out
+    the blob objects (byName, byHash, all): Photo or Video.
+    """
     MIME_EXT = {'image/jpeg': 'jpg',
                 'image/png': 'png',
                 'image/gif': 'gif',
@@ -59,6 +76,12 @@ class AlbumsBlobs():
     MAX_META_WARNINGS = 20
 
     def __init__(s, albums):
+        """Creates the object.
+
+        Args:
+            albums (Albums): the collection of all albums of the storage
+        """
+        s._name = 'blobs'
         s.albums = albums
         s.pa = albums.pa
         s.conf = albums.conf
@@ -76,39 +99,104 @@ class AlbumsBlobs():
         s._metaResult = {}
         s._metaGen = 0
 
+    def name(s):
+        return s._name
+
     # ----- paths -----
 
     def dirPath(s, kind='photo'):
+        """Returns the dir path.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str: the dir path
+        """
         return s.albums.blobDirPath(kind)
 
     def conflictsDirPath(s):
+        """Returns the conflicts dir path.
+        Returns:
+            str: the conflicts dir path
+        """
         return s.albums.conflictsDirPath()
 
     def thumbsDirPath(s):
+        """Returns the thumbs dir path.
+        Returns:
+            str: the thumbs dir path
+        """
         return s.albums.thumbsDirPath()
 
     def postersDirPath(s):
+        """Returns the posters dir path.
+        Returns:
+            str: the posters dir path
+        """
         return s.albums.postersDirPath()
 
     def tmpDirPath(s):
+        """Returns the tmp dir path.
+        Returns:
+            str: the tmp dir path
+        """
         return s.albums.tmpDirPath()
 
     def blobPath(s, blobName, kind=None):
+        """Returns the blob path.
+
+        Args:
+            blobName (str): the blob name.
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str: the blob path
+        """
         if kind is None:
             kind = AlbumsBlobs.kindOfBlob(blobName)
         return "%s/%s" % (s.dirPath(kind), blobName)
 
     def metaPath(s, hash, kind=None):
+        """Returns the meta path.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str: the meta path
+        """
         return "%s/%s.json" % (s.dirPath(kind or 'photo'), hash)
 
     def thumbPath(s, hash):
+        """Returns the thumb path.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            str: the thumb path
+        """
         return "%s/%s.jpg" % (s.thumbsDirPath(), hash)
 
     def posterPath(s, hash):
+        """Returns the poster path.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            str: the poster path
+        """
         return "%s/%s.jpg" % (s.postersDirPath(), hash)
 
     @staticmethod
     def writeJson(path, data, sync=True):
+        """Writes the json.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            sync (bool): True to write the file to the disk at once (fsync)
+        """
         content = json.dumps(data, indent=4, ensure_ascii=False)
         if sync:
             filePutAtomic(path, content)
@@ -131,6 +219,8 @@ class AlbumsBlobs():
             raise FileError("writeJson(%s) error: %s" % (path, e)) from e
 
     def metaCacheClear(s):
+        """Returns the meta cache clear.
+        """
         # 21.11: drops the metadata cache and starts a new generation.
         # Every write of a <hash>.json, the orphans cleanup and the
         # actualization call it, so a cached answer is never stale
@@ -140,6 +230,16 @@ class AlbumsBlobs():
             s._metaGen += 1
 
     def metaJson(s, hash, kind, renameBroken=True):
+        """Returns the meta json.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+            renameBroken (bool): True to move a broken file aside and tell the
+                                 log
+        Returns:
+            str: the meta json
+        """
         # 21.11: blob metadata is asked for on every request (privacy of
         # a link, covers, sizes, the status page). On a 19 GB storage on
         # NFS that is thousands of small file reads per click, so the
@@ -158,6 +258,16 @@ class AlbumsBlobs():
         return data
 
     def _readJsonFile(s, path, renameBroken=True):
+        """Reads the json file.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+            renameBroken (bool): True to move a broken file aside and tell the
+                                 log
+        Returns:
+            str: the read json file
+        """
         if not os.path.isfile(path):
             return None
         try:
@@ -175,6 +285,14 @@ class AlbumsBlobs():
 
     @staticmethod
     def kindForMime(mime):
+        """Returns the kind for mime.
+
+        Args:
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+        Returns:
+            str: the kind for mime
+        """
         mime = str(mime or '').lower()
         if mime.startswith('image/'):
             return 'photo'
@@ -184,6 +302,13 @@ class AlbumsBlobs():
 
     @staticmethod
     def kindOfBlob(blobName):
+        """Returns the kind of blob.
+
+        Args:
+            blobName (str): the blob name.
+        Returns:
+            str: the kind of blob
+        """
         # 21.11: called for every link of every folder; no path helpers
         # here, only the extension after the last dot
         name = str(blobName or '').lower()
@@ -194,6 +319,13 @@ class AlbumsBlobs():
 
     @staticmethod
     def kindForExt(ext):
+        """Returns the kind for ext.
+
+        Args:
+            ext (str): the file extension in lower case ("jpg", "png")
+        Returns:
+            str: the kind for ext
+        """
         ext = str(ext or '').lower()
         if ext in AlbumsBlobs.VIDEO_EXTS:
             return 'video'
@@ -202,22 +334,46 @@ class AlbumsBlobs():
         return None
 
     def physicalFor(s, kind='photo'):
+        """Returns the physical for.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            dict: the physical for
+        """
         if kind == 'video':
             return s.physicalVideo
         return s.physical
 
     def _setPhysical(s, kind, physical):
+        """Sets the physical.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+            physical (dict): the map hash -> blob file name on the disk
+        """
         if kind == 'video':
             s.physicalVideo = physical
         else:
             s.physical = physical
 
     def allPhysical(s):
+        """Returns the all physical.
+        Returns:
+            dict: the all physical
+        """
         result = dict(s.physical)
         result.update(s.physicalVideo)
         return result
 
     def scanPhysical(s, kind='photo'):
+        """Scans the physical.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            dict: the scan physical
+        """
         # Scan blob_photo/ or blob_video/ directory for physical blobs.
         with s.lock:
             physical = {}
@@ -243,12 +399,77 @@ class AlbumsBlobs():
             return dict(physical)
 
     def scanAllPhysical(s):
+        """Scans the all physical.
+        Returns:
+            dict: the scan all physical
+        """
         result = {}
         for kind in AlbumsBlobs.KINDS:
             result.update(s.scanPhysical(kind))
         return result
 
+    def byName(s, blobName):
+        """Returns the by name.
+
+        Args:
+            blobName (str): the blob name.
+        Returns:
+            str: the by name
+        """
+        # 27.x: the blob object of a file name ("<hash>.<ext>")
+        name = BlobName.parse(blobName)
+        if name is None:
+            raise BlobNameError("not a blob name: %s" % blobName)
+        if s.kindOfBlob(str(name)) == 'video':
+            return Video(s, name)
+        return Photo(s, name)
+
+    def byHash(s, hash, kind=None):
+        """Returns the by hash.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            BlobHash: the by hash
+        """
+        # 27.x: the blob object of a hash; Photo or Video by its kind
+        value = BlobHash.parse(hash)
+        if value is None:
+            raise BlobHashError("not a blob hash: %s" % hash)
+        blobName = s.blobNameByHash(hash, kind=kind)
+        if not blobName:
+            raise BlobNotFound("blob %s is not in the storage" % hash)
+        if kind == 'video' or s.kindOfBlob(blobName) == 'video':
+            return Video(s, blobName)
+        return Photo(s, blobName)
+
+    def all(s, kind=None):
+        """Returns the all.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            list: the all
+        """
+        # 27.x: every physical blob as an object (photo or video)
+        rows = []
+        for blobName in list(s.physicalFor(kind or 'photo').values()) \
+                if kind else (list(s.physical.values()) +
+                              list(s.physicalVideo.values())):
+            rows.append(s.byName(blobName))
+        rows.sort(key=lambda blob: str(blob.blobName()))
+        return rows
+
     def blobNameByHash(s, hash, kind=None):
+        """Returns the blob name by hash.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            BlobHash: the blob name by hash
+        """
         kinds = (kind,) if kind else AlbumsBlobs.KINDS
         for item in kinds:
             name = s.physicalFor(item).get(hash)
@@ -267,16 +488,39 @@ class AlbumsBlobs():
         return None
 
     def blobPathByHash(s, hash, kind=None):
+        """Returns the blob path by hash.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            BlobHash: the blob path by hash
+        """
         name = s.blobNameByHash(hash, kind=kind)
         if not name:
             return None
         return s.blobPath(name, kind=kind)
 
     def exists(s, hash, kind=None):
+        """Returns the exists.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            bool: True or False: the answer of the check "exists"
+        """
         return s.blobNameByHash(hash, kind=kind) is not None
 
     @staticmethod
     def sniffMime(body):
+        """Returns the sniff mime.
+
+        Args:
+            body (bytes): the whole content of the small file
+        Returns:
+            str: the sniff mime
+        """
         if not body:
             return None
         if body[:2] == b'\xff\xd8':
@@ -293,6 +537,13 @@ class AlbumsBlobs():
 
     @staticmethod
     def sniffVideoMime(body):
+        """Returns the sniff video mime.
+
+        Args:
+            body (bytes): the whole content of the small file
+        Returns:
+            str: the sniff video mime
+        """
         if not body:
             return None
         if len(body) >= 12 and body[4:8] == b'ftyp':
@@ -316,10 +567,27 @@ class AlbumsBlobs():
 
     @staticmethod
     def mimeByExt(ext):
+        """Returns the mime by ext.
+
+        Args:
+            ext (str): the file extension in lower case ("jpg", "png")
+        Returns:
+            str: the mime by ext
+        """
         return AlbumsBlobs.EXT_MIME.get(str(ext).lower(),
                                         'application/octet-stream')
 
     def kindForMedia(s, body, origName='', mime=''):
+        """Returns the kind for media.
+
+        Args:
+            body (bytes): the whole content of the small file
+            origName (str): the orig name.
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+        Returns:
+            str: the kind for media
+        """
         # Kind of a media file by content, then by name extension, then
         # by declared mime type (see 7.3).
         sniffed = AlbumsBlobs.sniffMime(body or b'')
@@ -332,6 +600,16 @@ class AlbumsBlobs():
         return AlbumsBlobs.kindForMime(mime)
 
     def extForBody(s, body, origName='', mime=''):
+        """Returns the ext for body.
+
+        Args:
+            body (bytes): the whole content of the small file
+            origName (str): the orig name.
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+        Returns:
+            str or None: the ext for body
+        """
         sniffed = AlbumsBlobs.sniffMime(body)
         if sniffed:
             return AlbumsBlobs.MIME_EXT[sniffed]
@@ -345,6 +623,15 @@ class AlbumsBlobs():
         return None
 
     def _sniffHead(s, path):
+        """Returns the sniff head.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            bytes: the first bytes of the file (or b"" when the file cannot be
+                   read)
+        """
         try:
             with open(path, 'rb') as f:
                 return f.read(512)
@@ -352,6 +639,14 @@ class AlbumsBlobs():
             return b''
 
     def isImageFile(s, path):
+        """Answers whether the object is image file.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            bool: True when the object is image file
+        """
         head = s._sniffHead(path)
         mime = AlbumsBlobs.sniffMime(head)
         if mime and mime.startswith('image/'):
@@ -362,6 +657,14 @@ class AlbumsBlobs():
         return ext in AlbumsBlobs.IMAGE_EXTS
 
     def isVideoFile(s, path):
+        """Answers whether the object is video file.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            bool: True when the object is video file
+        """
         head = s._sniffHead(path)
         mime = AlbumsBlobs.sniffMime(head)
         if mime and mime.startswith('video/'):
@@ -372,9 +675,25 @@ class AlbumsBlobs():
         return ext in AlbumsBlobs.VIDEO_EXTS
 
     def isMediaFile(s, path):
+        """Answers whether the object is media file.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            bool: True when the object is media file
+        """
         return s.isImageFile(path) or s.isVideoFile(path)
 
     def mediaKindOfFile(s, path):
+        """Returns the media kind of file.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            str: the media kind of file
+        """
         # Kind of a file on disk ('photo', 'video') or None
         head = s._sniffHead(path)
         kind = s.kindForMedia(head, path)
@@ -384,19 +703,26 @@ class AlbumsBlobs():
 
     @staticmethod
     def normalizeTags(tags):
-        if tags is None:
-            return []
-        if isinstance(tags, str):
-            tags = tags.replace(',', ' ').split()
-        result = []
-        for tag in tags:
-            tag = str(tag).strip()
-            if tag and tag not in result:
-                result.append(tag)
-        return result
+        """Returns the normalize tags.
+
+        Args:
+            tags (list or str): the tags (a list or a line with commas); None
+                                keeps the current ones
+        Returns:
+            list: the normalize tags
+        """
+        # 27.x: left for the old callers, the rules live in Tags
+        return Tags.normalize(tags)
 
     @staticmethod
     def defaultMeta(blobName=''):
+        """Returns the default meta.
+
+        Args:
+            blobName (str): the blob name.
+        Returns:
+            dict: the default meta
+        """
         ext = os.path.splitext(blobName)[1].lstrip('.')
         return {'origName': '',
                 'mime': AlbumsBlobs.mimeByExt(ext),
@@ -410,6 +736,13 @@ class AlbumsBlobs():
 
     @staticmethod
     def defaultVideoMeta(blobName=''):
+        """Returns the default video meta.
+
+        Args:
+            blobName (str): the blob name.
+        Returns:
+            dict: the default video meta
+        """
         meta = AlbumsBlobs.defaultMeta(blobName)
         meta['kind'] = 'video'
         meta['duration'] = None
@@ -421,6 +754,16 @@ class AlbumsBlobs():
         return meta
 
     def meta(s, hash, renameBroken=True, kind=None):
+        """Returns the meta.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            renameBroken (bool): True to move a broken file aside and tell the
+                                 log
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            dict: the meta
+        """
         # 21.11: the full answer is cached too: the status page and a
         # folder list ask for the metadata of every link (privacy,
         # covers, sizes) and building it from the defaults each time is
@@ -439,6 +782,16 @@ class AlbumsBlobs():
         return dict(result)
 
     def buildMeta(s, hash, renameBroken=True, kind=None):
+        """Builds the meta.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            renameBroken (bool): True to move a broken file aside and tell the
+                                 log
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            dict: the build meta
+        """
         if kind is None:
             kind = AlbumsBlobs.kindOfBlob(s.blobNameByHash(hash) or '')
         data = s.metaJson(hash, kind, renameBroken=renameBroken)
@@ -489,10 +842,44 @@ class AlbumsBlobs():
             result['kind'] = 'video'
         return result
 
+    def metaObject(s, hash, kind=None, renameBroken=True):
+        """Returns the meta object.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+            renameBroken (bool): True to move a broken file aside and tell the
+                                 log
+        Returns:
+            Meta: the meta object
+        """
+        # 27.x: the metadata of a blob as a Meta value object
+        return Meta(s.meta(hash, renameBroken=renameBroken, kind=kind))
+
     def hasMeta(s, hash, kind='photo'):
+        """Answers whether the object has meta.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            bool: True when the object has meta
+        """
         return os.path.isfile(s.metaPath(hash, kind))
 
     def saveMeta(s, hash, data, kind='photo', touch=True, sync=True):
+        """Saves the meta.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            kind (str): the kind of media: "photo", "video" or None for both
+            touch (bool): True to update the moment of the change
+            sync (bool): True to write the file to the disk at once (fsync)
+        Returns:
+            dict: the save meta
+        """
         # touch=False keeps "updated": it is the time of a user edit,
         # filling the metadata blocks (8.6) is not an edit
         data = dict(data)
@@ -506,6 +893,20 @@ class AlbumsBlobs():
 
     def ensureMeta(s, hash, blobName, origName='', mime='', body=None,
                    createdBy=None, kind=None):
+        """Ensures the meta.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            blobName (str): the blob name.
+            origName (str): the orig name.
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+            body (bytes): the whole content of the small file
+            createdBy (int or None): the id of the user of the record
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            dict: the ensure meta
+        """
         if kind is None:
             kind = AlbumsBlobs.kindOfBlob(blobName)
         if s.hasMeta(hash, kind):
@@ -549,6 +950,21 @@ class AlbumsBlobs():
 
     def updateMeta(s, hash, description=None, tags=None, origName=None,
                    privacy=None, kind=None):
+        """Updates the meta.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            description (str or None): the description text; None keeps the
+                                       current one
+            tags (list or str): the tags (a list or a line with commas); None
+                                keeps the current ones
+            origName (str): the orig name.
+            privacy (str or None): the privacy level: "public", "private" or
+                                   "superPrivate"; None keeps the current one
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            dict: the update meta
+        """
         with s.lock:
             if kind is None:
                 kind = AlbumsBlobs.kindOfBlob(s.blobNameByHash(hash) or '')
@@ -570,6 +986,10 @@ class AlbumsBlobs():
     # ----- space control (see 6 of todo3) -----
 
     def freeSpace(s):
+        """Returns the free space.
+        Returns:
+            int or None: the free space
+        """
         try:
             usage = shutil.disk_usage(s.albums.storageDir())
             return usage.free
@@ -581,19 +1001,38 @@ class AlbumsBlobs():
                 return None
 
     def diskTotal(s):
+        """Returns the disk total.
+        Returns:
+            int: the disk total
+        """
         try:
             return shutil.disk_usage(s.albums.storageDir()).total
         except OSError:
             return None
 
     def reserve(s):
+        """Returns the reserve.
+        Returns:
+            int: the reserve
+        """
         return confInt(s.conf.photoalbum, 'minFreeDiskSpace', 1000000000)
 
     def quotaLimit(s):
+        """Returns the quota limit.
+        Returns:
+            int: the quota limit
+        """
         return confInt(s.conf.photoalbum, 'videoStorageLimit',
                        21474836480)
 
     def kindUsed(s, kind='photo'):
+        """Returns the kind used.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            int: the kind used
+        """
         # Total size of the real blob files of the directory (6.1.1)
         directory = s.dirPath(kind)
         exts = (AlbumsBlobs.VIDEO_EXTS if kind == 'video'
@@ -616,21 +1055,43 @@ class AlbumsBlobs():
         return total
 
     def videoUsed(s):
+        """Returns the video used.
+        Returns:
+            int: the video used
+        """
         return s.kindUsed('video')
 
     def quotaLeft(s):
+        """Returns the quota left.
+        Returns:
+            int: the quota left
+        """
         limit = s.quotaLimit()
         if not limit:
             return None
         return max(limit - s.videoUsed(), 0)
 
     def maxSizeFor(s, kind='photo'):
+        """Returns the max size for.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            int: the max size for
+        """
         if kind == 'video':
             return confInt(s.conf.photoalbum, 'maxVideoSize',
                            10737418240)
         return confInt(s.conf.photoalbum, 'maxPhotoSize', 40000000)
 
     def checkSizeLimit(s, size, kind='photo', origName=''):
+        """Checks the size limit.
+
+        Args:
+            size (int): the size in bytes
+            kind (str): the kind of media: "photo", "video" or None for both
+            origName (str): the orig name.
+        """
         maxSize = s.maxSizeFor(kind)
         if maxSize and size > maxSize:
             raise UploadError(
@@ -639,6 +1100,13 @@ class AlbumsBlobs():
                 code='tooLarge')
 
     def checkSpace(s, size, kind='photo', origName=''):
+        """Checks the space.
+
+        Args:
+            size (int): the size in bytes
+            kind (str): the kind of media: "photo", "video" or None for both
+            origName (str): the orig name.
+        """
         # Video quota (6.1.3) and free disk reserve (6.3.2) checks
         size = int(size or 0)
         if kind == 'video':
@@ -673,6 +1141,14 @@ class AlbumsBlobs():
                 code='notEnoughDisk')
 
     def checkUpload(s, size, kind, foldered=True):
+        """Checks the upload.
+
+        Args:
+            size (int): the size in bytes
+            kind (str): the kind of media: "photo", "video" or None for both
+            foldered (bool): True when the album folder must exist for the
+                             upload
+        """
         # Full pre-check of one file: size limit, quota, free space.
         s.checkSizeLimit(size, kind)
         s.checkSpace(size, kind)
@@ -681,6 +1157,21 @@ class AlbumsBlobs():
 
     def _storeBody(s, hash, blobName, body, origName='', mime='',
                    checkLimit=False, createdBy=None, kind=None):
+        """Stores the body.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            blobName (str): the blob name.
+            body (bytes): the whole content of the small file
+            origName (str): the orig name.
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+            checkLimit (bool): True to check the size limit of the upload
+            createdBy (int or None): the id of the user of the record
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            dict: the store body
+        """
         if not body:
             raise UploadError("file is empty: %s" % (origName or blobName))
         if kind is None:
@@ -708,6 +1199,16 @@ class AlbumsBlobs():
         return meta
 
     def _extOrError(s, body, origName, mime):
+        """Returns the ext or error.
+
+        Args:
+            body (bytes): the whole content of the small file
+            origName (str): the orig name.
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+        Returns:
+            str: the ext or error
+        """
         ext = s.extForBody(body, origName, mime or '')
         if ext:
             return ext
@@ -716,6 +1217,18 @@ class AlbumsBlobs():
 
     def importBytes(s, origName, body, mime=None, checkLimit=True,
                     createdBy=None):
+        """Imports the bytes.
+
+        Args:
+            origName (str): the orig name.
+            body (bytes): the whole content of the small file
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+            checkLimit (bool): True to check the size limit of the upload
+            createdBy (int or None): the id of the user of the record
+        Returns:
+            tuple: the import bytes
+        """
         # Import bytes as a blob (used by small uploads and tests).
         # Returns tuple (hash, blobName, meta).
         if not body:
@@ -741,6 +1254,15 @@ class AlbumsBlobs():
             return hash, blobName, meta
 
     def _precheckStream(s, contentLength, origName, mime, kind):
+        """Returns the precheck stream.
+
+        Args:
+            contentLength (int): the content length.
+            origName (str): the orig name.
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+            kind (str): the kind of media: "photo", "video" or None for both
+        """
         # Fast refusal by Content-Length before the body is read (6.2.3)
         if contentLength:
             s.checkSizeLimit(contentLength, kind, origName)
@@ -748,6 +1270,18 @@ class AlbumsBlobs():
 
     def importStream(s, readChunk, contentLength, origName, mime='',
                      createdBy=None):
+        """Imports the stream.
+
+        Args:
+            readChunk (callable): the read chunk.
+            contentLength (int): the content length.
+            origName (str): the orig name.
+            mime (str): the content type ("image/jpeg"); "" to sniff it from
+                        the content
+            createdBy (int or None): the id of the user of the record
+        Returns:
+            dict: the import stream
+        """
         # Streaming upload (7.4): the request body is written into a
         # temporary file in storage/.tmp/ with sha256 and size counted on
         # the fly. readChunk(n) returns bytes, b'' at the end of the body
@@ -855,6 +1389,14 @@ class AlbumsBlobs():
 
     @staticmethod
     def warnCbCall(warnCb, text, path=None):
+        """Returns the warn cb call.
+
+        Args:
+            warnCb (callable): the warn cb.
+            text (str): the text to work with
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        """
         # 17.10: a warning callback may take the absolute path of the
         # bad file as a second argument; a plain list.append still works
         if not warnCb:
@@ -866,6 +1408,16 @@ class AlbumsBlobs():
 
 
     def importFile(s, srcPath, origName=None, warnCb=None, checkLimit=False):
+        """Imports the file.
+
+        Args:
+            srcPath (str): the slug path of the source album
+            origName (str): the orig name.
+            warnCb (callable): the warn cb.
+            checkLimit (bool): True to check the size limit of the upload
+        Returns:
+            str: the import file
+        """
         # Import a real media file from albums (actualization).
         # Returns tuple (hash, blobName) or None if file is not imported.
         origName = origName or os.path.basename(srcPath)
@@ -917,6 +1469,8 @@ class AlbumsBlobs():
     # ----- video info and posters (see 4.7) -----
 
     def _probeTools(s):
+        """Probes the tools.
+        """
         if s.probeChecked:
             return
         s.probeChecked = True
@@ -934,6 +1488,17 @@ class AlbumsBlobs():
                 s.ffprobe = found
 
     def _runTool(s, args, timeout=10):
+        """Runs the tool.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            timeout (int or None): how many seconds to wait; None means without
+                                   a limit
+        Returns:
+            str or None: the run tool
+        """
         try:
             res = subprocess.run(args, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL,
@@ -946,6 +1511,14 @@ class AlbumsBlobs():
         return res.stdout
 
     def _ffprobeJson(s, path):
+        """Returns the ffprobe json.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            str: the ffprobe json
+        """
         # the whole ffprobe answer (5.11): parsed JSON or None
         out = s._runTool([s.ffprobe, '-v', 'error', '-print_format',
                           'json', '-show_format', '-show_streams', path])
@@ -959,6 +1532,14 @@ class AlbumsBlobs():
 
 
     def _ffprobeInfo(s, path):
+        """Returns the ffprobe info.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            dict: the ffprobe info
+        """
         data = s._ffprobeJson(path) or {}
         result = {}
         fmt = data.get('format') or {}
@@ -983,6 +1564,14 @@ class AlbumsBlobs():
         return result
 
     def _durationByHeader(s, path):
+        """Returns the duration by header.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            float or None: the duration by header
+        """
         # Simple MP4/MOV duration parsing (mvhd box), see 4.7.2
         try:
             with open(path, 'rb') as f:
@@ -1007,6 +1596,14 @@ class AlbumsBlobs():
         return round(duration / timescale, 3)
 
     def videoInfo(s, blobName, kind='video'):
+        """Returns the video info.
+
+        Args:
+            blobName (str): the blob name.
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            dict: the video info
+        """
         # Video metadata taken from ffprobe (if available) or the file
         # header; a poster is generated when ffmpeg is available.
         result = {'duration': None, 'width': None, 'height': None,
@@ -1038,6 +1635,16 @@ class AlbumsBlobs():
         return result
 
     def ensurePoster(s, hash, blobName=None, kind='video', duration=None):
+        """Ensures the poster.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            blobName (str): the blob name.
+            kind (str): the kind of media: "photo", "video" or None for both
+            duration (float or None): the length of the video in seconds
+        Returns:
+            str or None: the ensure poster
+        """
         posterName = "%s.jpg" % hash
         posterPath = s.posterPath(hash)
         if os.path.isfile(posterPath):
@@ -1092,6 +1699,11 @@ class AlbumsBlobs():
     # ----- conflicts, orphans, metadata files -----
 
     def resolveConflicts(s, warnCb=None):
+        """Resolves the conflicts.
+
+        Args:
+            warnCb (callable): the warn cb.
+        """
         # Unison conflict copies of blob metadata: keep record with the
         # largest 'updated', move others to .cache/conflicts/.
         conflictsDir = s.conflictsDirPath()
@@ -1099,6 +1711,13 @@ class AlbumsBlobs():
             s._resolveConflictsDir(kind, conflictsDir, warnCb)
 
     def _resolveConflictsDir(s, kind, conflictsDir, warnCb=None):
+        """Resolves the conflicts dir.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+            conflictsDir (str): the directory for the conflicting files
+            warnCb (callable): the warn cb.
+        """
         directory = s.dirPath(kind)
         try:
             entries = sorted(os.listdir(directory))
@@ -1160,6 +1779,18 @@ class AlbumsBlobs():
 
     def cleanupOrphans(s, usedPhoto, usedVideo=None, warnCb=None,
                        progress=None):
+        """Cleans the orphans.
+
+        Args:
+            usedPhoto (set): the hashes of the photos in use
+            usedVideo (set): the hashes of the videos in use
+            warnCb (callable): the warn cb.
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        Returns:
+            int: the cleanup orphans
+        """
         # Delete physical blobs, metadata and posters which are not
         # referenced by any folder link.
         removed = 0
@@ -1239,6 +1870,13 @@ class AlbumsBlobs():
         return removed
 
     def recalcMetadataFile(s, kind='photo'):
+        """Recalculates the metadata file.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str: the recalc metadata file
+        """
         # blob_photo|blob_video/metadata.json is a local cache of the
         # directory size. It is not synchronised and is not a source of
         # truth (see 4.4).
@@ -1276,10 +1914,25 @@ class AlbumsBlobs():
 
     @staticmethod
     def metaKey(kind):
+        """Returns the meta key.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str: the meta key
+        """
         return AlbumsBlobs.META_KEYS.get(kind, 'exif')
 
 
     def metaBlockDone(s, meta, kind):
+        """Returns the meta block done.
+
+        Args:
+            meta (dict): the metadata of a blob or of an album
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            bool: True or False: the answer of the check "meta block done"
+        """
         # 8.1, 8.5: the block is read when the key is there (an empty
         # dict means "read, nothing found") and the parse version is
         # not older than META_VERSION
@@ -1295,6 +1948,15 @@ class AlbumsBlobs():
 
 
     def metaBlocks(s, kind, blobName, body=None):
+        """Returns the meta blocks.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+            blobName (str): the blob name.
+            body (bytes): the whole content of the small file
+        Returns:
+            dict: the meta blocks
+        """
         # 5.11: read the blocks from the blob file itself. The
         # blob is only read, never written. A missing or unreadable
         # file raises: the caller then writes nothing and the next run
@@ -1319,6 +1981,17 @@ class AlbumsBlobs():
 
 
     def fillMetaOf(s, meta, hash, kind, blobName=None, body=None):
+        """Fills the meta of.
+
+        Args:
+            meta (dict): the metadata of a blob or of an album
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+            blobName (str): the blob name.
+            body (bytes): the whole content of the small file
+        Returns:
+            dict: the fill meta of
+        """
         # 8.6: the block is written into <hash>.json, "updated" stays
         meta = dict(meta)
         if blobName is None:
@@ -1331,6 +2004,15 @@ class AlbumsBlobs():
 
 
     def needMeta(s, hash, kind, force=False):
+        """Answers whether the object needs meta.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+            force (bool): True to redo the work even when it looks done
+        Returns:
+            bool: True when the object needs meta
+        """
         if force:
             return True
         data = s.metaJson(hash, kind, renameBroken=False)
@@ -1340,6 +2022,13 @@ class AlbumsBlobs():
 
 
     def pendingMeta(s, force=False):
+        """Returns the pending meta.
+
+        Args:
+            force (bool): True to redo the work even when it looks done
+        Returns:
+            list: the pending meta
+        """
         # 8.4: the blobs of the physical storage without the block
         rows = []
         for kind in AlbumsBlobs.KINDS:
@@ -1353,10 +2042,28 @@ class AlbumsBlobs():
 
 
     def countPendingMeta(s, force=False):
+        """Counts the pending meta.
+
+        Args:
+            force (bool): True to redo the work even when it looks done
+        Returns:
+            int: the count pending meta
+        """
         return len(s.pendingMeta(force=force))
 
 
     def fillMeta(s, force=False, progress=None, warnCb=None):
+        """Fills the meta.
+
+        Args:
+            force (bool): True to redo the work even when it looks done
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+            warnCb (callable): the warn cb.
+        Returns:
+            dict: the fill meta
+        """
         # 8.7: read the exif/video blocks for the blobs that have
         # none (or whose parse version is older). force=True rereads
         # every block.
@@ -1398,6 +2105,12 @@ class AlbumsBlobs():
 
 
     def removeBlob(s, hash, kind=None):
+        """Removes the blob.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+        """
         with s.lock:
             if kind is None:
                 name = s.blobNameByHash(hash)
@@ -1418,6 +2131,16 @@ class AlbumsBlobs():
             s.metaCacheClear()
 
     def verifyBlob(s, hash, kind='photo', renameBroken=True):
+        """Verifies the blob.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+            renameBroken (bool): True to move a broken file aside and tell the
+                                 log
+        Returns:
+            tuple: the verify blob
+        """
         # Full sha256 verification of one blob (22.3.3)
         with s.lock:
             name = s.blobNameByHash(hash, kind=kind)
@@ -1439,6 +2162,14 @@ class AlbumsBlobs():
         return True, ''
 
     def quarantineBlob(s, hash, kind='photo'):
+        """Quarantines the blob.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str or None: the quarantine blob
+        """
         # Move a broken blob out of the storage (see 22.3.1)
         directory = s.albums.quarantineDirPath()
         try:
@@ -1474,6 +2205,13 @@ class AlbumsBlobs():
     # ----- photo thumbnails and sizes -----
 
     def ensureThumb(s, hash):
+        """Ensures the thumb.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            bool: True or False: the answer of the check "ensure thumb"
+        """
         thumbPath = s.thumbPath(hash)
         if os.path.isfile(thumbPath):
             return True
@@ -1507,6 +2245,15 @@ class AlbumsBlobs():
             return False
 
     def imageSizeFromFile(s, path, maxBytes=262144):
+        """Returns the image size from file.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+            maxBytes (int): the largest size in bytes
+        Returns:
+            str: the image size from file
+        """
         # 4.4: dimensions of a photo file. The streaming upload
         # writes the file to disk, so only its head is read (EXIF
         # and SOF of a JPEG are in the first blocks).
@@ -1541,6 +2288,15 @@ class AlbumsBlobs():
 
 
     def fillPhotoSize(s, hash, meta, kind='photo'):
+        """Fills the photo size.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            meta (dict): the metadata of a blob or of an album
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            int: the fill photo size
+        """
         # width/height are missing for photos imported by the
         # streaming path (before the fix) - restore them once
         if not meta or meta.get('width') and meta.get('height'):
@@ -1560,6 +2316,13 @@ class AlbumsBlobs():
 
 
     def imageSize(s, body):
+        """Returns the image size.
+
+        Args:
+            body (bytes): the whole content of the small file
+        Returns:
+            int: the image size
+        """
         try:
             w, h = s.imageSizeByHeader(body)
             if w and h:
@@ -1574,6 +2337,13 @@ class AlbumsBlobs():
             return (None, None)
 
     def imageSizeByHeader(s, body):
+        """Returns the image size by header.
+
+        Args:
+            body (bytes): the whole content of the small file
+        Returns:
+            tuple: the image size by header
+        """
         if body[:8] == b'\x89PNG\r\n\x1a\n' and len(body) >= 24:
             return (int.from_bytes(body[16:20], 'big'),
                     int.from_bytes(body[20:24], 'big'))
@@ -1612,6 +2382,15 @@ class AlbumsBlobs():
         return (None, None)
 
     def orientationSize(s, body, width, height):
+        """Returns the orientation size.
+
+        Args:
+            body (bytes): the whole content of the small file
+            width (int): the width of the image in pixels
+            height (int): the height of the image in pixels
+        Returns:
+            int: the orientation size
+        """
         if body[:2] != b'\xff\xd8':
             return (width, height)
         try:
@@ -1625,6 +2404,11 @@ class AlbumsBlobs():
             pass
         return (width, height)
 
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())
 
 from Albums_Blobs_Exif import AlbumsBlobsExif
 AlbumsBlobs.Exif = AlbumsBlobsExif

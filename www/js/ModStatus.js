@@ -4,6 +4,11 @@ import { fmtDuration, videoItemsFromRows, openVideoViewer }
     from './PhotoViewer_Video.js'
 
 
+/**
+ * The "Status" page (#status): the tasks buttons, the storage
+ *  summary, the warnings, the heaviest videos, the archives and the
+ *  shared folders. Blocks are redrawn only when their data changed.
+ */
 export class ModStatus extends ModuleBase {
     constructor(ui) {
         super(ui, 'status', 'Статус')

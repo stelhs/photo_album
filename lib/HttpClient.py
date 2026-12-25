@@ -2,6 +2,12 @@ import requests, simplejson, json
 
 
 class HttpClient():
+    """The HTTP client of the project libraries.
+
+    A small wrapper over http.client for the outgoing requests of the
+    project (GET and POST with optional TLS and client certificates);
+    used when a service has to talk to another HTTP endpoint.
+    """
     class Error(Exception):
         pass
 
@@ -17,8 +23,27 @@ class HttpClient():
     class SslError(Error):
         pass
 
+    def name(s):
+        return s._name
+
+
     def __init__(s, name, host, port, keepAlive = False,
                  serverCertFile=None, clientCertFile=None, clientKeyFile=None):
+        """Creates the object.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            host (str): the address to listen on ("0.0.0.0" is every interface)
+            port (int): the TCP port to listen on
+            keepAlive (bool): True to keep the connection open for the next
+                              request
+            serverCertFile (str): the PEM file with the server certificate
+            clientCertFile (str or None): the PEM file with the client
+                                          certificate (mutual TLS)
+            clientKeyFile (str or None): the PEM file with the private key of
+                                         the client certificate
+        """
         s._host = host
         s._port = port
         s._name = name
@@ -35,11 +60,28 @@ class HttpClient():
 
 
     def mkUrl(s, op):
+        """Returns the mk url.
+
+        Args:
+            op (str): the operation: the name of the redirect or of the check
+        Returns:
+            str: the mk url
+        """
         return "%s://%s:%s/%s" % ('https' if s.serverCertFile else 'http',
                                   s._host, s._port, op)
 
 
     def reqGet(s, op, args = {}):
+        """Returns the req get.
+
+        Args:
+            op (str): the operation: the name of the redirect or of the check
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+        Returns:
+            HttpClient.Response: the req get
+        """
         try:
             if s.session:
                 r = s.session.get(url = s.mkUrl(op), params = args)
@@ -66,6 +108,19 @@ class HttpClient():
 
 
     def reqPost(s, op, data, args = {}, isJson=False):
+        """Returns the req post.
+
+        Args:
+            op (str): the operation: the name of the redirect or of the check
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            isJson (bool): True when the text is JSON
+        Returns:
+            HttpClient.Response: the req post
+        """
         if isJson:
             data = json.dumps(data)
         try:
@@ -95,5 +150,11 @@ class HttpClient():
 
 
     def close(s):
+        """Closes the object.
+        """
         if s.session:
             s.session.close()
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())

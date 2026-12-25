@@ -50,7 +50,7 @@ python3 -i photoalbum.py          # интерактивная консоль ph
 python3 tests/run_all.py           # все 7 наборов, свои временные папки и порты
 python3 tests/it_test.py           # 132 проверки API
 python3 tests/features_test.py     # 221 проверка API: роли, приватность, папки, поиск, ссылки
-python3 tests/storage_test.py      # 136 проверок хранилища, актуализации и парсеров
+python3 tests/storage_test.py      # 230 проверок хранилища, актуализации, консоли
 python3 tests/sync_test.py         # 36 проверок синхронизации (локально, без SSH)
 python3 tests/http_test.py         # 49 проверок встроенного HttpServer
 python3 tests/reliability_test.py  # 68 проверок надёжности хранилища
@@ -108,7 +108,7 @@ python3 -i photoalbum.py
 
 ```
 photoalbum >>> pa
-photoalbum >>> pa.albums.createFolder('', 'Отпуск 2026')
+photoalbum >>> pa.albums.createAlbum('', 'Отпуск 2026')
 photoalbum >>> pa.users.list
 ```
 
@@ -138,14 +138,34 @@ photoalbum >>> pa.users.list
 
 ### Где смотреть логи
 
-`Syslog` из `lib/` пишет строки с префиксом `Syslog:` в стандартный вывод.
+Что печатает сама программа (stdout) и куда пишет `Syslog` из `lib/`:
 
-- запуск в консоли (`python3 -i photoalbum.py`) — сообщения видны прямо
-  в терминале;
-- запуск как systemd-сервис — `journalctl -u <имя unit> -f`
-  (например, `journalctl -u photoalbum -f`);
-- ошибки загрузки дополнительно видны в клиенте: сводка загрузки и
+- **старт** — `python3 photoalbum.py` печатает в stdout каждый шаг, пока
+  поднимается приложение: `photoalbum: старт, python 3.8.10`, конфигурация,
+  хранилище, пользователи, актуализация, `альбомов: N, фото: M, видео: K`,
+  `сервер: http://0.0.0.0:4080`, `готово`, `консоль готова, входите: pa`.
+  По последней строке видно, на каком шаге старт застрял или упал;
+- **запуск руками** (`python3 photoalbum.py`) — всё видно прямо в терминале;
+- **запуск как systemd-сервис** — вывод уходит в журнал юнита
+  (`journalctl -u photoalbum -f`); если сервис запущен через
+  `screen -L -Logfile ...` (как на домашнем сервере), смотрите
+  `tail -f /var/log/photoalbum/screen.log`;
+- **системный журнал** (`Syslog` → syslog(3)): строки с префиксами
+  `PhotoAlbum`, `albums`, `blobs`, `http_server_<host>:<port>`,
+  `HttpServer.ReqHandler <url>` (ошибки обработчиков, например
+  `handler POST /api/folder error: ...`), `task_<имя>` —
+  `journalctl -f` / `journalctl --since "10 min ago"`, на хосте с rsyslog
+  `/var/log/syslog`. Если syslog-приёмника нет, строки `Syslog` никуда не
+  попадают — тогда смотрите stdout и `storage/audit.log`;
+- **журнал действий** — `storage/audit.log` (JSON Lines: кто, что, когда
+  сделал: папки, загрузки, удаления, шаринг, архивы, входы, миграции);
+- **состояние задач** — `storage/.cache/status.json` (текущая задача,
+  прогресс, ошибка задачи, последняя синхронизация);
+- **ошибки загрузки** дополнительно видны в клиенте: сводка загрузки и
   сообщение «ошибка загрузки: <статус> <текст>» в панели загрузки.
+
+Полный разбор — в `project_architecture.txt`, раздел 12 «Логи: как понять,
+что пошло не так» (там же чек-лист диагностики по типовым сбоям).
 
 ## Как пользоваться
 
@@ -336,6 +356,45 @@ photoalbum >>> pa.users.list
   блобов не синхронизируются. Видео с клиента на сервер уходят всегда, а
   с сервера на клиент — только при `allowDownloadVideo: true`.
 
+## Работа из Python-консоли
+
+Приложение можно вести не только из браузера, но и из обычной консоли
+Python. `python3 photoalbum.py` поднимает всё (сервер, фоновые задачи) и
+оставляет вас в консоли с объектом `pa` — доступно всё, что есть в
+интерфейсе, плюс то, что нужно для обслуживания репозитория:
+
+```python
+pa.albums.paths()                               # все альбомы хранилища
+album = pa.albums.byName("bunkery/granit")      # найти по name (слаг-путь)
+album = pa.album("Бункеры / Гранит")            # или по title на экране
+album.name(), album.title()                     # 'granit', 'Гранит'
+album.show()                                    # таблица содержимого
+link = album.addPhoto('/tmp/море.jpg')          # загрузить фото с диска
+album.photos(), album.videos()                  # что лежит в альбоме
+photo = album.photo('море.jpg')
+photo.meta()                                    # теги, описание, размеры
+album.setPhotoMeta('море.jpg', tags=['лето'], privacy='private')
+album.copyPhotoTo('море.jpg', 'Отпуск 2024')    # копировать в другой
+album.moveTo('Отпуск 2024')                     # перенести все ссылки
+album.removePhoto('море.jpg')                   # убрать ссылку
+album.createSubalbum('Пляж', 'песок и вода')     # создать подпапку
+album.delete()                                  # удалить альбом
+token = album.share()                           # открыть ссылку /s/<token>
+pa.actualize()                                  # актуализировать
+pa.integrity()                                  # проверить файлы
+pa.warnings(), pa.summary(), pa.statusInfo()    # что происходит сейчас
+```
+
+Имя любого объекта печатается как `ИмяКласса:имя`
+(`Album:granit (bunkery/granit, 3 links)`, `Photo:<hash>.jpg`),
+поэтому в консоли сразу видно, с чем вы работаете. Ошибки — исключения
+(`FolderNotFound`, `PhotoNotFound`, `LinkNotFound`, ...), в тексте
+`FolderNotFound` перечислены доступные альбомы.
+
+Полный справочник (все действия, поиск, пользователи, архивы, аудит,
+задачи, права, диагностика) — в `project_architecture.txt`, раздел 11
+«Работа из Python-консоли».
+
 ## Окно задачи и технические работы
 
 Пока идёт длительная операция, которая меняет хранилище (актуализация,
@@ -425,12 +484,34 @@ API: `GET /api/media/{hash}/info` — полный блок (`exif` или `vide
 общие поля файла; в списке папки — только выжимка (`hasMeta`, `dateTaken`
 или `dateRecorded`, `cameraMake`, `cameraModel`).
 
+## Как устроен код (для разработчика)
+
+Код проекта — объектная модель: сущности (`Album`, `Blob`, `Photo`,
+`Video`, `Link`, `UsersUser`), value-объекты (`BlobHash`, `BlobName`,
+`Tags`, `PrivacyLevel`, `Meta`, `Options`), коллекции (`Albums`,
+`Albums.Blobs`, `Album.Links`, `Users`, `Albums.Archives`) и сервисы
+(`Album.Presenter`, `Albums.Summary`, `Sync`, `Status`, `Audit`, `Ui`).
+Главный объект — `Album`: один альбом, у него свои путь, metadata.json,
+ссылки и место в дереве (`album.parent()`, `album.children()`,
+`album.setParent(...)`), а части альбома — `Album.Folder`,
+`Album.Archive`, `Album.Presenter`, `Album.Links`. Один класс — один
+файл, у каждого класса развёрнутый docstring и `__repr__`, у методов —
+`Args`/`Returns` с настоящими типами и объяснениями (без сокращений),
+ошибки — исключения (`src/Exceptions.py`), а не `None`.
+
+Документы: `software_design_requirements.txt` — правила дизайна кода
+(перечитывать перед любой правкой); `project_architecture.txt` — как
+объекты взаимодействуют (на русском); `technical_specifications.txt` —
+функции, API, форматы; `architecture_redesign.md` — ТЗ редизайна.
+
 ## Структура
 
 ```
 Photo_album/
 ├── photoalbum.py            # точка входа: консоль + сервер
 ├── architecture_redesign.md # ТЗ на редизайн объектной модели
+├── software_design_requirements.txt # требования к дизайну кода (читать перед правкой)
+├── project_architecture.txt # как объекты и классы взаимодействуют (на русском)
 ├── configs/photoalbum.conf  # настройки
 ├── certs/make_certs.sh      # генерация сертификата для https
 ├── lib/                     # HttpServer, Task, Syslog, ConfParser, Storage, common
@@ -440,7 +521,7 @@ Photo_album/
 │   ├── testlib.py           # общий каркас: порты, рабочая папка, Client, check
 │   ├── it_test.py           # 132 проверки API
 │   ├── features_test.py     # 221 проверка API (роли, папки, поиск, ссылки)
-│   ├── storage_test.py      # 136 проверок хранилища, актуализации, парсеров
+│   ├── storage_test.py      # 230 проверок хранилища, актуализации, консоли
 │   ├── sync_test.py         # 36 проверок синхронизации (без SSH)
 │   ├── reliability_test.py  # 68 проверок надёжности
 │   ├── http_test.py         # 49 проверок lib/HttpServer.py
@@ -452,12 +533,19 @@ Photo_album/
 │   ├── ConfPhotoAlbum.py
 │   ├── Exceptions.py
 │   ├── Users.py, Users_User.py   # пользователи, сессии, опции (storage/users.json)
-│   ├── Albums.py, Albums_Folder.py, Albums_Blobs.py, Albums_Access.py
-│   │                        # папки-альбомы, блобы фото/видео, права и видимость
+│   ├── Albums.py            # коллекция альбомов: актуализация, поиск, права
+│   ├── Album.py             # Album: один альбом — metadata, ссылки, дерево,
+│   │                        #   загрузка/копирование/шаринг/архивы
+│   ├── Album_Folder.py, Album_Archive.py, Album_Presenter.py
+│   │                        # части альбома: Album.Folder, Album.Archive,
+│   │                        #   Album.Presenter
+│   ├── Link.py, LinkCollection.py   # Link и Album.Links (ссылки альбома)
+│   ├── Albums_Blobs.py, Albums_Access.py, Albums_Summary.py,
+│   │   Albums_Archives.py, Albums_Warning.py
+│   │                        # части коллекции: блобы, права, «Статус»,
+│   │                        #   архивы zip, предупреждения
 │   ├── Albums_Blobs_Exif.py, Albums_Blobs_VideoMeta.py
 │   │                        # метаданные: EXIF фото и параметры видео
-│   ├── Archives.py          # архивы (zip) для экспорта и публичных ссылок
-│   ├── Albums_Tree.py       # кэш структуры storage/tree.json (производный)
 │   ├── Audit.py             # журнал аудита (storage/audit.log)
 │   ├── Status.py, Status_Progress.py
 │   ├── Sync.py              # синхронизация rsync по SSH (роли сервер/клиент)

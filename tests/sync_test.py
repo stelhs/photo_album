@@ -301,10 +301,10 @@ ck.check('the run reports its phases in the progress',
          and any('Синхронизация завершена' in m for m in progress.messages),
          progress.messages)
 ck.check('the pulled folder is actualized after the sync',
-         'server-album' in pa.albums.folders and
-         pa.albums.folders['server-album'].links.get('photo.jpg') ==
+         'server-album' in pa.albums.albums and
+         pa.albums.albums['server-album'].links.get('photo.jpg') ==
          '%s.jpg' % serverHash,
-         (sorted(pa.albums.folders),
+         (sorted(pa.albums.albums),
           dir_names(os.path.join(LOCAL, 'albums', 'server-album'))))
 state = sync.readState()
 ck.check('the state file keeps the time and the server manifest',

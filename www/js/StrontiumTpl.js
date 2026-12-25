@@ -1,3 +1,9 @@
+/**
+ * The project template engine: a template is a text with marks
+ *  {name} and paired blocks <!-- START BLOCK: x --> ... <!-- END
+ *  BLOCK: x -->; open a template, assign marks and blocks, take the
+ *  result. The page markup lives only in www/tpl/*.html.
+ */
 export class StrontiumTpl {
     static Error = class extends Error {}
 

@@ -7,6 +7,11 @@ import { ArchiveBox, assignArchiveButtons, buildingArchive }
     from './Archives_UI.js'
 
 
+/**
+ * Page of the albums tree (#album_tree): the list of the root and the
+ *  subfolders, creation of a folder, the share link of a folder.
+ *  A UI module of the SPA: extends ModuleBase, refreshed by polling.
+ */
 export class ModAlbumTree extends ModuleBase {
     constructor(ui) {
         super(ui, 'album_tree', 'Альбомы')

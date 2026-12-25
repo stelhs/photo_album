@@ -5,7 +5,6 @@ import threading
 from Task import Task
 from Exceptions import *
 from common import *
-from Archives import Archives
 
 
 class Status():
@@ -14,6 +13,14 @@ class Status():
     # task is executed at a time; state is duplicated to
     # storage/.cache/status.json so external scripts (tools/sync.sh)
     # are visible in web interface too.
+    """The manager of the long background tasks and of the status data (17.x).
+
+    Starts and stops the tasks (actualize, sync, restore links,
+    archive check, metadata fill), keeps one task at a time, writes
+    .cache/status.json, closes the site for others while a
+    maintenance task runs (503 maintenance), lets the initiator stop
+    the task and gives the status page its data.
+    """
     EXTERNAL_TIMEOUT = 300
     # 17.9: the tasks that hold the storage: while one of them is
     # running the site is closed for everybody but the one who started
@@ -24,6 +31,13 @@ class Status():
     BACKGROUND_TASKS = ('meta',)
 
     def __init__(s, pa):
+        """Creates the object.
+
+        Args:
+            pa (PhotoAlbum): the application object: config, log, users,
+                             albums, status and the UI
+        """
+        s._name = 'status'
         s.pa = pa
         s.conf = pa.conf
         s.log = pa.log
@@ -35,14 +49,24 @@ class Status():
         s.lastWrite = 0
         s.externalCheckAt = 0
         s.externalAliveCache = False
-        s.archives = Archives(pa)
-        s.archives.startCleaner()
+        # the archives service belongs to the albums collection
+        # (Albums.Archives, 14.x); the status keeps the shortcut to it
+        s.archives = pa.albums.archives()
         s.load()
 
+    def name(s):
+        return s._name
+
     def filePath(s):
+        """Returns the file path.
+        Returns:
+            str: the file path
+        """
         return "%s/.cache/status.json" % s.pa.albums.storageDir()
 
     def load(s):
+        """Loads the object.
+        """
         data = s._readStateFile()
         if not isinstance(data, dict):
             return
@@ -60,6 +84,10 @@ class Status():
                                   "task was running")
 
     def _readStateFile(s):
+        """Reads the state file.
+        Returns:
+            str: the read state file
+        """
         path = s.filePath()
         if not os.path.isfile(path):
             return None
@@ -69,6 +97,8 @@ class Status():
             return None
 
     def _writeState(s):
+        """Writes the state.
+        """
         path = s.filePath()
         with s.lock:
             data = {'task': s.task, 'lastSync': s.lastSync, 'updated': now()}
@@ -80,10 +110,16 @@ class Status():
             s.log.err("can't write status file %s: %s" % (path, e))
 
     def _writeStateThrottle(s):
+        """Writes the state throttle.
+        """
         if time.time() - s.lastWrite >= 0.5:
             s._writeState()
 
     def isRunning(s):
+        """Answers whether the object is running.
+        Returns:
+            bool: True when the object is running
+        """
         with s.lock:
             if s.task and s.task.get('state') == 'running':
                 job = s.job
@@ -103,6 +139,10 @@ class Status():
         return False
 
     def taskTitle(s):
+        """Returns the task title.
+        Returns:
+            str: the task title
+        """
         with s.lock:
             task = s.task
         if isinstance(task, dict) and task.get('title'):
@@ -114,6 +154,14 @@ class Status():
         return ''
 
     def state(s, access=None):
+        """Returns the state.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+        Returns:
+            dict: the state
+        """
         with s.lock:
             task = dict(s.task) if isinstance(s.task, dict) else None
             lastSync = s.lastSync
@@ -191,6 +239,12 @@ class Status():
         return result
 
     def _taskReset(s, task, total=None):
+        """Returns the task reset.
+
+        Args:
+            task (dict): the task row of the status page data
+            total (int): the total number of the steps
+        """
         # New task phase: the counters start from zero
         with s.lock:
             task['current'] = 0
@@ -199,6 +253,16 @@ class Status():
 
     def _taskUpdate(s, task, message=None, total=None, add=0, warning=None,
                     current=None):
+        """Returns the task update.
+
+        Args:
+            task (dict): the task row of the status page data
+            message (str): the text of the message for the user
+            total (int): the total number of the steps
+            add (bool): True to add the value
+            warning (AlbumsWarning): the warning to report
+            current (int): the current value of the counter
+        """
         with s.lock:
             if message is not None:
                 task['message'] = message
@@ -213,6 +277,14 @@ class Status():
             s._writeStateThrottle()
 
     def auditLog(s, user, action, details=None):
+        """Writes to the audit journal: log.
+
+        Args:
+            user (UsersUser): the user of the request
+            action (str): the kind of the audit event
+            details (dict): the extra fields of the record (the JSON of the
+                            audit entry)
+        """
         audit = getattr(s.pa, 'audit', None)
         if audit is None:
             return
@@ -220,6 +292,17 @@ class Status():
                   details=details)
 
     def startTask(s, name, title, fn, user=None):
+        """Starts the task.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            title (str): the display title of the album
+            fn (callable): the function to run
+            user (UsersUser): the user of the request
+        Returns:
+            dict: the start task
+        """
         # 8.7: a background task (metadata fill) lets the user's task
         # go first: it is stopped and the task starts at once
         s.stopBackground()
@@ -272,6 +355,13 @@ class Status():
             return dict(task)
 
     def _run(s, task, fn, user=None):
+        """Runs the object.
+
+        Args:
+            task (dict): the task row of the status page data
+            fn (callable): the function to run
+            user (UsersUser): the user of the request
+        """
         progress = Status.Progress(s, task)
         taskName = task.get('name')
         try:
@@ -310,6 +400,10 @@ class Status():
                                           'error': str(e)})
 
     def externalAlive(s):
+        """Returns the external alive.
+        Returns:
+            bool: True or False: the answer of the check "external alive"
+        """
         # 17.9: a task started outside the web interface
         # (tools/sync_cli.py, the console) lives in another process and
         # is alive only while status.json is updated recently
@@ -333,6 +427,11 @@ class Status():
 
 
     def markInterrupted(s, message):
+        """Returns the mark interrupted.
+
+        Args:
+            message (str): the text of the message for the user
+        """
         # 17.9: a task left "running" in status.json by a process that
         # is gone is marked as interrupted: otherwise it would close
         # the site forever
@@ -353,6 +452,14 @@ class Status():
 
 
     def stopBackground(s, timeout=15):
+        """Stops the background.
+
+        Args:
+            timeout (int or None): how many seconds to wait; None means without
+                                   a limit
+        Returns:
+            bool: True or False: the answer of the check "stop background"
+        """
         # 8.7: stop the background task before a task of the user; the
         # blobs it did not read are read by the new task itself
         # (actualize reads the pending blocks, 8.7)
@@ -386,6 +493,10 @@ class Status():
 
 
     def maintenanceTask(s):
+        """Returns the maintenance task.
+        Returns:
+            dict or None: the maintenance task
+        """
         # 17.9: the running task that closes the site for the others,
         # or None. The answer needs no locks and no disk reads
         with s.lock:
@@ -407,6 +518,13 @@ class Status():
 
 
     def taskState(s, user=None):
+        """Returns the task state.
+
+        Args:
+            user (UsersUser): the user of the request
+        Returns:
+            dict: the task state
+        """
         # 17.9: the light state polled by the maintenance window
         task = s.maintenanceTask()
         result = {'maintenance': task is not None, 'task': task,
@@ -431,6 +549,10 @@ class Status():
 
 
     def cancelTask(s):
+        """Returns the cancel task.
+        Returns:
+            bool: True or False: the answer of the check "cancel task"
+        """
         # 17.9: stop the running task; the task loops check
         # checkCancelled() and break out of the work by themselves
         with s.lock:
@@ -449,6 +571,11 @@ class Status():
 
 
     def checkCancelled(s, task):
+        """Checks the cancelled.
+
+        Args:
+            task (dict): the task row of the status page data
+        """
         # called by the progress of the task: raises when the user
         # asked to stop it (17.9)
         if isinstance(task, dict) and task.get('cancelling'):
@@ -456,10 +583,26 @@ class Status():
 
 
     def startActualize(s, user=None):
+        """Starts the actualize.
+
+        Args:
+            user (UsersUser): the user of the request
+        Returns:
+            dict or None: the start actualize
+        """
         return s.startTask('actualize', 'Актуализация',
                            s._taskActualize, user=user)
 
     def _taskActualize(s, progress):
+        """Returns the task actualize.
+
+        Args:
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        Returns:
+            dict: the task actualize
+        """
         warnings = s.pa.albums.actualize(progress)
         meta = getattr(s.pa.albums, 'metaStats', None) or {}
         for warning in warnings:
@@ -475,9 +618,9 @@ class Status():
         progress.setMessage(
             "Актуализация завершена: папок %d, постеров создано %d, "
             "метаданные: прочитано %d, не удалось %d, предупреждений %d" % (
-                len(s.pa.albums.folders), posters.get('created', 0),
+                len(s.pa.albums.albums), posters.get('created', 0),
                 meta.get('read', 0), meta.get('errors', 0), len(warnings)))
-        return {'folders': len(s.pa.albums.folders),
+        return {'folders': len(s.pa.albums.albums),
                 'blobs': (len(s.pa.albums.blobs.physical) +
                           len(s.pa.albums.blobs.physicalVideo)),
                 'photos': len(s.pa.albums.blobs.physical),
@@ -489,6 +632,10 @@ class Status():
                 'warnings': len(warnings)}
 
     def startMetaFillIfNeeded(s):
+        """Starts the meta fill if needed.
+        Returns:
+            dict or None: the start meta fill if needed
+        """
         # 8.7: blobs without the exif/video block are filled
         # in the background at start; when there is nothing to read the
         # task is not started at all
@@ -511,6 +658,15 @@ class Status():
 
 
     def _taskMetaFill(s, progress):
+        """Returns the task meta fill.
+
+        Args:
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        Returns:
+            dict: the task meta fill
+        """
         warnings = []
         result = s.pa.albums.blobs.fillMeta(
             progress=progress, warnCb=warnings.append)
@@ -522,10 +678,26 @@ class Status():
 
 
     def startRestore(s, user=None):
+        """Starts the restore.
+
+        Args:
+            user (UsersUser): the user of the request
+        Returns:
+            dict or None: the start restore
+        """
         return s.startTask('restore', 'Восстановление ссылок',
                            s._taskRestore, user=user)
 
     def _taskRestore(s, progress):
+        """Returns the task restore.
+
+        Args:
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        Returns:
+            dict: the task restore
+        """
         result = s.pa.albums.restoreLinks(progress)
         for warning in result.get('warnings', []):
             progress.addWarning(warning)
@@ -535,11 +707,27 @@ class Status():
         return result
 
     def startIntegrity(s, user=None):
+        """Starts the integrity.
+
+        Args:
+            user (UsersUser): the user of the request
+        Returns:
+            dict or None: the start integrity
+        """
         # 22.10.2: "Check archive" task
         return s.startTask('integrity', 'Проверить архив',
                            s._taskIntegrity, user=user)
 
     def _taskIntegrity(s, progress):
+        """Returns the task integrity.
+
+        Args:
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        Returns:
+            dict: the task integrity
+        """
         result = s.pa.albums.checkIntegrity(progress)
         problems = result.get('problemsCount', 0)
         progress.setMessage(
@@ -548,6 +736,10 @@ class Status():
         return result
 
     def syncInfo(s):
+        """Synchronizes the info.
+        Returns:
+            dict: the sync info
+        """
         # 13.8: role (server/client) and sync settings
         from Sync import Sync
         try:
@@ -558,6 +750,13 @@ class Status():
 
 
     def startSync(s, user=None):
+        """Starts the sync.
+
+        Args:
+            user (UsersUser): the user of the request
+        Returns:
+            dict or None: the start sync
+        """
         from Sync import Sync
         sync = Sync(s.pa)
         if not sync.isClient():
@@ -569,6 +768,15 @@ class Status():
                            user=user)
 
     def _taskSync(s, progress):
+        """Returns the task sync.
+
+        Args:
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        Returns:
+            dict: the task sync
+        """
         from Sync import Sync
         started = now()
         sync = Sync(s.pa)
@@ -619,6 +827,14 @@ class Status():
         return result
 
     def wait(s, timeout=None):
+        """Waits for the object.
+
+        Args:
+            timeout (int or None): how many seconds to wait; None means without
+                                   a limit
+        Returns:
+            dict: the wait
+        """
         # Wait for the current task to finish (used by the console
         # tools and by tests): tasks live on lib/Task.py, so the state
         # is polled instead of joining a thread
@@ -629,6 +845,11 @@ class Status():
             time.sleep(0.05)
         return s.state()
 
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())
 
 from Status_Progress import StatusProgress
 Status.Progress = StatusProgress

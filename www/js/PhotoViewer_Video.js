@@ -126,6 +126,11 @@ function captionText(item) {
 }
 
 
+/**
+ * The video viewer of the SPA: the player with Range requests, the
+ *  caption, the round buttons in the top right corner (share, info,
+ *  download, close), the swipe and keyboard navigation.
+ */
 class VideoViewer {
     constructor(el, items, index, options) {
         this.el = el

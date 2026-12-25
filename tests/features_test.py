@@ -55,7 +55,7 @@ def urlFolder(path=''):
 
 def urlUpload(path, name, dateFolder=False, parentPath=''):
     if dateFolder:
-        return ('/api/folder/photo?createDateFolder=1&parentPath=%s'
+        return ('/api/folder/photo?createDateAlbum=1&parentPath=%s'
                 '&name=%s' % (quote(parentPath), quote(name)))
     return ('/api/folder/photo?path=%s&name=%s' %
             (quote(path), quote(name)))
@@ -622,7 +622,7 @@ st, out = admin.json('POST', '/api/folder/update',
                      {'path': 'no-such-folder', 'description': 'x'})
 ck.check('folder update of a missing folder is notFound', st == 404,
          (st, out))
-# date folder and createDateFolder upload
+# date folder and createDateAlbum upload
 st, out = admin.json('POST', '/api/folder/date', {})
 datePath = out.get('path')
 ck.check('POST /api/folder/date creates a dated folder',
@@ -634,7 +634,7 @@ st, out = admin.json('POST',
                                parentPath=pubPath),
                      photoBytes('datefile'),
                      headers={'Content-Type': 'image/png'})
-ck.check('upload with createDateFolder makes a folder and stores the file',
+ck.check('upload with createDateAlbum makes a folder and stores the file',
          st == 200 and out.get('path', '').startswith(pubPath + '/') and
          out.get('kind') == 'photo' and
          re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d',
@@ -1082,7 +1082,7 @@ ck.check('status summary counts storage and folders',
          isinstance(out.get('summary', {}).get('warnings'), list),
          out.get('summary'))
 # 17.10: a warning about a bad file in albums/ carries its full path
-badFolder = sorted(pa.albums.folders.keys())[0]
+badFolder = sorted(pa.albums.albums.keys())[0]
 badPath = os.path.join(pa.albums.dirPath(), badFolder, 'bad-file.txt')
 write_bytes(badPath, b'not media')
 pa.albums.actualize()

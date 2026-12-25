@@ -8,6 +8,11 @@ import { ArchiveBox, assignArchiveButtons, buildingArchive }
     from './Archives_UI.js'
 
 
+/**
+ * Album page (#folder?path=...): the media tiles, the subfolders, the
+ *  toolbar (upload, archive, share, delete) and the edit mode with
+ *  the description, tags and privacy of the album.
+ */
 export class ModFolder extends ModuleBase {
     static UploadError = class extends ModuleBase.Error {}
 

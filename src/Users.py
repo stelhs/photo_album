@@ -10,7 +10,22 @@ from common import *
 
 
 class Users():
+    """The collection of the users of the album (9.x).
+
+    Owns users.json: registration, lookup by login, id or auth code,
+    enabling and disabling, passwords (sha256), the first
+    administrator, saving to the file. Users are the UsersUser
+    entities; the sessions and the options of a user are value
+    objects (Session, Options).
+    """
     def __init__(s, pa):
+        """Creates the object.
+
+        Args:
+            pa (PhotoAlbum): the application object: config, log, users,
+                             albums, status and the UI
+        """
+        s._name = 'users'
         s.pa = pa
         s.conf = pa.conf
         s.fileName = "%s/users.json" % s.conf.photoalbum['storageDir']
@@ -22,8 +37,13 @@ class Users():
             s.createDefaultUser()
         s.ensureAdmin()
 
+    def name(s):
+        return s._name
+
 
     def load(s):
+        """Loads the object.
+        """
         try:
             data = json.loads(fileGetContent(s.fileName))
         except (FileError, json.JSONDecodeError) as e:
@@ -43,6 +63,8 @@ class Users():
 
 
     def save(s):
+        """Saves the object.
+        """
         data = {'users': []}
         for user in s.list:
             data['users'].append({'id': user.id(),
@@ -62,6 +84,8 @@ class Users():
 
 
     def ensureAdmin(s):
+        """Ensures the admin.
+        """
         # D6: administrator is a user with options.is_admin=true. If there
         # is no administrator, defaultUser (or first enabled user) becomes
         # one and users.json is saved again.
@@ -83,6 +107,8 @@ class Users():
 
 
     def createDefaultUser(s):
+        """Creates the default user.
+        """
         conf = s.conf.photoalbum.get('defaultUser', {})
         name = conf.get('name', 'Administrator')
         login = conf.get('login', 'admin')
@@ -95,10 +121,21 @@ class Users():
 
 
     def enabledUsers(s):
+        """Returns the enabled users.
+        Returns:
+            list: the enabled users
+        """
         return [user for user in s.list if user.isEnabled()]
 
 
     def sha256(s, str):
+        """Returns the sha256.
+
+        Args:
+            str (str): the text to work with
+        Returns:
+            str: the sha256
+        """
         strBytes = str.encode('utf-8')
         sha256 = hashlib.sha256()
         sha256.update(strBytes)
@@ -106,16 +143,41 @@ class Users():
 
 
     def randomPassword(s, len=10):
+        """Returns the random password.
+
+        Args:
+            len (int): the length to take
+        Returns:
+            str: the random password
+        """
         characters = string.ascii_letters + string.digits
         password = ''.join(random.choice(characters) for _ in range(len))
         return password
 
 
     def randomAuthCode(s):
+        """Returns the random auth code.
+        Returns:
+            str: the random auth code
+        """
         return uuid.uuid4().hex + uuid.uuid4().hex[:8]
 
 
     def register(s, name, login, password=None, quiet=False, options=None):
+        """Registers the object.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            login (str): the login of the user
+            password (str): the password of the user
+            quiet (bool): True to say nothing to the user
+            options (dict): the permissions of the user: is_admin,
+                            can_view_private, read_only, folders,
+                            show_superprivate
+        Returns:
+            UsersUser: the register
+        """
         with s.lock:
             login = str(login or '').strip()
             if not login:
@@ -145,6 +207,13 @@ class Users():
 
 
     def userByLoginRc(s, login):
+        """Returns the user by login rc.
+
+        Args:
+            login (str): the login of the user
+        Returns:
+            UsersUser or None: the user by login rc
+        """
         for user in s.list:
             if user.login() == login:
                 return user
@@ -152,6 +221,13 @@ class Users():
 
 
     def userById(s, id):
+        """Returns the user by id.
+
+        Args:
+            id (str): the identifier of the object
+        Returns:
+            int: the user by id
+        """
         try:
             id = int(id)
         except (TypeError, ValueError):
@@ -163,6 +239,14 @@ class Users():
 
 
     def userByLoginAndPassword(s, login, password):
+        """Returns the user by login and password.
+
+        Args:
+            login (str): the login of the user
+            password (str): the password of the user
+        Returns:
+            UsersUser: the user by login and password
+        """
         encPassword = s.sha256(password)
         for user in s.enabledUsers():
             if user.login() == login and user.encPassword() == encPassword:
@@ -171,6 +255,13 @@ class Users():
 
 
     def userByAuthCode(s, authCode):
+        """Returns the user by auth code.
+
+        Args:
+            authCode (str): the auth code.
+        Returns:
+            str: the user by auth code
+        """
         # a user may have several sessions (logged in from different
         # devices) - search the code among all of them
         if not authCode:
@@ -187,6 +278,13 @@ class Users():
 
 
     def userByLogin(s, login):
+        """Returns the user by login.
+
+        Args:
+            login (str): the login of the user
+        Returns:
+            str: the user by login
+        """
         for user in s.list:
             if user.login() == login:
                 return user
@@ -194,13 +292,55 @@ class Users():
 
 
     def userByName(s, name):
+        """Returns the user by name.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+        Returns:
+            str: the user by name
+        """
         for user in s.list:
             if user.name() == name:
                 return user
         raise UserNotRegistredError("user %s is not registred" % name)
 
 
+    def byName(s, name):
+        """A user by the name of the console call (27.x).
+
+        Args:
+            name (str): the name of the user, a login or an id.
+        Returns:
+            UsersUser: the user object.
+        Raises:
+            UserNotRegistredError: no user with that name, login or id.
+        """
+        for user in s.list:
+            if user.name() == name:
+                return user
+        for user in s.list:
+            if user.login() == name:
+                return user
+        try:
+            return s.userById(int(name))
+        except (TypeError, ValueError, UserNotRegistredError):
+            raise UserNotRegistredError("user %s is not registred" % name)
+
+    def names(s):
+        """The names and logins of all users (a hint for the console).
+
+        Returns:
+            list: strings "name (login)" for every user.
+        """
+        return ['%s (%s)' % (user.name(), user.login()) for user in s.list]
+
     def removeUser(s, login):
+        """Removes the user.
+
+        Args:
+            login (str): the login of the user
+        """
         user = s.userByLogin(login)
         with s.lock:
             s.list.remove(user)
@@ -209,6 +349,21 @@ class Users():
 
     def updateUser(s, id, name=None, login=None, password=None,
                    isEnabled=None, options=None):
+        """Updates the user.
+
+        Args:
+            id (str): the identifier of the object
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            login (str): the login of the user
+            password (str): the password of the user
+            isEnabled (bool): True when the user is enabled (may log in)
+            options (dict): the permissions of the user: is_admin,
+                            can_view_private, read_only, folders,
+                            show_superprivate
+        Returns:
+            UsersUser: the update user
+        """
         # Change user record. Password change and deactivation clear
         # all sessions of the user (D13), so every device is logged out.
         with s.lock:
@@ -243,6 +398,13 @@ class Users():
 
 
     def deleteUser(s, id):
+        """Deletes the user.
+
+        Args:
+            id (str): the identifier of the object
+        Returns:
+            UsersUser: the delete user
+        """
         with s.lock:
             user = s.userById(id)
             s.list.remove(user)
@@ -251,11 +413,7 @@ class Users():
 
 
     def __repr__(s):
-        text = "List of users:\n"
-        for user in s.list:
-            text += "\t%s %s\n" % (user.login(),
-                                   "" if user.isEnabled() else "blocked")
-        return text
+        return "%s:%s" % (type(s).__name__, s.name())
 
 
 from Users_User import UsersUser

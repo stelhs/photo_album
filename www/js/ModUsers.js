@@ -50,6 +50,11 @@ function fmtIsoTime(iso) {
 }
 
 
+/**
+ * The "Users" page (#users): the user table for an administrator
+ *  (create, edit, block, delete, password, rights) and the own
+ *  password form for a regular user.
+ */
 export class ModUsers extends ModuleBase {
     constructor(ui) {
         super(ui, 'users', 'Пользователи')

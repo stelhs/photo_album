@@ -13,6 +13,14 @@ class AlbumsBlobsVideoMeta():
     # ffprobe, when installed, gives the same fields and overrides the
     # parsed values. Only the needed boxes/elements are read: a video of
     # several gigabytes is never read as a whole.
+    """The video metadata parser.
+
+    Reads the container of a video file (MP4/MOV/3GP boxes, MKV/WebM
+    EBML, AVI RIFF): sizes, duration, frame rate, codecs, audio and the
+    tags; ffprobe is used as an optional refinement when it is
+    installed. The result is the video block stored in the metadata of
+    the blob. Has no domain state: pure reading of a file or a buffer.
+    """
     MAX_BOX = 4194304
     MAX_MKV_HEAD = 8388608
     MAX_AVI_HEAD = 1048576
@@ -58,11 +66,29 @@ class AlbumsBlobsVideoMeta():
                  '\xa9swr': 'software'}
 
     def __init__(s, blobs):
+        """Creates the object.
+
+        Args:
+            blobs (AlbumsBlobs): the registry of the media blobs
+        """
+        s._name = 'videoMeta'
         s.blobs = blobs
         s.log = blobs.log
 
+    def name(s):
+        return s._name
+
 
     def fromFile(s, path, probe=None):
+        """Returns the from file.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+            probe (dict): the parsers answer about the video (ffprobe JSON)
+        Returns:
+            str: the from file
+        """
         # probe - the parsed ffprobe JSON of the file or None
         result = {}
         try:
@@ -78,6 +104,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def ordered(s, result):
+        """Returns the ordered.
+
+        Args:
+            result (dict): the dictionary with the fields of the result
+        Returns:
+            list: the ordered
+        """
         # the fields of 5.1 in the documented order
         rows = {}
         for key in AlbumsBlobsVideoMeta.FIELDS:
@@ -90,6 +123,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def merge(s, base, extra):
+        """Merges the object.
+
+        Args:
+            base (str): the start of the text
+            extra (dict): the extra fields of the audit entry
+        Returns:
+            dict: the merge
+        """
         result = dict(base)
         for key, value in (extra or {}).items():
             if value is None or value == '' or value == {}:
@@ -109,6 +150,14 @@ class AlbumsBlobsVideoMeta():
     # ----- containers -----
 
     def readContainer(s, path):
+        """Reads the container.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            dict: the read container
+        """
         with open(path, 'rb') as f:
             head = f.read(16)
         if len(head) < 12:
@@ -125,6 +174,16 @@ class AlbumsBlobsVideoMeta():
 
 
     def payload(s, f, start, end, limit=None):
+        """Returns the payload.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            limit (int): how many rows to return at most
+        Returns:
+            bytes: the payload
+        """
         size = end - start
         if size <= 0:
             return b''
@@ -135,6 +194,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def boxes(s, f, start, end):
+        """Returns the boxes.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+        """
         # MP4/MOV box headers: size(4) type(4) [size64 if size == 1]
         pos = start
         count = 0
@@ -162,6 +228,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMp4(s, path):
+        """Reads the mp4.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            dict: the read mp4
+        """
         info = {}
         with open(path, 'rb') as f:
             f.seek(0, os.SEEK_END)
@@ -176,6 +250,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMoov(s, f, start, end, info):
+        """Reads the moov.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         if end - start > AlbumsBlobsVideoMeta.MAX_BOX * 8:
             end = start + AlbumsBlobsVideoMeta.MAX_BOX * 8
         for kind, cstart, cend in s.boxes(f, start, end):
@@ -190,6 +272,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMvhd(s, f, start, end, info):
+        """Reads the mvhd.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         data = s.payload(f, start, end, 128)
         if len(data) < 20:
             return
@@ -210,6 +300,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readTrak(s, f, start, end, info):
+        """Reads the trak.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         track = {'hint': None}
         for kind, cstart, cend in s.boxes(f, start, end):
             if kind == 'tkhd':
@@ -239,6 +337,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readTkhd(s, f, start, end, track):
+        """Reads the tkhd.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            track (dict): the description of one media track of the video
+        """
         data = s.payload(f, start, end, 256)
         if len(data) < 84:
             return
@@ -257,12 +363,27 @@ class AlbumsBlobsVideoMeta():
 
     @staticmethod
     def fixed(raw):
+        """Returns the fixed.
+
+        Args:
+            raw (bytes or str): the raw text or bytes to work with
+        Returns:
+            float: the fixed
+        """
         value = int.from_bytes(raw, 'big', signed=True)
         return value / 65536.0
 
 
     @staticmethod
     def rotationOf(a, b):
+        """Returns the rotation of.
+
+        Args:
+            a (float): the first number of the rotation pair
+            b (float): the second number of the rotation pair
+        Returns:
+            int: the rotation of
+        """
         if abs(a) < 1e-6 and abs(b) < 1e-6:
             return 0
         deg = round(math.degrees(math.atan2(b, a)))
@@ -270,6 +391,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMdia(s, f, start, end, track):
+        """Reads the mdia.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            track (dict): the description of one media track of the video
+        """
         for kind, cstart, cend in s.boxes(f, start, end):
             if kind == 'hdlr':
                 data = s.payload(f, cstart, cend, 32)
@@ -291,6 +420,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMinf(s, f, start, end, track):
+        """Reads the minf.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            track (dict): the description of one media track of the video
+        """
         for kind, cstart, cend in s.boxes(f, start, end):
             if kind != 'stbl':
                 continue
@@ -302,6 +439,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readStsd(s, f, start, end, track):
+        """Reads the stsd.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            track (dict): the description of one media track of the video
+        """
         for kind, cstart, cend in s.boxes(f, start + 8, end):
             track['codecTag'] = kind
             hint = track.get('hint')
@@ -330,6 +475,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readAvcC(s, f, start, end):
+        """Reads the avc c.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+        Returns:
+            str or None: the read avc c
+        """
         # VisualSampleEntry: 78 bytes, then the child boxes
         for kind, cstart, cend in s.boxes(f, start + 78, end):
             if kind != 'avcC':
@@ -341,6 +495,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readHvcC(s, f, start, end):
+        """Reads the hvc c.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+        Returns:
+            str or None: the read hvc c
+        """
         for kind, cstart, cend in s.boxes(f, start + 78, end):
             if kind != 'hvcC':
                 continue
@@ -352,6 +515,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readStts(s, f, start, end, track):
+        """Reads the stts.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            track (dict): the description of one media track of the video
+        """
         # the table of sample times: one entry per group of frames, the
         # frame count of the track is the sum of the sample counts. The
         # table is read in chunks: a long video may have tens of
@@ -378,6 +549,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def readUdta(s, f, start, end, info):
+        """Reads the udta.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         tags = info.setdefault('tags', {})
         for kind, cstart, cend in s.boxes(f, start, end):
             if kind == 'meta':
@@ -389,12 +568,28 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMeta(s, f, start, end, info):
+        """Reads the meta.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         for kind, cstart, cend in s.boxes(f, start, end):
             if kind == 'ilst':
                 s.readIlst(f, cstart, cend, info)
 
 
     def readIlst(s, f, start, end, info):
+        """Reads the ilst.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         tags = info.setdefault('tags', {})
         for kind, cstart, cend in s.boxes(f, start, end):
             if kind == '----':
@@ -408,6 +603,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readFreeTag(s, f, start, end):
+        """Reads the free tag.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+        Returns:
+            tuple: the read free tag
+        """
         key = None
         value = None
         for kind, cstart, cend in s.boxes(f, start, end):
@@ -423,6 +627,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def tagValue(s, f, start, end):
+        """Returns the tag value.
+
+        Args:
+            f (file object): the opened file to read from or to write to
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+        Returns:
+            str or None: the tag value
+        """
         # a \xa9-tag holds one "data" box: type(4) locale(4) value
         for kind, cstart, cend in s.boxes(f, start, end):
             if kind != 'data':
@@ -436,6 +649,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def buildMp4(s, info):
+        """Builds the mp4.
+
+        Args:
+            info (dict): the dictionary with the details of the object
+        Returns:
+            dict: the build mp4
+        """
         result = {'container': 'mp4'}
         brand = info.get('brand') or ''
         if brand == 'qt  ':
@@ -471,6 +691,14 @@ class AlbumsBlobsVideoMeta():
     # ----- MKV / WebM (EBML) -----
 
     def readMkv(s, path):
+        """Reads the mkv.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            dict: the read mkv
+        """
         with open(path, 'rb') as f:
             data = f.read(AlbumsBlobsVideoMeta.MAX_MKV_HEAD)
         info = {}
@@ -491,6 +719,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMkvSegment(s, data, start, end, info):
+        """Reads the mkv segment.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         pos = start
         while pos < end:
             elem, pos = s.ebmlId(data, pos)
@@ -510,6 +747,14 @@ class AlbumsBlobsVideoMeta():
 
 
     def ebmlChildren(s, data, start, end):
+        """Returns the ebml children.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+        """
         pos = start
         count = 0
         while pos < end and count < 1000:
@@ -526,6 +771,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def ebmlId(s, data, pos):
+        """Returns the ebml id.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            pos (int): the position in the stream or in the text
+        Returns:
+            int: the ebml id
+        """
         if pos >= len(data):
             return None, pos
         first = data[pos]
@@ -539,6 +793,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def ebmlSize(s, data, pos):
+        """Returns the ebml size.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            pos (int): the position in the stream or in the text
+        Returns:
+            int: the ebml size
+        """
         if pos >= len(data):
             return None, pos
         first = data[pos]
@@ -555,12 +818,26 @@ class AlbumsBlobsVideoMeta():
 
 
     def ebmlUint(s, chunk):
+        """Returns the ebml uint.
+
+        Args:
+            chunk (bytes): the next chunk of the body
+        Returns:
+            int or None: the ebml uint
+        """
         if not chunk:
             return None
         return int.from_bytes(chunk, 'big')
 
 
     def ebmlFloat(s, chunk):
+        """Returns the ebml float.
+
+        Args:
+            chunk (bytes): the next chunk of the body
+        Returns:
+            float or None: the ebml float
+        """
         if len(chunk) == 4:
             import struct
             return struct.unpack('>f', chunk)[0]
@@ -571,10 +848,26 @@ class AlbumsBlobsVideoMeta():
 
 
     def ebmlText(s, chunk):
+        """Returns the ebml text.
+
+        Args:
+            chunk (bytes): the next chunk of the body
+        Returns:
+            str: the ebml text
+        """
         return chunk.decode('utf-8', 'replace').strip('\x00 \t\r\n')
 
 
     def readMkvInfo(s, data, start, end, info):
+        """Reads the mkv info.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         for elem, cstart, cend in s.ebmlChildren(data, start, end):
             chunk = data[cstart:cend]
             if elem == 0x2ad7b1:
@@ -600,6 +893,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMkvTracks(s, data, start, end, info):
+        """Reads the mkv tracks.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         for elem, cstart, cend in s.ebmlChildren(data, start, end):
             if elem != 0xae:
                 continue
@@ -622,6 +924,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMkvVideo(s, data, start, end, track):
+        """Reads the mkv video.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            track (dict): the description of one media track of the video
+        """
         for elem, cstart, cend in s.ebmlChildren(data, start, end):
             chunk = data[cstart:cend]
             if elem == 0xb0:
@@ -631,6 +942,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMkvAudio(s, data, start, end, track):
+        """Reads the mkv audio.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            track (dict): the description of one media track of the video
+        """
         for elem, cstart, cend in s.ebmlChildren(data, start, end):
             chunk = data[cstart:cend]
             if elem == 0xb5:
@@ -642,6 +962,12 @@ class AlbumsBlobsVideoMeta():
 
 
     def applyMkvTrack(s, info, track):
+        """Applies the mkv track.
+
+        Args:
+            info (dict): the dictionary with the details of the object
+            track (dict): the description of one media track of the video
+        """
         codecId = track.get('codecId') or ''
         codec = AlbumsBlobsVideoMeta.MKV_CODECS.get(codecId)
         if track.get('type') == 1:
@@ -669,6 +995,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readMkvTags(s, data, start, end, info):
+        """Reads the mkv tags.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         tags = info.setdefault('tags', {})
         for elem, cstart, cend in s.ebmlChildren(data, start, end):
             if elem != 0x7373:
@@ -690,6 +1025,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def buildMkv(s, info):
+        """Builds the mkv.
+
+        Args:
+            info (dict): the dictionary with the details of the object
+        Returns:
+            dict: the build mkv
+        """
         result = {'container': 'mkv'}
         scale = info.get('timecodeScale') or 1000000
         if info.get('mkvDuration'):
@@ -716,6 +1058,14 @@ class AlbumsBlobsVideoMeta():
     # ----- AVI (RIFF) -----
 
     def readAvi(s, path):
+        """Reads the avi.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            dict: the read avi
+        """
         with open(path, 'rb') as f:
             data = f.read(AlbumsBlobsVideoMeta.MAX_AVI_HEAD)
         info = {}
@@ -724,6 +1074,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readRiff(s, data, start, end, info):
+        """Reads the riff.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         pos = start
         while pos + 8 <= end:
             kind = data[pos:pos + 4]
@@ -743,6 +1102,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readAvih(s, data, start, end, info):
+        """Reads the avih.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         chunk = data[start:start + 40]
         if len(chunk) < 40:
             return
@@ -759,6 +1127,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readStrh(s, data, start, end, info):
+        """Reads the strh.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         chunk = data[start:start + 40]
         if len(chunk) < 36:
             return
@@ -774,6 +1151,15 @@ class AlbumsBlobsVideoMeta():
 
 
     def readStrf(s, data, start, end, info):
+        """Reads the strf.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            start (int): the offset of the box in the file in bytes
+            end (int): the offset of the end of the box in bytes
+            info (dict): the dictionary with the details of the object
+        """
         streamType = info.get('streamType')
         chunk = data[start:min(end, start + 40)]
         if streamType == 'vids' and len(chunk) >= 20:
@@ -804,6 +1190,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def buildAvi(s, info):
+        """Builds the avi.
+
+        Args:
+            info (dict): the dictionary with the details of the object
+        Returns:
+            dict: the build avi
+        """
         result = {'container': 'avi'}
         scale = info.get('streamScale') or 0
         rate = info.get('streamRate') or 0
@@ -825,6 +1218,14 @@ class AlbumsBlobsVideoMeta():
     # ----- ffprobe -----
 
     def fromProbe(s, data):
+        """Returns the from probe.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+        Returns:
+            dict: the from probe
+        """
         result = {}
         fmt = data.get('format') or {}
         names = str(fmt.get('format_name') or '').lower()
@@ -850,6 +1251,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def probeContainer(s, names):
+        """Probes the container.
+
+        Args:
+            names (list): the names
+        Returns:
+            str: the probe container
+        """
         if 'mp4' in names or 'mov' in names or '3gp' in names:
             return 'mp4'
         if 'matroska' in names or 'webm' in names:
@@ -860,6 +1268,12 @@ class AlbumsBlobsVideoMeta():
 
 
     def applyProbeVideo(s, result, stream):
+        """Applies the probe video.
+
+        Args:
+            result (dict): the dictionary with the fields of the result
+            stream (dict): the description of the stream collected so far
+        """
         codec = stream.get('codec_name')
         if codec:
             result['codec'] = str(codec)
@@ -882,6 +1296,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def probeFps(s, stream):
+        """Probes the fps.
+
+        Args:
+            stream (dict): the description of the stream collected so far
+        Returns:
+            float or None: the probe fps
+        """
         for key in ('avg_frame_rate', 'r_frame_rate'):
             raw = str(stream.get(key) or '')
             if '/' not in raw:
@@ -897,6 +1318,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def probeRotation(s, stream):
+        """Probes the rotation.
+
+        Args:
+            stream (dict): the description of the stream collected so far
+        Returns:
+            int or None: the probe rotation
+        """
         tags = stream.get('tags') or {}
         if tags.get('rotate') is not None:
             try:
@@ -913,6 +1341,12 @@ class AlbumsBlobsVideoMeta():
 
 
     def applyProbeAudio(s, result, stream):
+        """Applies the probe audio.
+
+        Args:
+            result (dict): the dictionary with the fields of the result
+            stream (dict): the description of the stream collected so far
+        """
         result['hasAudio'] = True
         audio = {}
         if stream.get('codec_name'):
@@ -934,6 +1368,13 @@ class AlbumsBlobsVideoMeta():
     # ----- tags and dates (shared by all containers) -----
 
     def applyTags(s, result, tags):
+        """Applies the tags.
+
+        Args:
+            result (dict): the dictionary with the fields of the result
+            tags (list or str): the tags (a list or a line with commas); None
+                                keeps the current ones
+        """
         low = {}
         for key, value in (tags or {}).items():
             if value is None:
@@ -972,6 +1413,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def parseIso6709(s, text):
+        """Parses the iso6709.
+
+        Args:
+            text (str): the text to work with
+        Returns:
+            dict or None: the parse iso6709
+        """
         m = AlbumsBlobsVideoMeta.ISO6709_RE.match(str(text or '').strip())
         if not m:
             return None
@@ -994,6 +1442,13 @@ class AlbumsBlobsVideoMeta():
 
 
     def applyDate(s, result, raw, utc=False):
+        """Applies the date.
+
+        Args:
+            result (dict): the dictionary with the fields of the result
+            raw (bytes or str): the raw text or bytes to work with
+            utc (bool): True to convert the date to UTC
+        """
         text = str(raw or '').strip()
         m = AlbumsBlobsVideoMeta.ISO_RE.match(text)
         if not m:
@@ -1024,6 +1479,12 @@ class AlbumsBlobsVideoMeta():
 
 
     def setUnixDate(s, result, ts):
+        """Sets the unix date.
+
+        Args:
+            result (dict): the dictionary with the fields of the result
+            ts (int): the unix time of the record
+        """
         try:
             ts = float(ts)
         except (TypeError, ValueError):
@@ -1038,6 +1499,13 @@ class AlbumsBlobsVideoMeta():
 
     @staticmethod
     def parseUtc(local):
+        """Parses the utc.
+
+        Args:
+            local (str): the path of the local (client) side
+        Returns:
+            int or None: the parse utc
+        """
         try:
             return calendar.timegm(time.strptime(local,
                                                  '%Y-%m-%dT%H:%M:%S'))
@@ -1047,16 +1515,37 @@ class AlbumsBlobsVideoMeta():
 
     @staticmethod
     def localIso(ts):
+        """Returns the local iso.
+
+        Args:
+            ts (int): the unix time of the record
+        Returns:
+            str: the local iso
+        """
         return time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(ts))
 
 
     @staticmethod
     def localOffset(ts):
+        """Returns the local offset.
+
+        Args:
+            ts (int): the unix time of the record
+        Returns:
+            int: the local offset
+        """
         return int(time.localtime(ts).tm_gmtoff / 60)
 
 
     @staticmethod
     def zoneMinutes(zone):
+        """Returns the zone minutes.
+
+        Args:
+            zone (str): the time zone of the date ("+03:00")
+        Returns:
+            int or None: the zone minutes
+        """
         text = str(zone or '')
         sign = -1 if text.startswith('-') else 1
         digits = text.lstrip('+-').replace(':', '')
@@ -1072,7 +1561,19 @@ class AlbumsBlobsVideoMeta():
 
     @staticmethod
     def toFloat(value):
+        """Returns the to float.
+
+        Args:
+            value (int, float or str): the raw value of the video tag
+        Returns:
+            float or None: the to float
+        """
         try:
             return float(value)
         except (TypeError, ValueError):
             return None
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())

@@ -12,13 +12,38 @@ class SyncFiles():
     # the file system, the remote one by "rsync --list-only" over the
     # same SSH (no data is transferred). The plan says what goes up to
     # the server and what may be deleted locally.
+    """The file lists and the synchronisation plan (13.7).
+
+    Reads the local file list by walking the storage, the server list
+    by rsync --list-only over the same SSH, keeps the manifest of the
+    last successful run and decides what goes up to the server and
+    which local files are the deletions of the server (to the sync
+    trash, never just away).
+    """
     def __init__(s, sync):
+        """Creates the object.
+
+        Args:
+            sync (bool): True to write the file to the disk at once (fsync)
+        """
+        s._name = 'syncFiles'
         s.sync = sync
         s.pa = sync.pa
         s.log = sync.log
 
+    def name(s):
+        return s._name
+
 
     def excluded(s, rel, excludes):
+        """Returns the excluded.
+
+        Args:
+            rel (str): the path relative to the album directory
+            excludes (list): the patterns of the files to skip
+        Returns:
+            bool: True or False: the answer of the check "excluded"
+        """
         # rel - path inside the storage with '/' separators
         parts = rel.split('/')
         for item in excludes:
@@ -31,6 +56,14 @@ class SyncFiles():
 
 
     def localList(s, conf, excludes):
+        """Returns the local list.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            excludes (list): the patterns of the files to skip
+        Returns:
+            list: the local list
+        """
         # rel path -> [size, mtime] of every local file that takes part
         # in the synchronisation
         local = s.sync.localPath(conf)
@@ -60,6 +93,14 @@ class SyncFiles():
 
 
     def remoteList(s, conf, excludes):
+        """Returns the remote list.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            excludes (list): the patterns of the files to skip
+        Returns:
+            list: the remote list
+        """
         # rel path -> size of every file on the server; the listing is
         # done by the remote rsync, so a wrong path or a broken SSH
         # fails here, before anything is changed on either side
@@ -95,6 +136,13 @@ class SyncFiles():
 
 
     def parseList(s, text):
+        """Parses the list.
+
+        Args:
+            text (str): the text to work with
+        Returns:
+            list: the parse list
+        """
         # "rsync --list-only" lines look like this:
         # "-rw-r--r--   1,234 2026/12/24 13:16:00 albums/one/photo.jpg"
         rows = {}
@@ -120,6 +168,13 @@ class SyncFiles():
 
 
     def videoRel(s, rel):
+        """Returns the video rel.
+
+        Args:
+            rel (str): the path relative to the album directory
+        Returns:
+            bool: True or False: the answer of the check "video rel"
+        """
         # a blob in blob_video/ or a video link inside an album folder
         if rel.startswith('blob_video/'):
             return True
@@ -131,6 +186,14 @@ class SyncFiles():
 
 
     def pullVisible(s, conf, remote):
+        """Returns the pull visible.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            remote (str): the path of the remote (server) side
+        Returns:
+            dict: the pull visible
+        """
         # what a pull can bring in: videos only with allowDownloadVideo
         if s.sync.allowDownloadVideo(conf):
             return dict(remote)
@@ -142,6 +205,16 @@ class SyncFiles():
 
 
     def plan(s, conf, remote, local, manifest):
+        """Returns the plan.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            remote (str): the path of the remote (server) side
+            local (str): the path of the local (client) side
+            manifest (dict): what the server had after the last sync
+        Returns:
+            list: the plan
+        """
         # 13.7: the server is the source of truth, but local data is
         # never thrown away:
         #   * the server has the file - the pull takes care of it;
@@ -179,6 +252,14 @@ class SyncFiles():
 
 
     def manifest(s, conf, excludes):
+        """Returns the manifest.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            excludes (list): the patterns of the files to skip
+        Returns:
+            list: the manifest
+        """
         # What the server has after the run, with the local size and
         # time: after a successful pull the local copy matches the
         # server, so the next run can tell a server deletion from a
@@ -193,6 +274,13 @@ class SyncFiles():
 
 
     def trashPath(s, local):
+        """Returns the trash path.
+
+        Args:
+            local (str): the path of the local (client) side
+        Returns:
+            str: the trash path
+        """
         # .cache/sync_trash/<time>/: the files mirrored as deleted are
         # moved here instead of being unlinked, so a wrong sync.host
         # or sync.storagePath can be undone by hand
@@ -201,6 +289,11 @@ class SyncFiles():
 
 
     def pruneTrash(s, local):
+        """Prunes the trash.
+
+        Args:
+            local (str): the path of the local (client) side
+        """
         # Keep the five newest trash folders only
         root = os.path.join(local, '.cache', 'sync_trash')
         try:
@@ -212,6 +305,14 @@ class SyncFiles():
 
 
     def deleteLocal(s, conf, rels):
+        """Deletes the local.
+
+        Args:
+            conf (dict): the "photoalbum" section of the configuration file
+            rels (list): the relative paths of the files
+        Returns:
+            int: the delete local
+        """
         # Mirror the deletions the server made: the files are moved to
         # the trash and the folders that became empty are removed; the
         # storage root itself is never removed
@@ -239,3 +340,8 @@ class SyncFiles():
                 folder = os.path.dirname(folder)
         s.pruneTrash(local)
         return deleted
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())

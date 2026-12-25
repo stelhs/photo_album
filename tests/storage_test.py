@@ -498,11 +498,12 @@ ck.check('parseIso6709 validates coordinates',
 # ===== folders: create/update/move =====
 
 ck.section('folder model')
-folder = albums.createFolder('', 'Тестовая папка', description='Описание',
+folder = albums.createAlbum('', 'Тестовая папка', description='Описание',
                              tags=['t1', 't1', 't2'], createdBy=7)
-ck.check('createFolder makes a slug, stores metadata and createdBy',
+ck.check('createAlbum makes a slug, stores metadata and createdBy',
          folder.path() == 'testovaya-papka' and
-         folder.name() == 'Тестовая папка' and
+         folder.name() == 'testovaya-papka' and
+         folder.title() == 'Тестовая папка' and
          folder.description() == 'Описание' and
          folder.tags() == ['t1', 't2'] and folder.createdBy() == 7 and
          folder.privacy() == 'public', vars(folder))
@@ -515,35 +516,37 @@ ck.check('folder metadata.json format',
          metaFile.get('createdBy') == 7 and
          metaFile.get('privacy') == 'public' and
          'shareToken' in metaFile, metaFile)
-dup = albums.createFolder('', 'Тестовая папка', createdBy=1)
+dup = albums.createAlbum('', 'Тестовая папка', createdBy=1)
 ck.check('duplicate folder title gets a unique slug',
          dup.path() == 'testovaya-papka-2' and dup.name() ==
-         'Тестовая папка', dup.path())
+         'testovaya-papka-2' and dup.title() == 'Тестовая папка',
+         dup.path())
 try:
-    albums.createFolder('', '   ')
+    albums.createAlbum('', '   ')
     emptyErr = False
 except Exception as e:
     emptyErr = type(e).__name__ == 'AlbumError'
 ck.check('empty folder name is rejected', emptyErr)
-sub = albums.createFolder(folder.path(), 'Дочерняя', createdBy=1)
+sub = albums.createAlbum(folder.path(), 'Дочерняя', createdBy=1)
 ck.check('child folder and displayPath',
          sub.path() == 'testovaya-papka/dochernyaya' and
          albums.displayPath(sub.path()) == 'Тестовая папка / Дочерняя' and
-         [f.path() for f in albums.childFolders(folder.path())] ==
+         [f.path() for f in albums.childAlbums(folder.path())] ==
          [sub.path()] and
-         [f.path() for f in albums.rootFolders()] ==
+         [f.path() for f in albums.rootAlbums()] ==
          sorted([folder.path(), dup.path()]), sub.path())
-ck.check('childFolders follows a folder move (children index)',
-         [f.path() for f in albums.childFolders(folder.path())] ==
+ck.check('childAlbums follows a folder move (children index)',
+         [f.path() for f in albums.childAlbums(folder.path())] ==
          [sub.path()] and
-         [f.path() for f in albums.childFolders('')] ==
+         [f.path() for f in albums.childAlbums('')] ==
          sorted([folder.path(), dup.path()]))
-moved = albums.updateFolder(sub.path(), name='Новое имя',
+moved = albums.updateAlbum(sub.path(), title='Новое имя',
                             description='Новое описание', tags='x y',
                             parentPath=dup.path())
-ck.check('updateFolder renames and moves the directory',
+ck.check('updateAlbum renames and moves the directory',
          moved.path() == 'testovaya-papka-2/novoe-imya' and
-         moved.name() == 'Новое имя' and
+         moved.name() == 'novoe-imya' and
+         moved.title() == 'Новое имя' and
          moved.description() == 'Новое описание' and
          moved.tags() == ['x', 'y'] and
          not os.path.exists(os.path.join(STORAGE, 'albums',
@@ -556,18 +559,18 @@ ck.check('moved folder metadata is saved',
                                 'metadata.json')).get('name') ==
          'Новое имя')
 try:
-    albums.updateFolder(moved.path(), parentPath=moved.path())
+    albums.updateAlbum(moved.path(), parentPath=moved.path())
     selfMove = False
 except Exception as e:
     selfMove = type(e).__name__ == 'AlbumError'
 ck.check('a folder cannot be moved into its own subtree', selfMove)
-ck.check('childFolders follows a move to another parent',
-         albums.childFolders(folder.path()) == [] and
-         [f.path() for f in albums.childFolders(dup.path())] ==
+ck.check('childAlbums follows a move to another parent',
+         albums.childAlbums(folder.path()) == [] and
+         [f.path() for f in albums.childAlbums(dup.path())] ==
          [moved.path()] and
-         albums.folderByName(dup.path(), 'Новое имя') is moved,
-         ([f.path() for f in albums.childFolders(dup.path())],
-          [f.path() for f in albums.childFolders(folder.path())]))
+         albums.albumByTitle(dup.path(), 'Новое имя') is moved,
+         ([f.path() for f in albums.childAlbums(dup.path())],
+          [f.path() for f in albums.childAlbums(folder.path())]))
 
 # ===== actualization: import files from albums/ =====
 
@@ -589,10 +592,10 @@ pngHash = hashlib.sha256(PNG).hexdigest()
 clipHash = hashlib.sha256(CLIP).hexdigest()
 warnings = albums.actualize()
 ck.check('actualize renames the folder by metadata name',
-         'ruchnaya-papka' in albums.folders and
-         'manual' not in albums.folders and
+         'ruchnaya-papka' in albums.albums and
+         'manual' not in albums.albums and
          os.path.isdir(os.path.join(STORAGE, 'albums', 'ruchnaya-papka')),
-         list(albums.folders.keys()))
+         list(albums.albums.keys()))
 ck.check('actualize imports files into content-addressed blobs',
          os.path.isfile(os.path.join(STORAGE, 'blob_photo',
                                      '%s.jpg' % manualHash)) and
@@ -614,11 +617,11 @@ ck.check('actualize creates valid relative symlinks',
                                          'ruchnaya-papka', 'ignore.txt')),
          dir_names(os.path.join(STORAGE, 'albums', 'ruchnaya-papka')))
 ck.check('duplicate content uses one blob and two links',
-         albums.folders['ruchnaya-papka'].links.get('photo1.jpg') ==
+         albums.albums['ruchnaya-papka'].links.get('photo1.jpg') ==
          '%s.jpg' % manualHash and
-         albums.folders['ruchnaya-papka'].links.get('photo1_copy.jpg') ==
+         albums.albums['ruchnaya-papka'].links.get('photo1_copy.jpg') ==
          '%s.jpg' % manualHash and
-         len(albums.folders['ruchnaya-papka'].links) == 3 and
+         len(albums.albums['ruchnaya-papka'].links) == 3 and
          list(blobs.physical.values()).count('%s.jpg' % manualHash) == 1)
 ck.check('actualize warns about a non-media file',
          any('ignore.txt' in w for w in warnings), warnings)
@@ -641,22 +644,24 @@ ck.check('status warnings carry the absolute path for the page',
          badFileRow[0].get('code') == 'actualize',
          badFileRow)
 ck.check('manual metadata is kept after actualize',
-         albums.folders['ruchnaya-papka'].name() == 'Ручная папка' and
-         albums.folders['ruchnaya-papka'].description() == 'из диска' and
-         albums.folders['ruchnaya-papka'].tags() == ['ручная', 'тест'] and
-         albums.folders['ruchnaya-papka'].createdBy() == 7)
-nestedFolder = albums.folderByPath('ruchnaya-papka/nested')
+         albums.albums['ruchnaya-papka'].name() == 'ruchnaya-papka' and
+         albums.albums['ruchnaya-papka'].title() == 'Ручная папка' and
+         albums.albums['ruchnaya-papka'].description() == 'из диска' and
+         albums.albums['ruchnaya-papka'].tags() == ['ручная', 'тест'] and
+         albums.albums['ruchnaya-papka'].createdBy() == 7)
+nestedFolder = albums.albumByPath('ruchnaya-papka/nested')
 ck.check('subfolder without metadata gets minimal metadata.json',
          os.path.isfile(os.path.join(STORAGE, 'albums',
                                      'ruchnaya-papka', 'nested',
                                      'metadata.json')) and
          nestedFolder.name() == 'nested' and
+         nestedFolder.title() == 'nested' and
          nestedFolder.privacy() == 'public' and
          nestedFolder.description() == '')
 ck.check('tree.json and linkmap.json are written',
          os.path.isfile(albums.treeFilePath()) and
          os.path.isfile(albums.linkMapPath()) and
-         'ruchnaya-papka' in (albums.tree.foldersData() or {}) and
+         'ruchnaya-papka' in albums.treeData() and
          manualHash in albums.linkMap(), albums.linkMap().get(manualHash))
 metaFirst = blobs.meta(manualHash, kind='photo')
 metaSecond = blobs.meta(manualHash, kind='photo')
@@ -694,10 +699,10 @@ ck.check('imported video has width/height and video block',
 # remove the non-media file and run actualize again: idempotent
 os.remove(os.path.join(STORAGE, 'albums', 'ruchnaya-papka', 'ignore.txt'))
 countsBefore = (len(blobs.physical), len(blobs.physicalVideo),
-                len(albums.folders['ruchnaya-papka'].links))
+                len(albums.albums['ruchnaya-papka'].links))
 warnings2 = albums.actualize()
 countsAfter = (len(blobs.physical), len(blobs.physicalVideo),
-               len(albums.folders['ruchnaya-papka'].links))
+               len(albums.albums['ruchnaya-papka'].links))
 ck.check('actualize is idempotent on a clean storage',
          warnings2 == [] and countsBefore == countsAfter,
          (warnings2, countsBefore, countsAfter))
@@ -716,8 +721,8 @@ write_bytes(os.path.join(rawAChild, 'снимок 2.JPG'), EXIF_JPG)
 write_bytes(os.path.join(rawB, 'снимок 3.JPG'), EXIF_JPG)
 albums.actualize()
 diskNames = dir_names(albumsDir)
-slugA = albums.folderByName('', 'Отчёт 2024! (черновик)')
-slugB = albums.folderByName('', 'Отчёт 2024 (черновик)')
+slugA = albums.albumByTitle('', 'Отчёт 2024! (черновик)')
+slugB = albums.albumByTitle('', 'Отчёт 2024 (черновик)')
 ck.check('actualize renames manual folders to latin slugs',
          slugA is not None and slugB is not None and
          slugA.path() == 'otchet-2024-chernovik-2' and
@@ -727,7 +732,7 @@ ck.check('actualize renames manual folders to latin slugs',
          'otchet-2024-chernovik-2' in diskNames,
          (diskNames, getattr(slugA, '_path', None),
           getattr(slugB, '_path', None)))
-childA = albums.folderByName(slugA.path(), 'Вложенная папка 2')
+childA = albums.albumByTitle(slugA.path(), 'Вложенная папка 2')
 ck.check('nested manual folders are renamed as well',
          childA is not None and childA.path() ==
          'otchet-2024-chernovik-2/vlozhennaya-papka-2' and
@@ -738,15 +743,16 @@ ck.check('nested manual folders are renamed as well',
 ck.check('every folder directory name is a latin slug',
          all(re.match(r'^[a-z0-9_-]+$', name) for name in diskNames) and
          all(re.match(r'^[a-z0-9_/-]+$', path)
-             for path in albums.folders), sorted(albums.folders))
+             for path in albums.albums), sorted(albums.albums))
 ck.check('a manual folder keeps the Russian display name',
-         slugA.name() == 'Отчёт 2024! (черновик)' and
-         slugB.name() == 'Отчёт 2024 (черновик)' and
-         childA.name() == 'Вложенная папка 2' and
+         slugA.name() == 'otchet-2024-chernovik-2' and
+         slugA.title() == 'Отчёт 2024! (черновик)' and
+         slugB.title() == 'Отчёт 2024 (черновик)' and
+         childA.title() == 'Вложенная папка 2' and
          albums.displayPath(slugA.path()) == 'Отчёт 2024! (черновик)' and
          albums.displayPath(childA.path()) ==
          'Отчёт 2024! (черновик) / Вложенная папка 2',
-         [slugA.name(), childA.name()])
+         [slugA.title(), childA.title()])
 ck.check('the metadata of a renamed manual folder is written',
          read_json(os.path.join(albumsDir, 'otchet-2024-chernovik-2',
                                 'metadata.json')).get('name') ==
@@ -768,19 +774,20 @@ warningsSlug = albums.actualize()
 ck.check('a second actualize keeps the slug names',
          warningsSlug == [] and
          not os.path.exists(rawA) and not os.path.exists(rawB) and
-         albums.folderByName('', 'Отчёт 2024! (черновик)').path() ==
+         albums.albumByTitle('', 'Отчёт 2024! (черновик)').path() ==
          'otchet-2024-chernovik-2' and
          albums.migration.get('renames', 0) >= 8,
          (warningsSlug, albums.migration))
 # a folder renamed by hand gets a slug of its new name too
-slugMoved = albums.updateFolder(slugB.path(), name='Отчёт 2024 (новый)')
+slugMoved = albums.updateAlbum(slugB.path(), title='Отчёт 2024 (новый)')
 ck.check('a folder renamed by hand gets a slug of the new name',
          slugMoved.path() == 'otchet-2024-novyy' and
-         slugMoved.name() == 'Отчёт 2024 (новый)' and
+         slugMoved.name() == 'otchet-2024-novyy' and
+         slugMoved.title() == 'Отчёт 2024 (новый)' and
          os.path.isdir(os.path.join(albumsDir, 'otchet-2024-novyy')),
          slugMoved.path())
-albums.deleteFolder(albums.folderByName('', 'Отчёт 2024 (новый)').path())
-albums.deleteFolder(albums.folderByName('', 'Отчёт 2024! (черновик)').path())
+albums.deleteAlbum(albums.albumByTitle('', 'Отчёт 2024 (новый)').path())
+albums.deleteAlbum(albums.albumByTitle('', 'Отчёт 2024! (черновик)').path())
 albums.actualize()
 
 # ===== restore links from tree.json =====
@@ -801,7 +808,7 @@ treeFile = albums.treeFilePath()
 treeBackup = read_bytes(treeFile)
 write_bytes(treeFile, b'{broken json')
 ck.check('broken tree.json load returns None and keeps a broken copy',
-         albums.tree.load() is None and
+         albums.treeLoad() is None and
          bool([n for n in dir_names(os.path.dirname(treeFile))
                if n.startswith('tree.json.broken')]),
          dir_names(os.path.dirname(treeFile)))
@@ -812,24 +819,25 @@ except Exception as e:
     treeErr = type(e).__name__ == 'TreeError'
 ck.check('restoreLinks raises TreeError without a valid tree.json',
          treeErr)
-albums.tree.rebuild()
+albums.treeReset()
+albums.saveTree()
 ck.check('tree.json is rebuilt after corruption',
          os.path.isfile(treeFile) and
-         'ruchnaya-papka' in (albums.tree.foldersData() or {}))
+         'ruchnaya-papka' in albums.treeData())
 write_bytes(treeFile, treeBackup)
 
 # ===== copy/move/delete links, folders, blobs =====
 
 ck.section('copy, move, delete and cleanup')
-copyTarget = albums.createFolder('', 'Копии', createdBy=1)
+copyTarget = albums.createAlbum('', 'Копии', createdBy=1)
 resCopy = albums.copyPhotos('ruchnaya-papka', copyTarget.path(),
                             ['photo2.png'])
 ck.check('copyPhotos creates a link to the same blob',
          resCopy.get('copied') == 1 and
          resCopy.get('links') == ['photo2.png'] and
-         albums.folders[copyTarget.path()].links.get('photo2.png') ==
+         albums.albums[copyTarget.path()].links.get('photo2.png') ==
          '%s.png' % pngHash and
-         'photo2.png' in albums.folders['ruchnaya-papka'].links, resCopy)
+         'photo2.png' in albums.albums['ruchnaya-papka'].links, resCopy)
 resSkip = albums.copyPhotos('ruchnaya-papka', copyTarget.path(),
                             ['photo2.png'])
 ck.check('copyPhotos is idempotent for a blob already in the target',
@@ -841,15 +849,15 @@ ck.check('movePhotos moves only selected links',
          resMove.get('moved') == 1 and
          resMove.get('links') == ['photo1_copy.jpg'] and
          'photo1_copy.jpg' not in
-         albums.folders['ruchnaya-papka'].links and
-         'photo1_copy.jpg' in albums.folders[copyTarget.path()].links,
+         albums.albums['ruchnaya-papka'].links and
+         'photo1_copy.jpg' in albums.albums[copyTarget.path()].links,
          resMove)
 resMoveSkip = albums.movePhotos('ruchnaya-papka', copyTarget.path(),
                                 ['photo2.png'])
 ck.check('movePhotos into a folder with the same blob removes source link',
          resMoveSkip.get('moved') == 0 and
          resMoveSkip.get('skipped') == ['photo2.png'] and
-         'photo2.png' not in albums.folders['ruchnaya-papka'].links,
+         'photo2.png' not in albums.albums['ruchnaya-papka'].links,
          resMoveSkip)
 try:
     albums.copyPhotos('ruchnaya-papka', copyTarget.path(), ['missing.png'])
@@ -859,18 +867,18 @@ except Exception as e:
 ck.check('copyPhotos of an unknown link raises PhotoNotFound', missingCopy)
 
 # deleteLink: the blob stays until actualization
-tmpFolder = albums.createFolder('', 'Удаление', createdBy=1)
+tmpFolder = albums.createAlbum('', 'Удаление', createdBy=1)
 uploaded = albums.uploadPhoto(tmpFolder.path(), 'del.png', PNG,
                               'image/png', createdBy=1)
 delHash = uploaded.get('hash')
 ck.check('uploadPhoto stores a link and returns the row',
          uploaded.get('hash') == pngHash and
          uploaded.get('name') == 'del.png' and
-         albums.folders[tmpFolder.path()].links.get('del.png') ==
+         albums.albums[tmpFolder.path()].links.get('del.png') ==
          '%s.png' % pngHash, uploaded)
 albums.deleteLink(tmpFolder.path(), 'del.png')
 ck.check('deleteLink removes only the link',
-         not albums.folders[tmpFolder.path()].links and
+         not albums.albums[tmpFolder.path()].links and
          os.path.isfile(blobs.blobPath('%s.png' % pngHash,
                                        kind='photo')))
 # the blob is still referenced by copyTarget, so it must survive actualize
@@ -900,28 +908,28 @@ ck.check('actualize removes an orphan blob, metadata, thumb and poster',
          not os.path.exists(os.path.join(STORAGE, '.cache', 'posters',
                                          '%s.jpg' % orphanHash)))
 
-# deleteFolder removes the subtree from the map and the disk
-delRoot = albums.createFolder('', 'Удалить корень', createdBy=1)
-delChild = albums.createFolder(delRoot.path(), 'Ребёнок', createdBy=1)
+# deleteAlbum removes the subtree from the map and the disk
+delRoot = albums.createAlbum('', 'Удалить корень', createdBy=1)
+delChild = albums.createAlbum(delRoot.path(), 'Ребёнок', createdBy=1)
 albums.uploadPhoto(delChild.path(), 'x.png', PNG, 'image/png',
                    createdBy=1)
-albums.deleteFolder(delRoot.path())
-ck.check('deleteFolder removes the folder, its subfolders and disk tree',
-         delRoot.path() not in albums.folders and
-         delChild.path() not in albums.folders and
+albums.deleteAlbum(delRoot.path())
+ck.check('deleteAlbum removes the folder, its subfolders and disk tree',
+         delRoot.path() not in albums.albums and
+         delChild.path() not in albums.albums and
          not os.path.exists(os.path.join(STORAGE, 'albums',
                                          delRoot.path())))
 # deleteMediaHash removes all links and the blob
-mediaFolderA = albums.createFolder('', 'Медиа A', createdBy=1)
-mediaFolderB = albums.createFolder('', 'Медиа B', createdBy=1)
+mediaFolderA = albums.createAlbum('', 'Медиа A', createdBy=1)
+mediaFolderB = albums.createAlbum('', 'Медиа B', createdBy=1)
 rowA = albums.uploadPhoto(mediaFolderA.path(), 'm.png', PNG,
                           'image/png', createdBy=1)
 albums.copyPhotos(mediaFolderA.path(), mediaFolderB.path(), ['m.png'])
 deleted = albums.deleteMediaHash(rowA.get('hash'))
 ck.check('deleteMediaHash removes every link and the blob',
          deleted.get('hash') == pngHash and deleted.get('links') == 3 and
-         'm.png' not in albums.folders[mediaFolderA.path()].links and
-         'm.png' not in albums.folders[mediaFolderB.path()].links and
+         'm.png' not in albums.albums[mediaFolderA.path()].links and
+         'm.png' not in albums.albums[mediaFolderB.path()].links and
          not os.path.isfile(blobs.blobPath('%s.png' % pngHash,
                                            kind='photo')), deleted)
 try:
@@ -1102,8 +1110,8 @@ ck.check('ensureDirs creates all storage directories',
 # ===== sharing rules (direct model methods) =====
 
 ck.section('sharing model')
-shareFolder = albums.createFolder('', 'Шаринг', createdBy=1)
-shareChild = albums.createFolder(shareFolder.path(), 'Подпапка',
+shareFolder = albums.createAlbum('', 'Шаринг', createdBy=1)
+shareChild = albums.createAlbum(shareFolder.path(), 'Подпапка',
                                  createdBy=1)
 pubRow = albums.uploadPhoto(shareFolder.path(), 'public.png', PNG,
                             'image/png', createdBy=1)
@@ -1124,14 +1132,14 @@ albums.uploadPhoto(shareChild.path(), 'child.png', PNG + b'C',
 token = albums.shareEnable(shareFolder.path(), subfolders=True, userId=1)
 ck.check('shareEnable makes a 32-hex token and an active share',
          len(token) == 32 and re.match(r'^[0-9a-f]{32}$', token) and
-         albums.folderByShareToken(token).path() == shareFolder.path() and
-         albums.shareActive(albums.folderByShareToken(token)), token)
+         albums.albumByShareToken(token).path() == shareFolder.path() and
+         albums.shareActive(albums.albumByShareToken(token)), token)
 listed = albums.sharesList()
 ck.check('sharesList contains the active share',
          any(row.get('token') == token and
              row.get('path') == shareFolder.path() and
              row.get('shareSubfolders') is True for row in listed), listed)
-pf = albums.publicFolderDict(albums.folderByShareToken(token))
+pf = albums.publicAlbumDict(albums.albumByShareToken(token))
 names = [p.get('name') for p in (pf.get('photos') or [])]
 ck.check('public share of a public root shows only public non-foreign photos',
          'public.png' in names and 'private.png' not in names and
@@ -1140,38 +1148,38 @@ ck.check('public share of a public root shows only public non-foreign photos',
 ck.check('public share lists visible subfolders when subfolders=true',
          any(f.get('path') == shareChild.path()
              for f in (pf.get('folders') or [])), pf.get('folders'))
-albums.updateFolder(shareFolder.path(), privacy='private')
-pf2 = albums.publicFolderDict(albums.folderByShareToken(token))
+albums.updateAlbum(shareFolder.path(), privacy='private')
+pf2 = albums.publicAlbumDict(albums.albumByShareToken(token))
 names2 = [p.get('name') for p in (pf2.get('photos') or [])]
 ck.check('private share root shows private photos but never superPrivate '
          'or foreign',
          'private.png' in names2 and 'super.png' not in names2 and
          'foreign.png' not in names2, names2)
-albums.updateFolder(shareFolder.path(), privacy='public')
+albums.updateAlbum(shareFolder.path(), privacy='public')
 token2 = albums.shareEnable(shareFolder.path(), subfolders=False, userId=1)
-pf3 = albums.publicFolderDict(albums.folderByShareToken(token2))
+pf3 = albums.publicAlbumDict(albums.albumByShareToken(token2))
 ck.check('share with subfolders=false hides child folders',
          pf3.get('folders') == [] and
-         not albums.shareFolderVisible(
-             albums.folderByShareToken(token2), shareChild), pf3)
+         not albums.shareAlbumVisible(
+             albums.albumByShareToken(token2), shareChild), pf3)
 # expired and disabled shares
-f = albums.folderByShareToken(token2)
+f = albums.albumByShareToken(token2)
 f.setShareExpired(int(time.time()) - 5)
 f.saveMeta()
 ck.check('expired share is inactive and its token stops working',
          not albums.shareActive(f))
 try:
-    albums.folderByShareToken(token2)
+    albums.albumByShareToken(token2)
     expiredOk = False
 except Exception as e:
     expiredOk = type(e).__name__ == 'FolderNotFound' and \
         'expired' in str(e)
-ck.check('folderByShareToken reports an expired share', expiredOk)
+ck.check('albumByShareToken reports an expired share', expiredOk)
 disabled = albums.shareDisable(shareFolder.path())
 ck.check('shareDisable clears the token and returns it',
          disabled == token2 and
-         albums.folderByPath(shareFolder.path()).shareToken() is None and
-         not albums.shareActive(albums.folderByPath(shareFolder.path())),
+         albums.albumByPath(shareFolder.path()).shareToken() is None and
+         not albums.shareActive(albums.albumByPath(shareFolder.path())),
          disabled)
 
 # ===== access rules (6.5, 6.6): who may change what =====
@@ -1187,7 +1195,7 @@ class FakeUser():
         s.readOnlyFlag = readOnly
         s.canPrivate = canPrivate
         s.showSuper = showSuperprivate
-        s.foldersList = folders or []
+        s.albumsList = folders or []
 
     def id(s):
         return s.uid
@@ -1208,10 +1216,10 @@ class FakeUser():
         return s.showSuper
 
     def folders(s):
-        return s.foldersList
+        return s.albumsList
 
 
-rightsFolder = albums.createFolder('', 'Права доступа', createdBy=7)
+rightsFolder = albums.createAlbum('', 'Права доступа', createdBy=7)
 # a distinct photo: the blob author is the user who uploaded it
 rightsPhoto = albums.uploadPhoto(rightsFolder.path(), 'rights.png',
                                  PNG + b'rights', 'image/png', createdBy=7)
@@ -1241,7 +1249,7 @@ ck.check('a read-only user may not change anything',
          and readOnlyOwner.canEditPhotoMeta(rightsHash) is False and
          readOnlyOwner.canModifyFolder(rightsFolder) is False and
          readOnlyOwner.canCreate('') is False)
-foreignFolder = albums.createFolder('', 'Чужая папка', createdBy=8)
+foreignFolder = albums.createAlbum('', 'Чужая папка', createdBy=8)
 foreignPhoto = albums.uploadPhoto(foreignFolder.path(), 'foreign.png',
                                   PNG + b'foreign', 'image/png',
                                   createdBy=7)
@@ -1261,18 +1269,18 @@ ck.check('a restricted user creates only inside the allowed folders',
          scoped.canCreate('') is False and
          scoped.canCreate(rightsFolder.path()) is True and
          scoped.canCreate('ruchnaya-papka') is False)
-hiddenFolder = albums.createFolder('', 'Скрытое', createdBy=7)
-albums.updateFolder(hiddenFolder.path(), privacy='private')
+hiddenFolder = albums.createAlbum('', 'Скрытое', createdBy=7)
+albums.updateAlbum(hiddenFolder.path(), privacy='private')
 hiddenPhoto = albums.uploadPhoto(hiddenFolder.path(), 'secret.png',
                                  PNG + b'secret', 'image/png', createdBy=7)
 albums.updatePhotoMeta(hiddenPhoto.get('hash'), privacy='private')
 ck.check('a private folder is hidden from a user without the right',
-         other.visible(albums.folderByPath(hiddenFolder.path())) is False
-         and other.hiddenCounts(albums.folderByPath(hiddenFolder.path()))
+         other.visible(albums.albumByPath(hiddenFolder.path())) is False
+         and other.hiddenCounts(albums.albumByPath(hiddenFolder.path()))
          .get('photos') == 1 and
          albums.Access(albums, FakeUser(8, canPrivate=True))
-         .visible(albums.folderByPath(hiddenFolder.path())) is True,
-         other.hiddenCounts(albums.folderByPath(hiddenFolder.path())))
+         .visible(albums.albumByPath(hiddenFolder.path())) is True,
+         other.hiddenCounts(albums.albumByPath(hiddenFolder.path())))
 privatePhoto = albums.uploadPhoto(rightsFolder.path(), 'private.png',
                                   PNG + b'private', 'image/png',
                                   createdBy=7)
@@ -1288,9 +1296,9 @@ ck.check('the access cache key differs for different users',
          admin.cacheKey().startswith('1|1|') and
          albums.Access(albums, None).cacheKey() == 'all',
          (owner.cacheKey(), admin.cacheKey()))
-albums.deleteFolder(rightsFolder.path())
-albums.deleteFolder(hiddenFolder.path())
-albums.deleteFolder(foreignFolder.path())
+albums.deleteAlbum(rightsFolder.path())
+albums.deleteAlbum(hiddenFolder.path())
+albums.deleteAlbum(foreignFolder.path())
 
 # ===== helpers that the API leans on =====
 
@@ -1299,24 +1307,24 @@ ck.check('tokenize splits text into lower case words',
          albums.tokenize('Привет, Мир! 2024') ==
          {'привет', 'мир', '2024'} and albums.tokenize('') == set())
 ck.check('folder link helpers return blob hashes',
-         albums.folders['ruchnaya-papka'].linkHash('photo1.jpg') ==
+         albums.albums['ruchnaya-papka'].linkHash('photo1.jpg') ==
          manualHash and
-         albums.folders['ruchnaya-papka'].linkHash('missing.jpg') is None
-         and manualHash in albums.folders['ruchnaya-papka'].blobHashes())
-emptyFolder = albums.createFolder('', 'Пустая для удаления', createdBy=1)
+         albums.albums['ruchnaya-papka'].linkHash('missing.jpg') is None
+         and manualHash in albums.albums['ruchnaya-papka'].blobHashes())
+emptyFolder = albums.createAlbum('', 'Пустая для удаления', createdBy=1)
 ck.check('an empty folder may be deleted without a confirmation',
-         albums.folderCanDelete(emptyFolder.path()) is True)
+         albums.albumCanDelete(emptyFolder.path()) is True)
 albums.uploadPhoto(emptyFolder.path(), 'one.png', PNG, 'image/png',
                    createdBy=1)
 ck.check('a folder with photos is not empty',
-         albums.folderCanDelete(emptyFolder.path()) is False)
+         albums.albumCanDelete(emptyFolder.path()) is False)
 emptyFolder.setCreatedBy(5)
 emptyFolder.saveMeta()
 ck.check('setCreatedBy is stored in the folder metadata',
          read_json(os.path.join(emptyFolder.absPath(),
                                 'metadata.json')).get('createdBy') == 5 and
          emptyFolder.createdBy() == 5)
-albums.deleteFolder(emptyFolder.path())
+albums.deleteAlbum(emptyFolder.path())
 ck.check('mediaKindOfFile tells photos and videos from other files',
          blobs.mediaKindOfFile(os.path.join(HERE, 'fixtures',
                                             'test.png')) == 'photo' and
@@ -1378,6 +1386,532 @@ ck.check('cleanExpired removes an expired archive',
 ck.check('activeBuilding has no archives when nothing is being built',
          archives.activeBuilding(userId=adminUser.id()) == [] and
          archives.activeBuilding(shareToken='x') == [])
+
+# ===== 27.x: value objects, blob entities, links, exceptions =====
+
+ck.section('value objects and entities')
+from BlobHash import BlobHash
+from BlobName import BlobName
+from Tags import Tags
+from PrivacyLevel import PrivacyLevel
+from GpsPoint import GpsPoint
+from Meta import Meta
+from Link import Link
+from Blob import Blob
+from Photo import Photo
+from Video import Video
+from Options import Options
+from FolderScope import FolderScope
+from Session import Session
+from Exceptions import FolderNotFound
+
+goodHash = 'a' * 64
+ck.check('BlobHash parses, validates and builds a blob name',
+         BlobHash.parse(goodHash) == goodHash and
+         BlobHash.parse('zz') is None and
+         BlobHash.isValid(goodHash) and not BlobHash.isValid('x') and
+         BlobHash(goodHash).blobName('jpg') == '%s.jpg' % goodHash)
+try:
+    BlobHash.fromString('bad')
+    hashErr = ''
+except Exception as e:
+    hashErr = type(e).__name__
+ck.check('BlobHash.fromString raises BlobHashError', hashErr == 'BlobHashError',
+         hashErr)
+ck.check('BlobName splits a name into hash and extension',
+         BlobName('%s.JPG' % goodHash).hash() == goodHash and
+         BlobName('%s.JPG' % goodHash).ext() == 'jpg' and
+         BlobName.parse('nope.jpg') is None and
+         BlobName.fromHash(goodHash, '.png') == '%s.png' % goodHash)
+try:
+    BlobName.fromString('nope')
+    nameErr = ''
+except Exception as e:
+    nameErr = type(e).__name__
+ck.check('BlobName.fromString raises BlobNameError',
+         nameErr == 'BlobNameError', nameErr)
+ck.check('Tags normalizes and answers contains',
+         Tags('a, b  a') == ['a', 'b'] and
+         Tags(['x', 'x', ' y ']).contains('y') and
+         Tags(['x']).toList() == ['x'] and Tags(['a']).text() == 'a')
+ck.check('PrivacyLevel keeps the three levels and reads unknown as public',
+         PrivacyLevel('private').isPrivate() and
+         PrivacyLevel('superPrivate').isSuperPrivate() and
+         PrivacyLevel('public').isPublic() and
+         PrivacyLevel('hack') == 'public' and
+         PrivacyLevel.LEVELS == ('public', 'private', 'superPrivate'))
+ck.check('GpsPoint stores the point and rejects zeros and bad ranges',
+         GpsPoint(53.8, 27.6, 51.1).lat() == 53.8 and
+         GpsPoint(53.8, 27.6, 51.1).alt() == 51.1 and
+         GpsPoint.isValid(53.8, 27.6) and
+         not GpsPoint.isValid(0, 0) and
+         not GpsPoint.isValid(91, 10) and not GpsPoint.isValid('x', 1))
+someMeta = Meta({'origName': 'a.jpg', 'tags': ['t'], 'privacy': 'private',
+                 'updated': 5})
+ck.check('Meta gives tags, privacy, updated and requires fields',
+         someMeta.tags() == ['t'] and someMeta.privacy() == 'private' and
+         someMeta.updatedAt() == 5 and someMeta.require('origName') == 'a.jpg')
+try:
+    someMeta.require('absent')
+    metaErr = ''
+except Exception as e:
+    metaErr = type(e).__name__
+ck.check('Meta.require raises MetaFieldError', metaErr == 'MetaFieldError',
+         metaErr)
+ck.check('Meta.conflictWinner takes the newer updated',
+         someMeta.conflictWinner({'updated': 1}).get('updated') == 5 and
+         someMeta.conflictWinner({'updated': 9}).get('updated') == 9)
+ck.check('Blobs give out blob objects of the right kind',
+         isinstance(blobs.byName('%s.jpg' % clipHash), Photo) and
+         isinstance(blobs.byName('%s.mp4' % clipHash), Video) and
+         isinstance(blobs.byHash(clipHash, 'video'), Video) and
+         isinstance(blobs.byHash(pngHash), Photo) and
+         blobs.byName('%s.jpg' % clipHash).kind() == 'photo' and
+         blobs.byHash(clipHash, 'video').kind() == 'video' and
+         blobs.byHash(pngHash).hash() == pngHash and
+         len(blobs.all('photo')) == len(blobs.physical))
+try:
+    blobs.byHash('b' * 64)
+    blobErr = ''
+except Exception as e:
+    blobErr = type(e).__name__
+ck.check('Blobs.byHash raises BlobNotFound for an unknown blob',
+         blobErr == 'BlobNotFound', blobErr)
+voFolder = albums.createAlbum('', 'Объекты значений', createdBy=1)
+voPhoto = albums.uploadPhoto(voFolder.path(), 'vo.png', PNG + b'vo',
+                             'image/png', createdBy=1)
+voHash = voPhoto.get('hash')
+blobObj = blobs.byHash(voHash)
+ck.check('a blob object knows its links and its size',
+         isinstance(blobObj, Photo) and
+         blobObj.size() == os.path.getsize(blobObj.path()) and
+         blobObj.linkCount() == 1 and
+         blobObj.links()[0].get('path') == voFolder.path() and
+         blobObj.links()[0].get('linkName') == 'vo.png' and
+         blobObj.meta().get('origName') == 'vo.png')
+linksCol = albums.albumByPath(voFolder.path()).links
+ck.check('the links of an album are a collection of Link objects',
+         isinstance(linksCol, dict) and linksCol.count() == 1 and
+         linksCol.byHash(voHash)[0].name() == 'vo.png' and
+         linksCol.ofKind('photo')[0].blob().kind() == 'photo' and
+         voHash in linksCol.hashes() and
+         isinstance(linksCol.link('vo.png'), Link) and
+         linksCol.link('vo.png').blob().hash() == voHash)
+try:
+    linksCol.link('no-such-link')
+    linkErr = ''
+except Exception as e:
+    linkErr = type(e).__name__
+ck.check('a missing link raises LinkNotFound',
+         linkErr == 'LinkNotFound' and linksCol.find('x') is None,
+         linkErr)
+albums.deleteAlbum(voFolder.path())
+ck.check('every class of src/ has __repr__',
+         all(hasattr(obj, '__repr__') for obj in
+             (albums, blobs, albums.overview, pa.status, pa.users,
+              voFolder)), 'missing repr')
+
+# ===== 27.x: _name / name() / byName() and the console helpers =====
+
+ck.section('names and byName')
+
+for obj in (pa, albums, blobs, pa.status, pa.users, albums.overview,
+            pa.audit, albums.archives()):
+    okName = (hasattr(obj, '_name') and isinstance(obj.name(), str) and
+              repr(obj) == '%s:%s' % (type(obj).__name__, obj.name()))
+    ck.check('name() and repr of %s' % type(obj).__name__, okName,
+             repr(obj))
+
+valNames = [(BlobHash('c' * 64), 'c' * 64), (BlobName('c' * 64 + '.png'),
+            'c' * 64 + '.png'), (PrivacyLevel('private'), 'private'),
+            (Tags(['a', 'b']), 'a, b'), (Options({'is_admin': True}),
+            'options'), (FolderScope(['a/b']), 'scope'),
+            (Session('code1'), 'session:code1')]
+ck.check('value objects know their names',
+         all(obj.name() == name and
+             repr(obj).startswith('%s:' % type(obj).__name__)
+             for obj, name in valNames),
+         [(repr(obj), obj.name()) for obj, name in valNames])
+ck.check('a GpsPoint shows its coordinates in its name',
+         GpsPoint(55.75, 37.62).name() == '55.75,37.62' and
+         GpsPoint().name() == 'gps')
+ck.check('a Meta takes the original file name as its name',
+         Meta({'origName': 'a.jpg'}).name() == 'a.jpg' and
+         Meta({'mime': 'image/png'}).name() == 'image/png' and
+         Meta().name() == 'meta')
+ck.check('errors have a name too',
+         FolderNotFound('x').name() == 'FolderNotFound' and
+         repr(FolderNotFound('x')).startswith('FolderNotFound:'))
+
+nmRoot = albums.createAlbum('', 'Бункеры для имён')
+nmSub = nmRoot.createSubfolder('Гранит', 'описание', ['гранит'])
+nmSlug = nmRoot.path()
+ck.check('Albums.byName finds an album by the slug path',
+         albums.byName(nmSlug) is albums.albumByPath(nmSlug) and
+         albums.byName('%s/%s' % (nmSlug, nmSub.dirName())) is
+         albums.albumByPath(nmSub.path()))
+ck.check('Albums.byName finds an album by the display path',
+         albums.byName('Бункеры для имён / Гранит') is nmSub and
+         albums.byName('  Бункеры для имён/Гранит  ') is nmSub and
+         albums.byName('%s/Гранит' % nmSlug) is nmSub and
+         albums.byName(nmSub.path()) is nmSub)
+ck.check('Albums.paths lists the slug paths of the storage',
+         nmSlug in albums.paths() and nmSub.path() in albums.paths() and
+         albums.paths() == sorted(albums.paths()))
+try:
+    albums.byName('Нет / Такого')
+    byNameErr = ''
+except FolderNotFound as e:
+    byNameErr = str(e)
+ck.check('Albums.byName names the available albums when not found',
+         'is not found' in byNameErr and nmSlug in byNameErr,
+         byNameErr)
+try:
+    albums.byName('')
+    byNameEmpty = ''
+except Exception as e:
+    byNameEmpty = type(e).__name__
+ck.check('Albums.byName rejects an empty name',
+         byNameEmpty == 'FolderNotFound', byNameEmpty)
+
+ck.check('Users.byName finds a user by name, login and id',
+         pa.users.byName('Administrator') is pa.users.userById(1) and
+         pa.users.byName('admin') is pa.users.userById(1) and
+         pa.users.byName('1') is pa.users.userById(1))
+try:
+    pa.users.byName('no-such-user')
+    userErr = ''
+except Exception as e:
+    userErr = type(e).__name__
+ck.check('Users.byName raises for an unknown user',
+         userErr == 'UserNotRegistredError' and
+         any('admin' in row for row in pa.users.names()), userErr)
+
+ck.section('the console helpers of an album')
+
+imgFile = os.path.join(WORK, 'console-img.png')
+with open(imgFile, 'wb') as f:
+    f.write(PNG)
+manyFile = os.path.join(WORK, 'console-second.png')
+with open(manyFile, 'wb') as f:
+    f.write(PNG + b'second')
+manyDir = os.path.join(WORK, 'console-dir')
+os.makedirs(manyDir, exist_ok=True)
+with open(os.path.join(manyDir, 'in-dir.png'), 'wb') as f:
+    f.write(PNG + b'indir')
+with open(os.path.join(manyDir, 'readme.txt'), 'w') as f:
+    f.write('not media')
+
+newLink = nmSub.addPhoto(imgFile, name='стена.png')
+ck.check('album.addPhoto uploads a local file and returns its link',
+         isinstance(newLink, Link) and newLink.name() == 'стена.png' and
+         isinstance(newLink.blob(), Photo) and
+         newLink.blob().size() == len(PNG) and
+         nmSub.linkNames() == ['стена.png'] and
+         nmSub.link('стена.png').blob().hash() == newLink.hash() and
+         nmSub.photo('стена.png') is not None)
+ck.check('album.photos, album.videos and album.media give the blobs',
+         len(nmSub.photos()) == 1 and nmSub.videos() == [] and
+         len(nmSub.media()) == 1 and
+         nmSub.media('photo')[0].kind() == 'photo' and
+         nmSub.linkNames('video') == [])
+moreLinks = nmSub.addPhotos([manyFile])
+ck.check('album.addPhotos uploads a list of files',
+         len(moreLinks) == 1 and len(nmSub.photos()) == 2,
+         nmSub.linkNames())
+dirLinks = nmSub.addFolder(manyDir)
+ck.check('album.addFolder takes only media files of a folder',
+         len(dirLinks) == 1 and dirLinks[0].name() == 'in-dir.png' and
+         nmSub.linkNames() == ['console-second.png', 'in-dir.png',
+                               'стена.png'], nmSub.linkNames())
+metaNew = nmSub.setPhotoMeta('стена.png', description='стена грота',
+                             tags=['гранит', 'стены'])
+ck.check('album.setPhotoMeta changes description and tags',
+         metaNew.get('description') == 'стена грота' and
+         metaNew.get('tags') == ['гранит', 'стены'] and
+         nmSub.photo('стена.png').meta().get('tags') ==
+         ['гранит', 'стены'] and
+         nmSub.photo('стена.png').meta().get('description') ==
+         'стена грота', metaNew)
+showText = nmSub.show()
+ck.check('album.show prints the album content',
+         'стена.png' in showText and 'photo' in showText and
+         'Бункеры для имён' not in showText and
+         'Гранит' in showText, showText)
+ck.check('album.info keeps the brief of the folder',
+         nmSub.info().get('name') == 'Гранит' and
+         nmSub.info().get('photoCount') == 3)
+ck.check('album.children and album.subfolder walk the tree',
+         nmRoot.children() == [nmSub] and
+         nmRoot.subfolder('Гранит') is nmSub and
+         nmRoot.subfolder(nmSub.dirName()) is nmSub)
+
+copyRes = nmSub.copyPhotoTo('стена.png', nmRoot)
+ck.check('album.copyPhotoTo copies the link into another album',
+         copyRes.get('copied') == 1 and copyRes.get('links') ==
+         ['стена.png'] and nmRoot.linkNames() == ['стена.png'] and
+         len(nmSub.photos()) == 3)
+moveRes = nmSub.movePhotoTo('in-dir.png', nmRoot)
+ck.check('album.movePhotoTo moves the link and keeps the blob',
+         moveRes.get('moved') == 1 and
+         'in-dir.png' not in nmSub.linkNames() and
+         'in-dir.png' in nmRoot.linkNames() and
+         blobs.exists(newLink.hash()))
+moveAll = nmSub.moveTo(nmRoot.name())
+ck.check('album.moveTo takes all links into another album',
+         moveAll.get('moved') == 1 and nmSub.linkNames() == [] and
+         sorted(nmRoot.linkNames()) == ['console-second.png',
+                                        'in-dir.png', 'стена.png'],
+         moveAll)
+copyAlbum = nmRoot.copyTo(nmSub)
+ck.check('album.copyTo copies all links into another album by its name',
+         copyAlbum.get('copied') == 3 and len(nmSub.linkNames()) == 3,
+         copyAlbum)
+backRes = nmSub.moveTo(nmRoot)
+ck.check('album.moveTo into an album object works too',
+         backRes.get('skipped') == ['console-second.png', 'in-dir.png',
+                                    'стена.png'] and
+         nmSub.linkNames() == [], backRes)
+nmRoot.removePhoto('стена.png')
+ck.check('album.removePhoto removes one link only',
+         'стена.png' not in nmRoot.linkNames() and
+         blobs.exists(newLink.hash()))
+try:
+    nmRoot.removePhoto('нет-такого.png')
+    removeErr = ''
+except Exception as e:
+    removeErr = type(e).__name__
+ck.check('album.removePhoto raises PhotoNotFound',
+         removeErr == 'PhotoNotFound', removeErr)
+edited = nmRoot.edit(description='новое описание', tags=['имя', 'тест'],
+                     privacy='private')
+ck.check('album.edit changes description, tags and privacy',
+         edited.description() == 'новое описание' and
+         edited.tags() == ['имя', 'тест'] and
+         edited.privacy() == 'private' and
+         albums.albumByPath(edited.path()).privacy() == 'private')
+nmRoot.edit(privacy='public')
+token = nmRoot.share(subfolders=True, userId=1)
+ck.check('album.share opens a public link and unshare closes it',
+         isinstance(token, str) and len(token) == 32 and
+         albums.albumByPath(nmRoot.path()).shareToken() == token and
+         nmRoot.unshare() is not None and
+         albums.albumByPath(nmRoot.path()).shareToken() is None)
+oldPath = nmRoot.path()
+renamed = nmRoot.rename('Бункеры переименованы')
+ck.check('album.rename changes the display title and the slug name',
+         renamed.title() == 'Бункеры переименованы' and
+         renamed.name() == 'bunkery-pereimenovany' and
+         renamed.path() != oldPath and
+         renamed.path() in albums.paths() and
+         albums.byName('bunkery-pereimenovany') is renamed and
+         albums.byName('Бункеры переименованы') is renamed,
+         (oldPath, renamed.path(), renamed.name(), renamed.title()))
+deletedPath = renamed.path()
+deletedAbs = renamed.absPath()
+renamed.delete()
+ck.check('album.delete removes the album from the storage',
+         deletedPath not in albums.paths() and
+         not os.path.exists(deletedAbs))
+
+from PhotoAlbum import PhotoAlbum
+
+ck.section('the console helpers of the application')
+
+appAlbum = pa.createAlbum('Альбом из консоли', tags=['консоль'])
+ck.check('pa.album finds the album by its display name',
+         pa.album('Альбом из консоли') is appAlbum and
+         pa.album(appAlbum.path()) is appAlbum)
+appLink = pa.upload('Альбом из консоли', imgFile)
+ck.check('pa.upload puts a local file into an album',
+         isinstance(appLink, Link) and
+         appAlbum.linkNames() == ['console-img.png'] and
+         pa.album(appAlbum.path()).photos()[0].hash() == appLink.hash())
+ck.check('pa.user finds a user',
+         pa.user('admin') is pa.users.userById(1) and
+         pa.user('Administrator') is pa.users.userById(1))
+actRes = pa.actualize(meta=False)
+ck.check('pa.actualize runs the actualization at once',
+         isinstance(actRes, list) and
+         appAlbum.path() in albums.paths(), actRes)
+ck.check('pa.statusInfo and pa.summary describe the storage',
+         isinstance(pa.statusInfo(), dict) and
+         isinstance(pa.summary(), dict) and
+         pa.summary().get('foldersCount') == len(albums.albums) and
+         pa.summary().get('photos', {}).get('count') ==
+         len(blobs.physical), pa.summary().get('foldersCount'))
+ck.check('pa.warnings and pa.search answer the console',
+         isinstance(pa.warnings(), list) and
+         any(row.get('path') == appAlbum.path()
+             for row in pa.search('консоль').get('folders', [])))
+ck.check('pa.integrity checks the blobs',
+         isinstance(pa.integrity(), dict))
+steps = []
+paSteps = PhotoAlbum(startUi=False, progress=steps.append)
+ck.check('PhotoAlbum reports its start-up steps',
+         len(steps) >= 5 and any('хранилище' in row for row in steps)
+         and any('альбомов' in row for row in steps) and
+         steps[-1] == 'готово', steps)
+paSteps.destroy()
+appPath = appAlbum.path()
+appAlbum.delete()
+ck.check('the console album is deleted',
+         appPath not in albums.paths())
+
+# ===== 27.x: Album and its parts: the tree in the albums, archives =====
+
+ck.section('Album: the tree, the parts and the archives')
+from Album import Album
+from Album_Folder import AlbumFolder
+from Album_Archive import AlbumArchive
+from Album_Presenter import AlbumPresenter
+
+treeRoot = albums.createAlbum('', 'Дерево альбомов')
+treeBranch = treeRoot.createSubfolder('Ветка')
+treeLeaf = treeBranch.createSubfolder('Лист')
+ck.check('an album knows its parent and its own children',
+         isinstance(treeRoot, Album) and
+         treeRoot.parent() is None and
+         treeBranch.parent() is treeRoot and
+         treeLeaf.parent() is treeBranch and
+         treeRoot.children() == [treeBranch] and
+         treeBranch.children() == [treeLeaf] and
+         treeLeaf.children() == [])
+ck.check('rootAlbums and childAlbums follow the albums themselves',
+         treeRoot in albums.rootAlbums() and
+         albums.childAlbums(treeRoot.path()) == [treeBranch] and
+         albums.childAlbums(treeBranch.path()) == [treeLeaf] and
+         albums.childAlbums('no-such-album') == [] and
+         albums.childAlbums('') == albums.rootAlbums())
+ck.check('an album knows its subtree and its breadcrumbs',
+         treeRoot.subtree() == [treeRoot, treeBranch, treeLeaf] and
+         treeLeaf.subtree() == [treeLeaf] and
+         [row['name'] for row in treeLeaf.breadcrumbs()] ==
+         ['Дерево альбомов', 'Ветка', 'Лист'] and
+         treeRoot.depth() == 0 and treeLeaf.depth() == 2,
+         treeLeaf.breadcrumbs())
+ck.check('Album.Folder holds the directory and the metadata.json',
+         isinstance(treeRoot.folder, AlbumFolder) and
+         treeRoot.folder.absPath() == treeRoot.absPath() and
+         os.path.isfile(treeRoot.folder.metaPath()) and
+         treeRoot.folder.exists() and
+         treeRoot.folder.readMeta().get('name') == 'Дерево альбомов' and
+         treeRoot.folder.dirName() == treeRoot.dirName() and
+         treeRoot.folder.parentDirPath() == '')
+ck.check('Album.Presenter makes the JSON of one album',
+         isinstance(treeRoot.presenter(), AlbumPresenter) and
+         treeRoot.presenter().albumBrief() == albums.albumBrief(treeRoot) and
+         treeRoot.presenter().albumBrief().get('name') == 'Дерево альбомов')
+ck.check('Album.Links is the link collection of the album',
+         isinstance(treeRoot.links, Album.Links))
+otherRoot = albums.createAlbum('', 'Другой альбом')
+movedAlbum = treeRoot.createSubfolder('Переезд')
+resMoved = movedAlbum.setParent(otherRoot)
+ck.check('album.setParent moves the album under another parent',
+         resMoved is albums.byName('Другой альбом/Переезд') and
+         movedAlbum.parent() is otherRoot and
+         otherRoot.children() == [movedAlbum] and
+         treeRoot.children() == [treeBranch] and
+         os.path.isfile(os.path.join(STORAGE, 'albums',
+                                     'drugoy-albom', movedAlbum.dirName(),
+                                     'metadata.json')),
+         (movedAlbum.path(), os.listdir(os.path.join(
+             STORAGE, 'albums', otherRoot.dirName()))))
+backAlbum = movedAlbum.setParent(treeRoot)
+ck.check('album.setParent(treeRoot) brings it back',
+         backAlbum.parent() is treeRoot and
+         backAlbum in treeRoot.children() and
+         movedAlbum not in otherRoot.children())
+
+treePhoto = treeRoot.addPhoto(imgFile, name='tree.png')
+ck.check('the tree snapshot lists the links of the albums',
+         'tree.png' in [row['name'] for row in
+                        albums.treeSnapshot()[treeRoot.path()]] and
+         albums.saveTree() in (True, False) and
+         treeRoot.path() in albums.treeData())
+ck.check('saveTree writes nothing when the links did not change',
+         albums.saveTree() is False)
+archive = treeRoot.archive('photos', subfolders=True)
+ck.check('album.archive starts the packing of the album',
+         isinstance(archive, AlbumArchive) and
+         archive.kind() == 'photos' and
+         archive.name() == archive.id() and
+         archive.archiveState() in ('building', 'ready') and
+         archive.id() in [row['id'] for row in albums.archives().list()])
+archiveEnd = time.time() + 20
+while time.time() < archiveEnd and not archive.refresh().ready():
+    if archive.archiveState() == 'error':
+        break
+    time.sleep(0.05)
+ck.check('the archive of the album gets ready and is listed by the album',
+         archive.ready() and archive.downloadUrl().startswith(
+             '/api/archive/') and
+         os.path.isfile(archive.zipPath()) and
+         archive.id() in [row.id() for row in treeRoot.archives()] and
+         archive.id() not in [row.id() for row in otherRoot.archives()],
+         archive.state())
+listed = albums.archives().byName(archive.id())
+ck.check('Albums.Archives.byName returns the stored state of the archive',
+         listed.get('id') == archive.id() and
+         listed.get('path') == treeRoot.path())
+removedId = archive.id()
+archive.remove()
+ck.check('Album.Archive.remove removes the archive',
+         removedId not in [row['id'] for row in albums.archives().list()] and
+         not os.path.exists(archive.zipPath()))
+ck.check('pa.status.archives is the archives service of the albums',
+         pa.status.archives is albums.archives())
+treeRoot.delete()
+otherRoot.delete()
+ck.check('deleting the albums clears the tree',
+         treeRoot.path() not in albums.paths() and
+         otherRoot.path() not in albums.paths() and
+         not os.path.exists(os.path.join(STORAGE, 'albums',
+                                         'derevo-albomov')))
+
+# ===== 27.x: name() is the latin folder name, title() is the display name =====
+
+ck.section('album name() and title()')
+nt = albums.createAlbum('', 'Бункеры и Гранит')
+ck.check('album.name() is the latin name of the directory on the disk',
+         nt.name() == 'bunkery-i-granit' and
+         nt.dirName() == nt.name() and
+         nt.path() == 'bunkery-i-granit' and
+         os.path.isdir(os.path.join(STORAGE, 'albums', nt.name())))
+ck.check('album.title() is the russian name shown in the interface',
+         nt.title() == 'Бункеры и Гранит' and
+         nt.metaDict().get('name') == 'Бункеры и Гранит' and
+         read_json(os.path.join(STORAGE, 'albums', nt.name(),
+                                'metadata.json')).get('name') ==
+         'Бункеры и Гранит')
+ntChild = nt.createSubalbum('Гранит')
+ck.check('Albums.byName takes the album name (the slug path)',
+         albums.byName('bunkery-i-granit') is nt and
+         albums.byName('bunkery-i-granit/granit') is ntChild and
+         albums.byName(ntChild.path()) is ntChild and
+         albums.byName('bunkery-i-granit/' + ntChild.name()) is ntChild)
+ck.check('Albums.byName still understands titles of the albums',
+         albums.byName('Бункеры и Гранит') is nt and
+         albums.byName('Бункеры и Гранит / Гранит') is ntChild and
+         albums.byName('bunkery-i-granit/Гранит') is ntChild)
+brief = albums.albumBrief(ntChild)
+ck.check('the JSON keeps name = title and dirName = name',
+         brief.get('name') == 'Гранит' and
+         brief.get('dirName') == 'granit' and
+         brief.get('path') == 'bunkery-i-granit/granit' and
+         brief.get('displayPath') == 'Бункеры и Гранит / Гранит', brief)
+ntRenamed = nt.rename('Бункеры 2')
+ck.check('renaming changes the title and the latin name follows it',
+         ntRenamed.title() == 'Бункеры 2' and
+         ntRenamed.name() == 'bunkery-2' and
+         ntChild.name() == 'granit' and
+         ntChild.title() == 'Гранит' and
+         ntChild.parent() is ntRenamed)
+ntRenamed.delete()
+ck.check('the renamed album is deleted from the disk and the map',
+         'bunkery-2' not in albums.albums and
+         'bunkery-2/granit' not in albums.albums and
+         not os.path.exists(os.path.join(STORAGE, 'albums', 'bunkery-2')))
 
 # ===== final: summary after all operations =====
 

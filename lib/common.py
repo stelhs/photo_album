@@ -2,7 +2,32 @@ import os, math, datetime, time, fnmatch, threading
 
 
 class FileError(Exception):
-    pass
+    """A file operation failed: missing file, no rights, bad data."""
+
+    def __init__(s, *args):
+        """Stores the message of the error.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+        Returns:
+            FileError: the new error object.
+        """
+        super().__init__(*args)
+        s._name = type(s).__name__
+
+    def name(s):
+        """The class name of the error.
+
+        Returns:
+            str: the identifier of the error.
+        """
+        return s._name
+
+    def __repr__(s):
+        return "%s:%s" % (s.name(), str(s))
+
 
 def filePutContent(filename, data):
     try:

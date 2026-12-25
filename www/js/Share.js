@@ -52,6 +52,11 @@ function shareGo(el, event) {
 window.shareGo = shareGo
 
 
+/**
+ * The public page of a share link (/s/TOKEN/...): the album content
+ *  without a login, the navigation inside the shared tree, the
+ *  archives made by the link.
+ */
 class SharePage {
     constructor() {
         this.div = document.getElementById('shareContent')

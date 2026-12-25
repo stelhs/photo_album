@@ -943,7 +943,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      metaCacheClear() (смена поколения). blobs.meta() отдаёт копию словаря,
      поэтому правки вызывающего в кэш не попадают. Albums держит индекс
      «родитель → папки» (childrenIndex), сбрасываемый при любом изменении
-     карты папок (foldersTouched), поэтому childFolders() и folderByName()
+     карты альбомов (linkTree), поэтому childAlbums() и albumByTitle()
      не обходят всё дерево на каждый вызов; kindOfBlob() берёт расширение
      без os.path. Зачем: на сетевом хранилище (NFS) каждый запрос читал
      тысячи <hash>.json (список папок — до 9 тысяч чтений, 1.5–2.9 с), а
@@ -1132,7 +1132,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      read_only, доступные папки, владение, подтверждение удаления папки
      со скрытым содержимым), операции с папками (создание, слаг,
      дубликаты, переименование/перенос, запрет переноса в себя,
-     folder/date, createDateFolder), копирование/перенос/удаление ссылок,
+     folder/date), копирование/перенос/удаление ссылок,
      обновление метаданных фото, bulk-теги, удаление медиа с
      подтверждением, upload/check, лимиты maxPhotoSize/место, санитайзинг
      имён, Content-Type по содержимому, публичные ссылки (фильтрация
@@ -1141,7 +1141,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      скрытые объекты), аудит (фильтры/страницы, JSON Lines, отсутствие
      паролей), статус (сводка, security, syncDisabled, restore ссылки),
      архивы (admin/пользователь, видимость, чужие архивы, ошибки).
-25.4. tests/storage_test.py — белый ящик хранилища и парсеров (136
+25.4. tests/storage_test.py — белый ящик хранилища и парсеров (230
      проверок, без HTTP): именование (normalizeTags, transliterate,
      titleToDirName, cleanLinkName, uniqueLinkName, normalizePath, kind/
      mime/sniff/ext, imageSizeByHeader), EXIF (JPEG/PNG/WebP/TIFF, нулевая
@@ -1157,16 +1157,32 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      предупреждения с полным путём файла — Albums.Warning.path и
      summary()['warnings'][].path),
      restoreLinks и битый tree.json, copyPhotos/movePhotos/deleteLink/
-     deleteFolder/deleteMediaHash, очистка сирот (блоб/мета/миниатюра/
+     deleteAlbum/deleteMediaHash, очистка сирот (блоб/мета/миниатюра/
      постер), videosTop/heavyFolders/summary/saveStatsSnapshot/
      statusWarnings, ensureThumb/fillPhotoSize/recalcMetadataFile/
      verifyBlob/checkIntegrity, cleanupTmp, миграция постеров, правила
      шаринга и публичной фильтрации, правила доступа (владелец папки,
      автор блоба, администратор, read_only, ограниченные папки,
      скрытые объекты, ключ кэша), вспомогательные функции (tokenize,
-     linkHash/blobHashes, folderCanDelete, setCreatedBy, mediaKindOfFile,
+     linkHash/blobHashes, albumCanDelete, setCreatedBy, mediaKindOfFile,
      checkUpload), архивы (сборка zip, права в списке, getForShare,
-     cleanExpired, activeBuilding).
+     cleanExpired, activeBuilding), имена объектов (_name/name()/__repr__
+     через name() у коллекций, сервисов и value-объектов, имена ошибок),
+     поиск byName (Albums: слаг-путь, путь показа, смешанный, подсказка
+     доступных при FolderNotFound; Users; LinkCollection; Archives),
+     консольные хелперы альбома (addPhoto/addPhotos/addFolder, photos/
+     videos/media, linkNames, link, photo, setPhotoMeta, edit, rename,
+     copyPhotoTo/movePhotoTo/copyTo/moveTo, removePhoto, share/unshare,
+     children/subfolder, info/show, delete) и приложения (pa.album,
+     createAlbum, upload, user, actualize, integrity, summary,
+     statusInfo, warnings, search, шаги старта через progress),
+     Album и его части (parent/children/subtree/setParent, Album.Folder,
+     Album.Presenter, Album.Links, Album.Archive, albums.archives(),
+     Album.Archive.remove), снимок ссылок (treeSnapshot/saveTree/
+     treeLoad/treeData), удаление дерева без Albums_Tree, имена альбома
+     (name() = слаг каталога, title() = имя для показа, каталог
+     album.name()/metadata.json/albumBrief: name = title, dirName = name,
+     byName по name и по title, rename меняет title и слаг).
 25.5. tests/reliability_test.py — проверки надёжности (порт 18096):
      идемпотентность миграции, обрыв загрузки, нехватка места, битые
      metadata.json, проверка архива, отмена сборки архива, перенос папки
@@ -1205,7 +1221,7 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      статические ссылки index.html/share.html, наличие PhotoSwipe и
      ui.css, UTF-8 шаблонов.
 25.9. Критерии готовности: всё из разделов 8–24 работает; python3
-     tests/run_all.py завершается с failed checks: 0 (661 проверка);
+     tests/run_all.py завершается с failed checks: 0 (755 проверок);
      на пустом хранилище создаётся пользователь defaultUser и пустое
      дерево; на существующем хранилище миграции идут сами; сервер работает
      и без PIL/ffmpeg (миниатюры/постеры не создаются, остальное — да,
@@ -1232,10 +1248,49 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      Exceptions.py        коды ошибок приложения (CodedError, UploadError,
                           ArchiveError, ArchiveNotFound, FolderNotFound,
                           TreeError, StatusCancelled, ...)
-     Albums.py            папки/файлы/ссылки: актуализация, миграции,
-                          операции с папками и фото, restoreLinks,
-                          checkIntegrity, ensurePosters, summary, поиск
-     Albums_Folder.py     модель папки (metadata.json, share-поля)
+     Albums.py            коллекция альбомов: карта всех альбомов,
+                          актуализация, миграции, restoreLinks,
+                          checkIntegrity, ensurePosters, поиск, права,
+                          снимок tree.json (saveTree/treeLoad/treeData),
+                          JSON корня (rootDict) и «Сведений» (mediaInfo);
+                          тонкие делегаты к Album/Album.Presenter/
+                          Albums.Summary под старыми именами
+     Album.py             Album: ОДИН альбом (фундаментальная единица):
+                          путь, поля metadata.json, ссылки (Album.Links),
+                          дерево (parent/children/subtree/setParent),
+                          загрузка и удаление медиа, копирование/перенос
+                          ссылок, шаринг, переименование, удаление, архивы
+                          (Album.Archive), JSON (Album.Presenter),
+                          консольные хелперы (addPhoto, photos, show, ...)
+     Album_Folder.py      Album.Folder: каталог альбома на диске и его
+                          metadata.json (пути, readMeta/writeMeta,
+                          create/rename/removeTree)
+     Album_Archive.py     Album.Archive: ZIP-архив одного альбома (id, вид,
+                          состояние, downloadUrl, zipPath, refresh, remove)
+     Album_Presenter.py   Album.Presenter: JSON одного альбома (photoDict,
+                          albumBrief, albumDict, albumCover)
+     Link.py              Link: симлинк альбома на блоб (path, target,
+                          create, replace, remove, validate)
+     LinkCollection.py    Album.Links (LinkCollection): ссылки альбома
+                          (link, find, add, remove, rename, byHash,
+                          hashes, ofKind)
+     Albums_Summary.py    Albums.Summary: данные «Статуса» (summary,
+                          videosTop, heavyFolders, statusWarnings,
+                          saveStatsSnapshot, blobSize, linkMap)
+     Albums_Archives.py   Albums.Archives: сервис архивов ZIP (create,
+                          состояние, сборка, лимиты, срок жизни, уборщик,
+                          removeByShareToken)
+     Albums_Warning.py    AlbumsWarning: предупреждение актуализации —
+                          строка + абсолютный путь (17.10)
+     Blob.py              Blob: блоб хранилища (name, hash, kind, path,
+                          meta, verify, quarantine, remove, links)
+     Photo.py             Photo(Blob): размеры, миниатюра, exif
+     Video.py             Video(Blob): длительность, постер, метаданные
+     BlobHash.py, BlobName.py   value-объекты: sha256 и «<hash>.<ext>»
+     Tags.py, PrivacyLevel.py, GpsPoint.py, Meta.py   value-объекты
+                          метаданных блоба и медиа
+     Options.py, FolderScope.py, Session.py   value-объекты пользователя
+                          (права, доступные папки, сессия)
      Albums_Blobs.py      блобы: загрузка/импорт, метаданные, квота/место,
                           миниатюры, постеры/длительность, verifyBlob,
                           quarantineBlob, cleanupOrphans, метаданные-кэш
@@ -1245,9 +1300,8 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
                           eXIf, WebP; Pillow - только резерв)
      Albums_Blobs_VideoMeta.py  метаданные видео (MP4/MOV/3GP боксы,
                           MKV/WebM EBML, AVI RIFF; ffprobe уточняет)
-     Albums_Tree.py       tree.json (сборка, load/save)
-     Archives.py          архивы: создание, состояние, сборка ZIP, лимиты,
-                          срок жизни, уборщик
+     (отдельного класса дерева нет: дерево альбомов — это связи
+     parent()/children() самих Album; tree.json — снимок ссылок)
      Audit.py             журнал аудита (audit.log)
      Users.py, Users_User.py  пользователи, сессии, пароли, опции
      Status.py            задачи (startTask/_run, start*), режим
@@ -1282,3 +1336,151 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      (переход от классов-контейнеров к объектной модели без изменения
      функционала) — в файле architecture_redesign.md; после редизайна
      пункт 24.5 о классах «Владелец.Часть» уточняется по этому ТЗ.
+27.6. ОСНОВНЫЕ КОНЦЕПЦИИ РАЗРАБОТКИ (подробно — software_design_requirements.txt):
+     - свои библиотеки: HTTP-сервер lib/HttpServer.py, задачи lib/Task.py,
+       лог lib/Syslog.py, конфиг lib/ConfParser.py, общие функции
+       lib/common.py, хранилище lib/Storage.py, lib/HttpClient.py; новое
+       не пишем, если есть готовое в lib/ или src/; только stdlib Python
+       3.8, Pillow и ffmpeg/ffprobe — опционально;
+     - потоки: только задачи lib/Task.py (Task, Task.setPeriodic); прямое
+       создание threading.Thread запрещено; долгая работа обязана уметь
+       остановиться (StatusProgress → StatusCancelled, таймаут чтения
+       вывода rsync);
+     - объектная модель: класс = объект со состоянием, поведением и
+       инвариантами; сущности (Album, Blob, Photo, Video, Link,
+       UsersUser), value-объекты (BlobHash, BlobName, Tags, PrivacyLevel,
+       GpsPoint, Meta, Options, FolderScope, Session, AlbumsWarning),
+       коллекции (Albums, Blobs, LinkCollection, Users, Archives) и
+       сервисы (Album.Presenter, Albums.Summary, Albums.Archives, Sync,
+       Status, Audit,
+       ExternalChanges, Ui); минимум «сырых» словарей и списков в домене;
+     - один класс — один файл (имя файла по классу или с префиксом
+       владельца); расширение — наследованием (Photo(Blob), Video(Blob));
+       класс, нужный только родителю, — вложенный (Владелец.Часть);
+     - JSON-словари — только в презентерах и на границе хранилища;
+       зависимости — через конструктор, композиционный корень PhotoAlbum;
+       блокировки: сначала Albums/Status, затем Blobs; кэши (метаданные
+       блобов, индекс детей, linkmap) сбрасываются при записи;
+     - ошибки — классы Exceptions.py с английскими текстами и кодами
+       errCode; ошибка одного объекта — предупреждение (AlbumsWarning с
+       путём), а не падение операции;
+     - стиль: Python — 4 пробела, строки ≤ 80, self = s, префикс
+       владельца; JS — 4 пробела, без template literals, HTML только в
+       www/tpl/*.html (StrontiumTpl), тексты интерфейса — на русском;
+     - КАЖДЫЙ класс имеет РАЗВЁРНУТЫЙ docstring (зачем класс, его роль и
+       инварианты) и __repr__ в стиле "ИмяКласса:краткая суть"; КАЖДЫЙ
+       метод — docstring с Args (типы параметров) и Returns (тип
+       результата), Raises при необходимости; очевидные (__repr__, __str__,
+       простой __init__ без аргументов, однострочные геттеры) можно не
+       описывать;
+     - методы возвращают данные или бросают исключение: возврат None «на
+       ошибку» не используется; для необязательного поиска — find*-методы
+       (LinkCollection.find, BlobHash.parse), для обязательного —
+       link(), byHash(), require(), fromString(); ошибки — классы
+       src/Exceptions.py (BlobNotFound, LinkNotFound, MetaFieldError,
+       BlobHashError, BlobNameError, OptionsError, SessionError, ...);
+     - то же в JavaScript: класс на страницу/объект, наследники
+       ModuleBase, JSDoc-заголовки классов, комментарии к нетривиальным
+       методам; где объектная обёртка вредит скорости — проще, как было;
+     - project_architecture.txt (на русском) описывает, как объекты и
+       классы взаимодействуют и кто за что отвечает; обновляется с КАЖДОЙ
+       правкой; требования к дизайну кода —
+       software_design_requirements.txt (перечитывать перед правкой);
+     - без зелёного `python3 tests/run_all.py` работа не принимается;
+       новая функциональность идёт с тестом, изменение поведения —
+       с актуализацией тестов;
+     - форматы хранилища, раскладка каталогов, REST API и тексты
+       интерфейса — контракт: редизайн их не меняет;
+     - У КАЖДОГО объекта есть поле s._name и метод name(); __repr__
+       строится через name() ("ИмяКласса:имя"); у коллекций есть
+       byName(<имя>) — поиск по человеческому имени с исключением, если
+       объекта нет (Albums.byName, AlbumsBlobs.byName/byHash,
+       Users.byName, AlbumsArchives.byName, Album.Links.byName);
+     - каждый новый класс/сущность обкладывается вспомогательными
+       методами для Python-консоли (получить объекты, выполнить действие,
+       распечатать состояние) и примерами в project_architecture.txt
+       (раздел 11); при каждой модификации класса примеры дополняются;
+     - имена альбома: Album.name() — латинское имя каталога на диске
+       (слаг, "granit"), Album.title() — русское имя для показа в вебе
+       (metadata.json "name", "Гранит"); Albums.byName("bunkery/granit")
+       принимает name (путь слагов), путь из title тоже понимается;
+       переименование меняет title, слаг (name) следует за ним; в JSON
+       альбома "name" = title, "dirName" = name, "path" = путь слагов;
+     - коллекция Albums работает с альбомами (albumByPath, createAlbum,
+       updateAlbum, deleteAlbum, childAlbums, rootAlbums, albumByTitle,
+       albumBrief, albumDict, albumCover, ...; карта s.albums), каталог
+       альбома — дело Album.Folder (create/rename/removeTree/readMeta/
+       writeMeta); в Albums — только раскладка хранилища (сканирование
+       albums/, миграции, tree.json, linkmap);
+     - Album — фундаментальная единица: один альбом = один объект Album
+       (путь, metadata.json, ссылки, parent()/children()/setParent(),
+       загрузка/удаление медиа, копирование/перенос, шаринг, архивы);
+       части альбома — файлы Album_*.py (Album.Folder, Album.Archive,
+       Album.Presenter, Album.Links), части коллекции — Albums_*.py
+       (Albums.Summary, Albums.Blobs, Albums.Archives, Albums.Access,
+       Albums.Warning), прикрепляются внизу модуля владельца
+       (Album.Folder = AlbumFolder, Albums.Summary = AlbumsSummary);
+     - дерево альбомов строят сами альбомы: album.parent(),
+       album.children(), album.setParent(parent); отдельного класса дерева
+       (Albums_Tree) нет, tree.json — только снимок ссылок для
+       restoreLinks (Albums.saveTree/treeLoad/treeData);
+     - docstring'и без сокращений и заглушек: каждый параметр объясняется
+       словами ("pa (PhotoAlbum): the application object ...", "conn
+       (HttpServer.Connection): the client connection ..."), у Returns —
+       настоящий тип и смысл, а не "any: the result.".
+     Перед любой правкой кода перечитать software_design_requirements.txt.
+
+27.7. РАБОТА ИЗ PYTHON-КОНСОЛИ (управление репозиторием без веб-интерфейса):
+     `python3 photoalbum.py` запускает приложение и оставляет пользователя
+     в консоли Python с объектом pa (PhotoAlbum); доступны pa.albums (и
+     pa.albums.blobs), pa.users, pa.status (и pa.status.archives),
+     pa.audit, pa.conf, pa.ui.httpServer. Проверки прав не выполняются —
+     консоль работает как администратор.
+     Вспомогательные методы альбома (Album): link/photo/photos/
+     videos/media/linkNames, addPhoto(filePath, name=None)/addPhotos/
+     addFolder, removePhoto, setPhotoMeta, copyTo/copyPhotoTo/moveTo/
+     movePhotoTo, createSubfolder/subfolder/children/parent/subtree/depth/
+     setParent, rename/edit, share/unshare, archive/archives, presenter,
+     info/show, delete. Части альбома: album.folder (Album.Folder),
+     album.links (Album.Links), album.presenter() (Album.Presenter),
+     album.archive(kind) (Album.Archive: id, archiveState, ready,
+     downloadUrl, refresh, remove).
+     Вспомогательные методы приложения (PhotoAlbum): album(path),
+     createAlbum(name, parentPath=''), upload(albumPath, filePath),
+     user(name), actualize(meta=True, background=False), sync(),
+     integrity(), stopTasks(), search(query), warnings(), statusInfo(),
+     summary(). Сервис архивов — pa.albums.archives() (AlbumsArchives:
+     list, create, byName, get, delete, row); pa.status.archives — та же
+     ссылка.
+     Поиск по имени: pa.albums.byName("bunkery/granit") (принимает и путь
+     показа "Бункеры / Гранит"); pa.albums.paths() — все пути;
+     pa.users.byName("admin"); pa.users.names();
+     pa.status.archives.byName(id); album.links.byName("сторона.png").
+     Ошибки: FolderNotFound (в тексте — список доступных альбомов этого
+     уровня), PhotoNotFound, LinkNotFound, BlobNotFound, UploadError,
+     ArchiveNotFound, UserNotRegistredError.
+     Загрузка из консоли читает файл кусками, вид (фото/видео) определяет
+     по содержимому, дубликат по хэшу новую ссылку не создаёт, лимиты
+     квоты и свободного места проверяются как при загрузке из браузера.
+
+27.8. ЧТО ПЕЧАТАЕТ ЗАПУСК (stdout до приглашения консоли):
+     PhotoAlbum(startUi=True, progress=None) вызывает progress(текст) на
+     каждом шаге старта; photoalbum.py передаёт функцию, печатающую
+     "photoalbum: <шаг>" и сбрасывающую буфер. Шаги: старт (версия
+     Python), запуск, чтение конфигурации, хранилище (<storageDir>),
+     загрузка пользователей, актуализация альбомов (<storageDir>/albums),
+     счётчики «альбомов: N, фото: M, видео: K», запуск HTTP-сервера,
+     адрес сервера, «готово», «консоль готова, входите: pa». По последней
+     напечатанной строке видно, на каком шаге старт задержался или упал.
+     В тестах progress не передаётся — вывод не меняется.
+
+27.9. ГДЕ СМОТРЕТЬ ЛОГИ (подробно — project_architecture.txt, раздел 12):
+     stdout/photoalbum: шаги старта и баннер (на сервере —
+     /var/log/photoalbum/screen.log из screen -L); syslog (lib/Syslog.py,
+     подсистемы PhotoAlbum, albums, blobs, http_server_<host>:<port>,
+     HttpServer.ReqHandler <url>, task_<имя>) — journalctl или
+     /var/log/syslog; storage/audit.log (JSON Lines, кто что изменил);
+     storage/.cache/status.json (задачи, ошибки задач, lastSync);
+     файлы .cache/ (sync.json, stats.json, linkmap.json, quarantine/,
+     conflicts/, sync_trash/) и tree.json; логи наборов тестов —
+     /tmp/photoalbum_test_logs/<набор>.log.

@@ -1,5 +1,4 @@
-import sys, os, code
-from asyncio.tasks import sleep
+import sys, os, time, code
 sys.path.append('lib/')
 sys.path.append('src/')
 
@@ -21,12 +20,29 @@ except FileNotFoundError:
 
 # Application
 from PhotoAlbum import *
-pa = PhotoAlbum()
+
+
+def say(text):
+    """Prints one start-up step to stdout (before the console prompt).
+
+    The start-up of the program happens before the python console
+    shows its prompt, so the user has to see what is being done: the
+    config, the storage, the actualization and the HTTP server.
+
+    Args:
+        text (str): what is being done now (Russian, for the user).
+    """
+    print("photoalbum: %s" % text)
+    sys.stdout.flush()
+
+
+say("старт, python %s" % sys.version.split()[0])
+pa = PhotoAlbum(progress=say)
 
 
 # Exit callback
 def exitCb():
-    print("call exitCb")
+    say("остановка")
     readline.write_history_file(history_file)
     pa.destroy()
 
@@ -35,19 +51,51 @@ atexit.register(exitCb)
 
 # Console
 class AppConsole(code.InteractiveConsole):
+    """The python console of the photo album (the main loop of the app).
+
+    Runs the interactive interpreter with the application objects in
+    scope: the repository is managed through `pa`
+    (see project_architecture.txt, "Работа из Python-консоли").
+    """
+
     def __init__(s, locals=None):
+        """Creates the console with the given names in scope.
+
+        Args:
+            locals (dict or None): the names visible in the console.
+        """
         super().__init__(locals=locals)
 
+    def name(s):
+        """The name of the console object.
+
+        Returns:
+            str: always 'console'.
+        """
+        return 'console'
+
     def interact(s):
+        """Runs the interactive loop with the banner and the prompts.
+
+        Returns:
+            any: the interact
+        """
         banner = "\nPhoto album http server: %s" % pa.ui.httpServer.addr()
         banner += "\nType 'pa' to interact with PhotoAlbum instance\n"
-        banner += "Example: pa.albums.create('My album', 'description')\n"
+        banner += "Example: pa.albums.byName('bunkery/granit')\n"
+        banner += "Docs: project_architecture.txt, section 'Работа из "
+        banner += "Python-консоли'\n"
 
         sys.ps1 = 'photoalbum >>> '
         sys.ps2 = 'photoalbum ... '
-        super().interact(banner=banner)
+        return super().interact(banner=banner)
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())
+
 
 console = AppConsole(locals())
+say("консоль готова, входите: pa")
 try:
     console.interact()
 finally:

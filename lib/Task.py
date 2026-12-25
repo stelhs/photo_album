@@ -6,6 +6,14 @@ import traceback
 
 
 class Task():
+    """The thread of the project libraries (22.x).
+
+    The only way to run background work: a named task with a state
+    (running, paused, stopping, stopped), a stop request, a periodic
+    timer, the list of the live tasks and the StopException that the
+    task raises when it is stopped while sleeping. Threads are never
+    created directly in the project.
+    """
     listTasks = []
     listTasksLock = threading.Lock()
     lastId = 0
@@ -27,6 +35,15 @@ class Task():
     taskErrorCb = None
 
     def __init__(s, name, fn=None, exitCb=None, autoremove=False):
+        """Creates the object.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            fn (callable): the function to run
+            exitCb (callable): called when the task is finished
+            autoremove (bool): True to remove the task when it is finished
+        """
         s._name = name
         s.fn = fn
         s.fnArgs = None
@@ -58,10 +75,14 @@ class Task():
 
 
     def iAmAlive(s):
+        """Returns the i am alive.
+        """
         s._alive = True
 
 
     def checkForAlive(s):
+        """Checks the for alive.
+        """
         s._alive = False
 
 
@@ -70,16 +91,27 @@ class Task():
 
 
     def setFreezed(s):
+        """Sets the freezed.
+        """
         s.setState("freezed")
 
 
     def sendMessage(s, msg=""):
+        """Sends the message.
+
+        Args:
+            msg (str): the message for the log
+        """
         with s._msgQueueLock:
             s._msgQueue.append(msg)
         s._ev.set()
 
 
     def message(s):
+        """Returns the message.
+        Returns:
+            str: the message
+        """
         s._ev.clear()
         with s._msgQueueLock:
             if not len(s._msgQueue):
@@ -91,11 +123,20 @@ class Task():
 
 
     def dropMessages(s):
+        """Drops the messages.
+        """
         with s._msgQueueLock:
             s._msgQueue = []
 
 
     def waitMessage(s, timeoutSec = 0):
+        """Waits for the message.
+
+        Args:
+            timeoutSec (int): how many seconds to wait
+        Returns:
+            str: the wait message
+        """
         sec = 0
         while 1:
             if timeoutSec and sec >= timeoutSec:
@@ -111,6 +152,8 @@ class Task():
 
 
     def start(s):
+        """Starts the object.
+        """
         with s._apiLock:
             if s.state() != "stopped":
                 return
@@ -123,12 +166,26 @@ class Task():
 
 
     def setFn(s, cb, args=None):
+        """Sets the fn.
+
+        Args:
+            cb (callable): the function to call back
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+        """
         with s._apiLock:
             s.fn = cb
             s.fnArgs = args
 
 
     def thread(s, name):
+        """Returns the thread.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+        """
         s._tid = threading.get_native_id()
         try:
             if s.fnArgs:
@@ -164,6 +221,8 @@ class Task():
 
 
     def stop(s):
+        """Stops the object.
+        """
         with s._apiLock:
             if s.state() != "running":
                 return
@@ -172,6 +231,8 @@ class Task():
 
 
     def restart(s):
+        """Returns the restart.
+        """
         s.stop()
         while 1:
             s.sleep(100)
@@ -181,12 +242,16 @@ class Task():
 
 
     def pause(s):
+        """Returns the pause.
+        """
         with s._apiLock:
             s.log.debug("paused")
             s.setState("paused")
 
 
     def resume(s):
+        """Returns the resume.
+        """
         with s._apiLock:
             if s.state() != "paused":
                 return
@@ -195,6 +260,8 @@ class Task():
 
 
     def remove(s):
+        """Removes the object.
+        """
         with s._apiLock:
             if s.state() == "stopped":
                 with Task.listTasksLock:
@@ -233,6 +300,11 @@ class Task():
 
 
     def setState(s, state):
+        """Sets the state.
+
+        Args:
+            state (dict): a plain dictionary with the stored state
+        """
         s._state = state
         s.log.debug("set state %s" % state)
 
@@ -243,11 +315,18 @@ class Task():
 
     @staticmethod
     def setErrorCb(cb):
+        """Sets the error cb.
+
+        Args:
+            cb (callable): the function to call back
+        """
         Task.taskErrorCb = cb
 
 
     @staticmethod
     def doObserveTasks():
+        """Returns the do observe tasks.
+        """
         ot = Task.observeTask
         while 1:
             with Task.listTasksLock:
@@ -275,12 +354,21 @@ class Task():
 
     @staticmethod
     def runObserveTasks():
+        """Runs the observe tasks.
+        """
         Task.observeTask = Task("observe", Task.doObserveTasks)
         Task.observeTask.start()
 
 
     @staticmethod
     def taskById(id):
+        """Returns the task by id.
+
+        Args:
+            id (str): the identifier of the object
+        Returns:
+            int: the task by id
+        """
         with Task.listTasksLock:
             for t in Task.listTasks:
                 if t.id() == id:
@@ -290,6 +378,13 @@ class Task():
 
     @staticmethod
     def taskByTid(tid):
+        """Returns the task by tid.
+
+        Args:
+            tid (int): the thread id of the task
+        Returns:
+            Task or None: the task by tid
+        """
         with Task.listTasksLock:
             for t in Task.listTasks:
                 if t.tid() == tid:
@@ -299,6 +394,14 @@ class Task():
 
     @staticmethod
     def taskByName(name):
+        """Returns the task by name.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+        Returns:
+            str: the task by name
+        """
         with Task.listTasksLock:
             for t in Task.listTasks:
                 if t.name() == name:
@@ -308,6 +411,13 @@ class Task():
 
     @staticmethod
     def sleep(interval = 0, name=""):
+        """Returns the sleep.
+
+        Args:
+            interval (int): how many seconds between the runs
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+        """
         tid = Task.currTid()
         task = Task.taskByTid(tid)
         if not task:
@@ -342,6 +452,14 @@ class Task():
 
     @staticmethod
     def wait(conditionFn, timeoutSec=0, pollInterval=100):
+        """Waits for the object.
+
+        Args:
+            conditionFn (callable): called with no arguments; the task runs
+                                    only while it returns True
+            timeoutSec (int): how many seconds to wait
+            pollInterval (int): how many seconds between the checks
+        """
         startTime = now()
         while True:
             if conditionFn():
@@ -353,6 +471,16 @@ class Task():
 
     @staticmethod
     def asyncRunSingle(name, fn, exitCb = None):
+        """Returns the async run single.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            fn (callable): the function to run
+            exitCb (callable): called when the task is finished
+        Returns:
+            Task: the async run single
+        """
         tname = "Async_%s" % name
         task = Task.taskByName(tname)
         if task:
@@ -368,6 +496,16 @@ class Task():
 
     @staticmethod
     def asyncRun(name, fn, exitCb = None):
+        """Returns the async run.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            fn (callable): the function to run
+            exitCb (callable): called when the task is finished
+        Returns:
+            Task: the async run
+        """
         if not hasattr(Task.asyncRun, 'id'):
             Task.asyncRun.id = 1
         else:
@@ -382,7 +520,7 @@ class Task():
 
 
     def __str__(s):
-        str = "task %d:%s/%s:%s" % (s._id, s._name, s.state(), s.tid())
+        str = "task %d:%s/%s:%s" % (s._id, s.name(), s.state(), s.tid())
         if s.isRemoving():
             str += ":removing"
         if s._inSleep:
@@ -396,6 +534,16 @@ class Task():
 
     @staticmethod
     def setTimeout(name, intervalMs, cb):
+        """Sets the timeout.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            intervalMs (int): how many milliseconds between the runs
+            cb (callable): the function to call back
+        Returns:
+            Task: the timeout after the change
+        """
         def timeout():
             nonlocal task
             Task.sleep(intervalMs)
@@ -410,6 +558,16 @@ class Task():
 
     @staticmethod
     def setPeriodic(name, intervalMs, cb):
+        """Sets the periodic.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            intervalMs (int): how many milliseconds between the runs
+            cb (callable): the function to call back
+        Returns:
+            Task: the periodic after the change
+        """
         def do():
             nonlocal task
             while 1:
@@ -423,16 +581,29 @@ class Task():
 
     @staticmethod
     def currTid():
+        """Returns the curr tid.
+        Returns:
+            int: the curr tid
+        """
         return threading.get_native_id()
 
 
     @staticmethod
     def currTask():
+        """Returns the curr task.
+        Returns:
+            Task or None: the curr task
+        """
         return Task.taskByTid(Task.currTid())
 
 
     @staticmethod
     def printList(wildcard='*'):
+        """Returns the print list.
+
+        Args:
+            wildcard (str): the pattern of the names to match
+        """
         with Task.listTasksLock:
             for tsk in Task.listTasks:
                 if wildcardMatch(wildcard, tsk.name()):

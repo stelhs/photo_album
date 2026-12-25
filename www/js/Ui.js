@@ -20,6 +20,11 @@ function maintenanceText() {
 }
 
 
+/**
+ * The core object of the SPA: the routes by hash, the page render,
+ *  the requests (requestGet/requestPost/requestDelete, CSRF), the
+ *  notifications, the upload entry points, the clipboard helpers.
+ */
 export class Ui {
     static Error = class extends Error {}
     static ModuleNotRegistred = class extends Ui.Error {}

@@ -5,6 +5,11 @@ import copy
 
 
 class Storage():
+    """The long living key-value storage of the project libraries.
+
+    A small persistent store: values and flags kept in a file (used by
+    the libraries and the console tools of the project).
+    """
     class Error(Exception):
         pass
     class ValueError(Error):
@@ -18,6 +23,14 @@ class Storage():
 
 
     def __init__(s, fileName, storageDir):
+        """Creates the object.
+
+        Args:
+            fileName (str): the name of the file
+            storageDir (str): the directory of the storage (storageDir of the
+                              config)
+        """
+        s._name = 'storage'
         s._dir = storageDir
         s.log = Syslog('Storage_%s' % fileName)
         s._fileName = "%s/%s" % (s._dir, fileName)
@@ -27,8 +40,13 @@ class Storage():
         s._lock = threading.Lock()
         s.load()
 
+    def name(s):
+        return s._name
+
 
     def load(s):
+        """Loads the object.
+        """
         try:
             s._data = json.loads(str(fileGetContent(s._fileName)))
         except FileError as e:
@@ -38,6 +56,12 @@ class Storage():
 
 
     def updateByDict(s, data):
+        """Updates the by dict.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+        """
         with s._lock:
             s._data = data
         for keyPath, key in s.keys.items():
@@ -50,10 +74,16 @@ class Storage():
 
 
     def json(s):
+        """Returns the json.
+        Returns:
+            str: the json
+        """
         return json.dumps(s._data, indent=4)
 
 
     def save(s):
+        """Saves the object.
+        """
         try:
             with s._lock:
                 jsonString = s.json()
@@ -64,6 +94,13 @@ class Storage():
 
 
     def registerObserver(s, name, cb):
+        """Registers the observer.
+
+        Args:
+            name (str): the name (of the link, of the album or of the file it
+                        is about)
+            cb (callable): the function to call back
+        """
         if name in s.observers:
             raise Storage.ObserverAlreadyRegistred("storage observer %s "
                                                    "already registred" % name)
@@ -71,6 +108,16 @@ class Storage():
 
 
     def registerKey(s, keyPath, default, minVal = None, maxVal = None):
+        """Registers the key.
+
+        Args:
+            keyPath (str): the path of the file with the key
+            default (any): the value that is taken when the key is absent
+            minVal (int): the smallest allowed value
+            maxVal (int): the largest allowed value
+        Returns:
+            str: the register key
+        """
         with s._lock:
             if keyPath in s.keys:
                 raise Storage.KeyAlreadyRegistred("key %s already registred" % keyPath)
@@ -81,22 +128,25 @@ class Storage():
 
 
     def keyByName(s, keyPath):
+        """Returns the key by name.
+
+        Args:
+            keyPath (str): the path of the file with the key
+        Returns:
+            str: the key by name
+        """
         if keyPath not in s.keys:
             raise s.KeyNotRegistred('key %s is not registred' % keyPath)
         return s.keys[keyPath]
 
 
     def __repr__(s):
-        text = "Storage: %s/%s\n" % (s._dir, s._fileName)
-        for keyPath, key in s.keys.items():
-            text += "\t%s\n" % key
-        text += "Storage observers:\n"
-        for name, cb in s.observers.items():
-            text += "\t%s\n" % name
-        return text
+        return "%s:%s" % (type(s).__name__, s.name())
 
 
     def destroy(s):
+        """Returns the destroy.
+        """
         with s._lock:
             return
 

@@ -1,4 +1,9 @@
 
+/**
+ * The base class of a SPA page module: the module name, its title,
+ *  the URL args, the clock of the polling and the uiEventHandler
+ *  dispatch (events of the top bar and of the page).
+ */
 export class ModuleBase {
     static Error = class extends Error {}
 

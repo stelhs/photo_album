@@ -12,25 +12,75 @@ from Syslog import *
 from common import *
 
 class HttpHandlerError(Exception):
-    def __init__(s, msg, errCode=""):
-        s.errCode = errCode
-        super().__init__(msg)
+    """An error of an API handler: a text plus a machine code (errCode).
 
+    The code is what the client sees in the JSON answer and what
+    HttpServer turns into the HTTP status (authErr 401, notFound 404,
+    accessDenied 403, ...).
+    """
+
+    def __init__(s, msg, errCode=""):
+        """Stores the message and the machine code of the answer.
+
+        Args:
+            msg (str): the text of the error for the log.
+            errCode (str): the errCode of the JSON answer.
+        Returns:
+            HttpHandlerError: the new error object.
+        """
+        super().__init__(msg)
+        s._name = type(s).__name__
+        s.errCode = errCode
+
+    def name(s):
+        """The class name of the error.
+
+        Returns:
+            str: the identifier of the error.
+        """
+        return s._name
 
     def code(s):
+        """The machine code of the answer.
+
+        Returns:
+            str: the errCode that goes to the JSON answer.
+        """
         return s.errCode
+
+    def __repr__(s):
+        return "%s:%s" % (s.name(), s.errCode or str(s))
 
 
 class Response():
     # Response with own content type and status. Http url handler can return
     # it instead of serializable data to send binary content (images, files)
     # or response with specific status.
+    """An HTTP response with a body kept in memory.
+
+    The data, the content type, the status line and the extra headers
+    of a JSON or text answer of the server; HttpServer sends it to the
+    client (with gzip and keep-alive when it is possible).
+    """
     def __init__(s, data="", contentType="text/plain", status="200 OK",
                  headers=None):
+        """Creates the object.
+
+        Args:
+            data (dict): a plain dictionary of fields (the JSON of a file or of
+                         a request)
+            contentType (str): the content type of the answer
+            status (Status): the manager of the long running tasks
+            headers (dict): the headers of the request or of the answer
+        """
+        s._name = 'response'
         s._data = data
         s._contentType = contentType
         s._status = status
         s._headers = headers
+
+    def name(s):
+        return s._name
 
 
     def data(s):
@@ -49,20 +99,49 @@ class Response():
         return s._headers
 
 
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())
+
 class FileResponse():
     # Response that streams a file from disk instead of keeping it in
     # memory. Supports HTTP Range (10.8) and Content-Disposition (21.5).
     # Reverse compatible: without Range a file is sent as 200 OK.
+    """An HTTP response that streams a file from the disk.
+
+    A file response of the server: the path, the content type, the
+    status, the extra headers, the download name, the cache control
+    and the ETag; supports the Range requests, 304 and 416 of the
+    media routes.
+    """
     def __init__(s, path, contentType="application/octet-stream",
                  status="200 OK", headers=None, downloadName=None,
                  cacheControl=None, etag=None):
+        """Creates the object.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+            contentType (str): the content type of the answer
+            status (Status): the manager of the long running tasks
+            headers (dict): the headers of the request or of the answer
+            downloadName (str or None): the file name the browser saves the
+                                        answer as
+            cacheControl (str or None): the value of the Cache-Control header
+            etag (str or None): the ETag of the file for the 304 answers
+        """
         s._path = path
+        s._name = 'file:%s' % path
         s._contentType = contentType
         s._status = status
         s._headers = headers
         s._downloadName = downloadName
         s._cacheControl = cacheControl
         s._etag = etag
+
+    def name(s):
+        return s._name
 
 
     def path(s):
@@ -93,28 +172,94 @@ class FileResponse():
         return s._etag
 
 
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())
+
 class HttpServerError(Exception):
-    pass
+    """A broken server state: bad route, bad answer, failed listen."""
+
+    def __init__(s, *args):
+        """Stores the message of the error.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+        Returns:
+            HttpServerError: the new error object.
+        """
+        super().__init__(*args)
+        s._name = type(s).__name__
+
+    def name(s):
+        """The class name of the error.
+
+        Returns:
+            str: the identifier of the error.
+        """
+        return s._name
+
+    def __repr__(s):
+        return "%s:%s" % (s.name(), str(s))
+
 
 class HttpConnection(Exception):
-    pass
+    """A broken client connection: a subclass names the broken part.
+
+    The connection Task catches it to answer with the matching HTTP
+    status (400 for a bad head, a bad cookie or a bad body, 500 for a
+    failed TLS handshake) and closes the socket.
+    """
+
+    def __init__(s, *args):
+        """Stores the message of the error.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+        Returns:
+            HttpConnection: the new error object.
+        """
+        super().__init__(*args)
+        s._name = type(s).__name__
+
+    def name(s):
+        """The class name of the error.
+
+        Returns:
+            str: the identifier of the error.
+        """
+        return s._name
+
+    def __repr__(s):
+        return "%s:%s" % (s.name(), str(s))
+
 
 class HttpConnectionHeaderError(HttpConnection):
-    pass
-
+    """The request head is broken: too long, too many headers, bad URL."""
 class HttpConnectionCookieError(HttpConnection):
-    pass
-
+    """The Cookie header cannot be parsed."""
 class HttpConnectionBodyError(HttpConnection):
-    pass
-
+    """The body of the request is broken: bad length, bad chunk, cut off."""
 class HttpConnectionSslError(HttpConnection):
-    pass
+    """The TLS handshake of the connection failed."""
 
 
 class HttpServer():
     # Connection socket read timeout in seconds. Also used as idle timeout
     # for keep-alive connections.
+    """The HTTP/1.1 server of the project (19.x).
+
+    Owns the listening socket, the routes (setReqHandler), the
+    connections (a Task per connection), the parsing of the request
+    head and the body (a plain one and a streamed upload), the CSRF
+    and Origin checks, gzip, keep-alive, the Range/ETag responses, the
+    static files and the security headers. Nested classes Response and
+    FileResponse are the answers of a handler.
+    """
     readTimeout = 120
     # Maximum time (seconds) to wait while client accepts responce data.
     # Slow clients (phone over wifi) may take a long time for big photo.
@@ -149,6 +294,20 @@ class HttpServer():
     def __init__(s, host, port, wwwDir=None,
                  serverCertFile=None, serverKeyFile=None, clientCertFile=None,
                  maxBodySize=None):
+        """Creates the object.
+
+        Args:
+            host (str): the address to listen on ("0.0.0.0" is every interface)
+            port (int): the TCP port to listen on
+            wwwDir (str or None): the directory with the static files of the
+                                  client
+            serverCertFile (str): the PEM file with the server certificate
+            serverKeyFile (str): the PEM file with the private key of the
+                                 server
+            clientCertFile (str or None): the PEM file with the client
+                                          certificate (mutual TLS)
+            maxBodySize (int): the largest size of the request body in bytes
+        """
         s._host = host
         s._port = port
         s._wwwDir = wwwDir
@@ -157,6 +316,7 @@ class HttpServer():
         s._serverKeyFile = serverKeyFile
         s._clientCertFile = clientCertFile
         s._maxBodySize = maxBodySize
+        s._name = 'http:%s:%s' % (host, port)
 
         s.log = Syslog("http_server_%s:%d" % (host, port))
 
@@ -188,13 +348,34 @@ class HttpServer():
             s._task.remove()
             raise HttpServerError("can't listen %s:%s: timeout" % (host, port))
 
+    def name(s):
+        return s._name
+
 
     def addr(s):
+        """Returns the addr.
+        Returns:
+            str: the addr
+        """
         return "http%s://%s:%s" % ('s' if s._isHttps else '',s._host, s._port)
 
 
     def setReqHandler(s, method, url, cb, requiredFields=[], retJson=True,
                       errLog=False, streamBody=False):
+        """Sets the req handler.
+
+        Args:
+            method (str): the HTTP method: GET, POST, ...
+            url (str): the url of the request
+            cb (callable): the function to call back
+            requiredFields (list): the fields of the request that must be
+                                   present
+            retJson (bool): True when the handler answers with JSON
+            errLog (bool): True to write the errors of the handler to the log
+            streamBody (bool): True when the handler reads the body as a stream
+        Returns:
+            HttpServer.ReqHandler: the req handler after the change
+        """
         # streamBody=True: the handler reads the request body itself
         # (readChunk), so the common maxBodySize limit does not
         # apply - the handler checks its own limit
@@ -209,6 +390,12 @@ class HttpServer():
 
 
     def setCsrfProtect(s, flag=True, exempt=[]):
+        """Sets the csrf protect.
+
+        Args:
+            flag (bool): the boolean flag to set
+            exempt (list): the urls that are exempt from the check
+        """
         # 21.3.1: reverse compatible - protection is off by default,
         # the application turns it on
         s._csrfProtect = bool(flag)
@@ -224,11 +411,22 @@ class HttpServer():
 
 
     def setSecurityCb(s, cb):
+        """Sets the security cb.
+
+        Args:
+            cb (callable): the function to call back
+        """
         # 21.6.1: application callback to write security events to audit
         s._securityCb = cb
 
 
     def securityEvent(s, kind, detail):
+        """Returns the security event.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+            detail (dict): the extra fields of the record
+        """
         if not s._securityCb:
             return
         try:
@@ -246,6 +444,8 @@ class HttpServer():
 
 
     def taskDo(s):
+        """Returns the task do.
+        """
         s._listenedSock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s._listenedSock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s._listenedSock.settimeout(1.0)
@@ -329,6 +529,13 @@ class HttpServer():
 
     @staticmethod
     def parseHttpRequest(req):
+        """Parses the http request.
+
+        Args:
+            req (dict): the parsed request: method, url, headers, body
+        Returns:
+            dict or None: the parse http request
+        """
         endPos = req.find("\r\n\r\n")
         if endPos == -1:
             endPos = req.find("\n\n")
@@ -370,6 +577,13 @@ class HttpServer():
 
     @staticmethod
     def parseHttpResponce(resp):
+        """Parses the http responce.
+
+        Args:
+            resp (HttpClient.Response): the answer of the server
+        Returns:
+            dict or None: the parse http responce
+        """
         parts = resp.split("\r\n\r\n")
         if not len(parts):
             return
@@ -410,6 +624,13 @@ class HttpServer():
 
     @staticmethod
     def parseParamsString(line):
+        """Parses the params string.
+
+        Args:
+            line (str): one line of the text to parse
+        Returns:
+            str: the parse params string
+        """
         args = {}
         for keyVal in line.split("&"):
             if not keyVal:
@@ -424,11 +645,23 @@ class HttpServer():
 
     @staticmethod
     def urlDecode(s):
+        """Returns the url decode.
+        Returns:
+            str: the url decode
+        """
         return urllib.parse.unquote(s)
 
 
     @staticmethod
     def parseRangeHeader(value, size):
+        """Parses the range header.
+
+        Args:
+            value (str or None): the header value of the Range request
+            size (int): the size in bytes
+        Returns:
+            tuple or None: the parse range header
+        """
         # 10.8: bytes=start-end, bytes=start-, bytes=-suffix.
         # Returns (start, end) or None for an invalid range.
         try:
@@ -477,6 +710,13 @@ class HttpServer():
 
     @staticmethod
     def contentDisposition(fileName):
+        """Returns the content disposition.
+
+        Args:
+            fileName (str): the name of the file
+        Returns:
+            str: the content disposition
+        """
         # 14.4.3, 21.5.1: attachment with the original name
         name = os.path.basename(str(fileName or ''))
         name = name.replace('\r', '').replace('\n', '')
@@ -490,6 +730,13 @@ class HttpServer():
 
     @staticmethod
     def urlToRegex(url):
+        """Returns the url to regex.
+
+        Args:
+            url (str): the url of the request
+        Returns:
+            str: the url to regex
+        """
         # Url can contain {name} placeholders. Value matched by placeholder
         # is stored to request args under the 'name' key. Placeholder
         # {name:any} matches the rest of the path including slashes.
@@ -511,13 +758,12 @@ class HttpServer():
 
 
     def __repr__(s):
-        msg = "HttpServer: %s\n" % s.addr()
-        for h in s._reqHandlers:
-            msg += "\t%s %s\n" % (h.method, h.url)
-        return msg
+        return "%s:%s" % (type(s).__name__, s.name())
 
 
     def destroy(s):
+        """Returns the destroy.
+        """
         print("destroy HttpServer")
         s._task.remove()
         with s._lock:

@@ -2,6 +2,10 @@ import { ModuleBase } from './ModuleBase.js'
 import { Ui } from './Ui.js'
 
 
+/**
+ * Login page (#login): the login and the password form; after a
+ *  successful login the user goes to the albums tree.
+ */
 export class ModLogin extends ModuleBase {
     constructor(ui) {
         super(ui, 'login');

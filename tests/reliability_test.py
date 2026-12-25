@@ -364,7 +364,7 @@ started = pa.externalChanges.tick()
 seen = False
 deadline = time.time() + 15
 while time.time() < deadline:
-    if 'external_new' in pa.albums.folders:
+    if 'external_new' in pa.albums.albums:
         seen = True
         break
     time.sleep(0.1)

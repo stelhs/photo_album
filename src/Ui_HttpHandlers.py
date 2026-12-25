@@ -29,10 +29,25 @@ def tplStripComments(content):
 class UiHttpHandlers():
     # 17.9: the endpoints that stay open while the site is closed for
     # maintenance (the shell, the session and the task window)
+    """All the /api/* routes of the private part of the site (23.x).
+
+    The HTTP controller of the application: sessions and users,
+    folders and media, uploads, archives, shares, the status page and
+    the tasks. Every handler checks the right of the user, calls the
+    domain objects (albums, blobs, users, archives, status) and
+    answers with their JSON; while a maintenance task runs it closes
+    the site for everybody but the initiator of the task.
+    """
     MAINTENANCE_OPEN = ('/api/setup', '/api/user', '/api/login',
                         '/api/logout', '/api/task', '/api/task/stop')
 
     def __init__(s, ui):
+        """Creates the object.
+
+        Args:
+            ui (Ui): the HTTP layer: the server and the handlers
+        """
+        s._name = 'httpHandlers'
         s.ui = ui
         s.pa = ui.pa
         s.users = s.pa.users
@@ -60,7 +75,7 @@ class UiHttpHandlers():
                                    s.userSuperprivate)
         s.httpServer.setReqHandler("GET", "/api/audit", s.auditList)
 
-        s.httpServer.setReqHandler("GET", "/api/folders", s.foldersList)
+        s.httpServer.setReqHandler("GET", "/api/folders", s.albumsList)
         s.httpServer.setReqHandler("GET", "/api/folder", s.folder)
         s.httpServer.setReqHandler("POST", "/api/folder", s.folderCreate)
         s.httpServer.setReqHandler("POST", "/api/folder/update", s.folderUpdate)
@@ -117,10 +132,18 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("GET", "/api/shares", s.sharesList)
         s.httpServer.setReqHandler("POST", "/api/share/close", s.shareClose)
 
+    def name(s):
+        return s._name
+
 
     # ----- maintenance mode (17.9) -----
 
     def enableMaintenance(s):
+        """Enables the maintenance.
+        Returns:
+            None: None: the method changes the stored data or the files and
+                  returns nothing
+        """
         # Wraps every registered handler: while a blocking task runs
         # (actualization, synchronization, restore, archive check) the
         # site answers at once with the maintenance error instead of
@@ -139,10 +162,26 @@ class UiHttpHandlers():
 
 
     def maintenanceOpenUrl(s, url):
+        """Returns the maintenance open url.
+
+        Args:
+            url (str): the url of the request
+        Returns:
+            str: the maintenance open url
+        """
         return url in UiHttpHandlers.MAINTENANCE_OPEN
 
 
     def isInitiator(s, conn, task):
+        """Answers whether the object is initiator.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+            task (dict): the task row of the status page data
+        Returns:
+            bool: True when the object is initiator
+        """
         if task.get('userId') is None:
             return False
         try:
@@ -153,6 +192,19 @@ class UiHttpHandlers():
 
 
     def maintenanceGuard(s, original, args, conn, url):
+        """Returns the maintenance guard.
+
+        Args:
+            original (str): the original text or name
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+            url (str): the url of the request
+        Returns:
+            dict: the maintenance guard
+        """
         task = s.pa.status.maintenanceTask()
         if task is None:
             return original(args, conn)
@@ -172,6 +224,14 @@ class UiHttpHandlers():
     # ----- helpers -----
 
     def userByConn(s, conn):
+        """Returns the user by conn.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            UsersUser or None: the user by conn
+        """
         try:
             authCode = conn.cookie("authCode")
             user = s.users.userByAuthCode(authCode)
@@ -185,30 +245,73 @@ class UiHttpHandlers():
 
 
     def userAccess(s, conn):
+        """Returns the user access.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            tuple: the user access
+        """
         user = s.userByConn(conn)
         return user, AlbumsAccess(s.albums, user)
 
 
     def accessFromConn(s, conn):
+        """Returns the access from conn.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            AlbumsAccess: the access from conn
+        """
         user = s.userByConn(conn)
         return AlbumsAccess(s.albums, user)
 
 
     def adminOnly(s, user):
+        """Returns the admin only.
+
+        Args:
+            user (UsersUser): the user of the request
+        """
         if not user.isAdmin():
             raise HttpHandlerError("access denied", "accessDenied")
 
 
     def audit(s, user, action, target='', details=None, superPrivate=False,
               login=None):
+        """Writes to the audit journal: the object.
+
+        Args:
+            user (UsersUser): the user of the request
+            action (str): the kind of the audit event
+            target (str): the object the action was applied to
+            details (dict): the extra fields of the record (the JSON of the
+                            audit entry)
+            superPrivate (bool): True for the objects only an administrator may
+                                 see
+            login (str): the login of the user
+        """
         s.pa.audit.log(user, action, target, details=details,
                        superPrivate=superPrivate, login=login)
 
 
     def visibleFolder(s, access, path):
+        """Returns the visible folder.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            Album: the visible folder
+        """
         path = s.albums.normalizePath(path)
         try:
-            folder = s.albums.folderByPath(path)
+            folder = s.albums.albumByPath(path)
         except FolderNotFound:
             raise HttpHandlerError("folder is not found", "notFound")
         if not access.visible(folder):
@@ -217,6 +320,16 @@ class UiHttpHandlers():
 
 
     def folderForModify(s, access, path):
+        """Returns the folder for modify.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            Album: the folder for modify
+        """
         folder = s.visibleFolder(access, path)
         if not access.canModifyFolder(folder):
             raise HttpHandlerError("access denied", "accessDenied")
@@ -224,6 +337,16 @@ class UiHttpHandlers():
 
 
     def parentForCreate(s, access, parentPath):
+        """Returns the parent for create.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+            parentPath (str): the slug path of the parent album ("" for the
+                              storage root)
+        Returns:
+            str: the parent for create
+        """
         parentPath = s.albums.normalizePath(parentPath)
         if parentPath:
             s.visibleFolder(access, parentPath)
@@ -233,6 +356,15 @@ class UiHttpHandlers():
 
 
     def visibleBlob(s, access, hash):
+        """Returns the visible blob.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            str: the visible blob
+        """
         hash = str(hash or '')
         if not AlbumsBlobs.HASH_RE.match(hash):
             raise HttpHandlerError("photo is not found", "notFound")
@@ -246,6 +378,13 @@ class UiHttpHandlers():
 
 
     def blobIsSuper(s, hash):
+        """Returns the blob is super.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            bool: True or False: the answer of the check "blob is super"
+        """
         try:
             meta = s.albums.blobs.meta(hash)
         except Exception:
@@ -254,20 +393,36 @@ class UiHttpHandlers():
 
 
     def isSuperPath(s, path):
+        """Answers whether the object is super path.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            bool: True when the object is super path
+        """
         if not path:
             return False
         parts = path.split('/')
         for i in range(len(parts)):
-            row = s.albums.folders.get('/'.join(parts[:i + 1]))
+            row = s.albums.albums.get('/'.join(parts[:i + 1]))
             if row is not None and row.privacy() == 'superPrivate':
                 return True
         return False
 
 
     def subtreeSuper(s, path):
+        """Returns the subtree super.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            bool: True or False: the answer of the check "subtree super"
+        """
         # True if the folder or any object in its subtree is superPrivate
         with s.albums.lock:
-            rows = list(s.albums.folders.items())
+            rows = list(s.albums.albums.items())
         for rowPath, folder in rows:
             if rowPath != path and not rowPath.startswith(path + '/'):
                 continue
@@ -282,6 +437,14 @@ class UiHttpHandlers():
     # ----- helpers: common values -----
 
     def boolValue(s, value, default=False):
+        """Returns the bool value.
+
+        Args:
+            value (any): the value from the request (text, number or flag)
+            default (any): the value that is taken when the field is absent
+        Returns:
+            bool: True or False: the answer of the check "bool value"
+        """
         if value is None:
             return default
         if isinstance(value, bool):
@@ -292,6 +455,12 @@ class UiHttpHandlers():
                                               'да')
 
     def securityEvent(s, kind, detail=''):
+        """Returns the security event.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+            detail (dict): the extra fields of the record
+        """
         # 21.6.1, 21.6.3: short list of security events for the status
         # page; the full record goes to audit and syslog
         s.security['events'].insert(0, {'time': now(), 'kind': str(kind),
@@ -301,12 +470,28 @@ class UiHttpHandlers():
         s.pa.log.err("security %s: %s" % (kind, detail))
 
     def blobKind(s, hash):
+        """Returns the blob kind.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            str: the blob kind
+        """
         name = s.albums.blobs.blobNameByHash(hash)
         if not name:
             return None
         return s.albums.blobs.kindOfBlob(name) or 'photo'
 
     def visibleMedia(s, access, hash):
+        """Returns the visible media.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            str: the visible media
+        """
         hash = str(hash or '')
         if not AlbumsBlobs.HASH_RE.match(hash):
             raise HttpHandlerError("file is not found", "notFound")
@@ -319,6 +504,15 @@ class UiHttpHandlers():
         return hash
 
     def blobMime(s, path, kind):
+        """Returns the blob mime.
+
+        Args:
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str: the blob mime
+        """
         # 21.5.1: content type is defined by the file content, not by
         # the name from the request
         blobs = s.albums.blobs
@@ -340,6 +534,14 @@ class UiHttpHandlers():
         return mime
 
     def downloadNameFor(s, hash, linkName=None):
+        """Returns the download name for.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            linkName (str): the link name.
+        Returns:
+            str: the download name for
+        """
         blobs = s.albums.blobs
         kind = s.blobKind(hash)
         meta = blobs.meta(hash, kind=kind)
@@ -356,6 +558,18 @@ class UiHttpHandlers():
         return name
 
     def mediaResponse(s, hash, args, access=None):
+        """Returns the media response.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+        Returns:
+            HttpServer.FileResponse: the media response
+        """
         blobs = s.albums.blobs
         kind = s.blobKind(hash)
         meta = blobs.meta(hash, kind=kind)
@@ -387,6 +601,17 @@ class UiHttpHandlers():
     # ----- auth -----
 
     def setup(s, args, conn):
+        """Returns the setup.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the setup
+        """
         setup = {}
         files = []
         tplDir = "%s/tpl" % s.conf.photoalbum['web_www']
@@ -429,6 +654,17 @@ class UiHttpHandlers():
 
 
     def login(s, args, conn):
+        """Logs in: the object.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            str: the login
+        """
         try:
             authData = conn.bodyJson()
             login = authData['login']
@@ -468,6 +704,14 @@ class UiHttpHandlers():
 
 
     def remoteIp(s, conn):
+        """Returns the remote ip.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            str: the remote ip
+        """
         try:
             addr = conn.remoteAddr()
         except Exception:
@@ -477,6 +721,13 @@ class UiHttpHandlers():
         return addr
 
     def loginBlockLeft(s, key):
+        """Logs in: block left.
+
+        Args:
+            key (str): the key of the field
+        Returns:
+            int: the login block left
+        """
         row = s.loginFails.get(key)
         if not row:
             return 0
@@ -486,6 +737,13 @@ class UiHttpHandlers():
         return 0
 
     def loginFail(s, key):
+        """Logs in: fail.
+
+        Args:
+            key (str): the key of the field
+        Returns:
+            int: the login fail
+        """
         # 21.3.3: 5 failures from one login/IP - 5 minutes of blocking
         row = s.loginFails.get(key) or {'count': 0, 'last': 0,
                                         'blockedUntil': 0}
@@ -503,6 +761,15 @@ class UiHttpHandlers():
 
 
     def logout(s, args, conn):
+        """Logs out: the object.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        """
         # only this session is finished: other devices stay
         # authorized
         user = s.userByConn(conn)
@@ -518,6 +785,17 @@ class UiHttpHandlers():
 
 
     def user(s, args, conn):
+        """Returns the user.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the user
+        """
         user = s.userByConn(conn)
         return {"userInfo": user.publicInfo()}
 
@@ -525,16 +803,42 @@ class UiHttpHandlers():
     # ----- users (13.4) -----
 
     def usersList(s, args, conn):
+        """Returns the users list.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            list: the users list
+        """
         user, access = s.userAccess(conn)
         s.adminOnly(user)
         return {'users': [row.adminInfo() for row in s.users.list]}
 
 
     def adminCount(s):
+        """Returns the admin count.
+        Returns:
+            int: the admin count
+        """
         return sum(1 for row in s.users.list if row.isAdmin())
 
 
     def userCreate(s, args, conn):
+        """Returns the user create.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the user create
+        """
         user, access = s.userAccess(conn)
         s.adminOnly(user)
         data = conn.bodyJson()
@@ -561,6 +865,17 @@ class UiHttpHandlers():
 
 
     def userUpdate(s, args, conn):
+        """Returns the user update.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the user update
+        """
         user, access = s.userAccess(conn)
         s.adminOnly(user)
         data = conn.bodyJson()
@@ -597,6 +912,17 @@ class UiHttpHandlers():
 
 
     def userDelete(s, args, conn):
+        """Returns the user delete.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the user delete
+        """
         user, access = s.userAccess(conn)
         s.adminOnly(user)
         data = conn.bodyJson()
@@ -616,6 +942,17 @@ class UiHttpHandlers():
 
 
     def userPassword(s, args, conn):
+        """Returns the user password.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the user password
+        """
         user = s.userByConn(conn)
         data = conn.bodyJson()
         oldPassword = data.get('oldPassword') or ''
@@ -631,6 +968,17 @@ class UiHttpHandlers():
 
 
     def userSuperprivate(s, args, conn):
+        """Returns the user superprivate.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the user superprivate
+        """
         user = s.userByConn(conn)
         s.adminOnly(user)
         data = conn.bodyJson()
@@ -647,6 +995,17 @@ class UiHttpHandlers():
 
 
     def auditList(s, args, conn):
+        """Writes to the audit journal: list.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            list: the audit list
+        """
         user, access = s.userAccess(conn)
         s.adminOnly(user)
         try:
@@ -662,26 +1021,59 @@ class UiHttpHandlers():
 
     # ----- folders -----
 
-    def foldersList(s, args, conn):
+    def albumsList(s, args, conn):
+        """Returns the folders list.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            list: the folders list
+        """
         user, access = s.userAccess(conn)
-        return {'folders': s.albums.foldersList(access)}
+        return {'folders': s.albums.albumsList(access)}
 
 
     def folder(s, args, conn):
+        """Returns the folder.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the folder
+        """
         user, access = s.userAccess(conn)
         path = s.albums.normalizePath(args.get('path', ''))
         if not path:
             return {'folder': s.albums.rootDict(access)}
         folder = s.visibleFolder(access, path)
-        return {'folder': s.albums.folderDict(folder, access=access)}
+        return {'folder': s.albums.albumDict(folder, access=access)}
 
 
     def folderCreate(s, args, conn):
+        """Returns the folder create.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the folder create
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         parentPath = s.parentForCreate(access, data.get('parentPath', ''))
         try:
-            folder = s.albums.createFolder(parentPath, data.get('name', ''),
+            folder = s.albums.createAlbum(parentPath, data.get('name', ''),
                                            data.get('description', ''),
                                            data.get('tags', []),
                                            createdBy=user.id())
@@ -690,13 +1082,24 @@ class UiHttpHandlers():
         except AlbumError as e:
             raise HttpHandlerError(e)
         s.audit(user, 'folderCreate', folder.path(),
-                details={'name': folder.name(), 'parentPath': parentPath},
+                details={'name': folder.title(), 'parentPath': parentPath},
                 superPrivate=s.isSuperPath(folder.path()))
-        return {'folder': s.albums.folderBrief(folder, access),
+        return {'folder': s.albums.albumBrief(folder, access),
                 'path': folder.path()}
 
 
     def folderUpdate(s, args, conn):
+        """Returns the folder update.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the folder update
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         path = data.get('path', args.get('path', ''))
@@ -709,7 +1112,7 @@ class UiHttpHandlers():
             raise HttpHandlerError("access denied", "accessDenied")
         folder = s.folderForModify(access, path)
         oldPath = folder.path()
-        oldName = folder.name()
+        oldName = folder.title()
         oldParent = folder.parentPath()
         oldPrivacy = folder.privacy()
         if parentPath is not None:
@@ -722,7 +1125,7 @@ class UiHttpHandlers():
         if name is not None and not str(name).strip():
             raise HttpHandlerError("folder name cannot be empty")
         try:
-            folder = s.albums.updateFolder(oldPath, name=name,
+            folder = s.albums.updateAlbum(oldPath, title=name,
                                            description=description,
                                            tags=tags, parentPath=parentPath,
                                            privacy=privacy)
@@ -732,9 +1135,9 @@ class UiHttpHandlers():
             raise HttpHandlerError(e)
         newPath = folder.path()
         superFlag = s.subtreeSuper(newPath) or oldPrivacy == 'superPrivate'
-        if folder.name() != oldName:
+        if folder.title() != oldName:
             s.audit(user, 'folderRename', newPath,
-                    details={'old': oldName, 'new': folder.name(),
+                    details={'old': oldName, 'new': folder.title(),
                              'oldPath': oldPath},
                     superPrivate=superFlag)
         if folder.parentPath() != oldParent:
@@ -748,12 +1151,23 @@ class UiHttpHandlers():
                     details={'old': oldPrivacy,
                              'new': folder.privacy()},
                     superPrivate=True)
-        return {'folder': s.albums.folderDict(folder, access=access),
+        return {'folder': s.albums.albumDict(folder, access=access),
                 'path': newPath,
                 'moved': newPath != oldPath}
 
 
     def folderDelete(s, args, conn):
+        """Returns the folder delete.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the folder delete
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         folder = s.folderForModify(access, data.get('path', ''))
@@ -769,9 +1183,9 @@ class UiHttpHandlers():
                 msg = "folder contains hidden content"
             raise HttpHandlerError(msg, "confirmRequired")
         superFlag = s.subtreeSuper(path)
-        name = folder.name()
+        name = folder.title()
         try:
-            s.albums.deleteFolder(path)
+            s.albums.deleteAlbum(path)
         except FolderNotFound as e:
             raise HttpHandlerError(e, "notFound")
         except AlbumError as e:
@@ -783,19 +1197,40 @@ class UiHttpHandlers():
 
 
     def folderDate(s, args, conn):
+        """Returns the folder date.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the folder date
+        """
         user, access = s.userAccess(conn)
         s.parentForCreate(access, '')
         try:
-            folder = s.albums.createDateFolder('', createdBy=user.id())
+            folder = s.albums.createDateAlbum('', createdBy=user.id())
         except AlbumError as e:
             raise HttpHandlerError(e)
         s.audit(user, 'folderCreate', folder.path(),
-                details={'name': folder.name(), 'parentPath': ''})
-        return {'folder': s.albums.folderBrief(folder, access),
+                details={'name': folder.title(), 'parentPath': ''})
+        return {'folder': s.albums.albumBrief(folder, access),
                 'path': folder.path()}
 
 
     def canShare(s, access, user, folder):
+        """Answers whether it can share.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+            user (UsersUser): the user of the request
+            folder (Album): the album (one directory of storage/albums)
+        Returns:
+            bool: True when can share
+        """
         # 20.1.1, 20.1.2: the owner of the media (folder creator) or the
         # administrator; a folder with foreign media can't be shared
         if access.isAdmin():
@@ -804,12 +1239,22 @@ class UiHttpHandlers():
             return False
         if not access.canModifyFolder(folder):
             return False
-        if s.albums.folderHasForeignMedia(folder.path(), user.id()):
+        if s.albums.albumHasForeignMedia(folder.path(), user.id()):
             return False
         return True
 
 
     def closeShare(s, folder, user, access):
+        """Closes the share.
+
+        Args:
+            folder (Album): the album (one directory of storage/albums)
+            user (UsersUser): the user of the request
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+        Returns:
+            str or None: the close share
+        """
         # 20.1.3: only the administrator or the author of the share
         # closes it; archives made by the link are removed (20.5.5)
         if not access.isAdmin() and folder.shareCreatedBy() != user.id():
@@ -829,6 +1274,17 @@ class UiHttpHandlers():
 
 
     def folderShare(s, args, conn):
+        """Returns the folder share.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the folder share
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         enable = s.boolValue(data.get('enable', True), True)
@@ -880,6 +1336,14 @@ class UiHttpHandlers():
     # ----- photos -----
 
     def uploadMime(s, conn):
+        """Returns the upload mime.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            str: the upload mime
+        """
         try:
             mime = conn.header('Content-Type').split(';')[0].strip()
         except HttpConnectionHeaderError:
@@ -890,10 +1354,29 @@ class UiHttpHandlers():
 
 
     def uploadAction(s, kind):
+        """Returns the upload action.
+
+        Args:
+            kind (str): the kind of media: "photo", "video" or None for both
+        Returns:
+            str: the upload action
+        """
         # 7.5.9: separate audit actions for photos and videos
         return 'videoUpload' if kind == 'video' else 'photoUpload'
 
     def uploadResult(s, media, folder, access, path=''):
+        """Returns the upload result.
+
+        Args:
+            media (str): the kind of media: "photo" or "video"
+            folder (Album): the album (one directory of storage/albums)
+            access (AlbumsAccess): the visibility and permission rules of the
+                                   user
+            path (str): the slug path of an album ("bunkery/granit"), "" for
+                        the storage root
+        Returns:
+            dict: the upload result
+        """
         # 7.5.10: {hash, kind, name, link, size, duplicate, ...}
         return {'photo': media,
                 'media': media,
@@ -906,9 +1389,20 @@ class UiHttpHandlers():
                 'poster': media.get('poster'),
                 'duplicate': bool(media.get('duplicate')),
                 'path': path or folder.path(),
-                'folder': s.albums.folderBrief(folder, access)}
+                'folder': s.albums.albumBrief(folder, access)}
 
     def uploadCheck(s, args, conn):
+        """Returns the upload check.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the upload check
+        """
         # 6.6: preliminary check before sending the file body
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
@@ -959,12 +1453,23 @@ class UiHttpHandlers():
 
 
     def photoUpload(s, args, conn):
+        """Returns the photo upload.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the photo upload
+        """
         # 7.4, 7.5: streaming upload of a photo or a video
         user, access = s.userAccess(conn)
         name = args.get('name', 'media')
         mime = s.uploadMime(conn)
         contentLength = int(getattr(conn, '_contentLength', 0) or 0)
-        createDate = s.boolValue(args.get('createDateFolder'))
+        createDate = s.boolValue(args.get('createDateAlbum'))
         if createDate:
             parentPath = s.parentForCreate(
                 access, args.get('parentPath', args.get('path', '')))
@@ -981,7 +1486,7 @@ class UiHttpHandlers():
             except Exception as e:
                 s.pa.log.err("media upload error: %s" % e)
                 raise HttpHandlerError("can't save the file")
-            folder = s.albums.folderByPath(result['path'])
+            folder = s.albums.albumByPath(result['path'])
             media = result['media']
             s.audit(user, s.uploadAction(media.get('kind')),
                     folder.path(),
@@ -1019,6 +1524,17 @@ class UiHttpHandlers():
 
 
     def photo(s, args, conn):
+        """Returns the photo.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            HttpServer.FileResponse: the photo
+        """
         try:
             user, access = s.userAccess(conn)
         except HttpHandlerError:
@@ -1034,6 +1550,17 @@ class UiHttpHandlers():
     # ----- media: photos and videos (10.8, 15.2) -----
 
     def mediaInfo(s, args, conn):
+        """Returns the media info.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the media info
+        """
         # 5.11: the whole metadata of one photo or video file
         # for the info panel: the "exif" or the "video" block
         user, access = s.userAccess(conn)
@@ -1042,6 +1569,17 @@ class UiHttpHandlers():
 
 
     def media(s, args, conn):
+        """Returns the media.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            HttpServer.FileResponse: the media
+        """
         try:
             user, access = s.userAccess(conn)
         except HttpHandlerError:
@@ -1051,6 +1589,17 @@ class UiHttpHandlers():
 
 
     def poster(s, args, conn):
+        """Returns the poster.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            HttpServer.FileResponse: the poster
+        """
         try:
             user, access = s.userAccess(conn)
         except HttpHandlerError:
@@ -1073,6 +1622,17 @@ class UiHttpHandlers():
 
 
     def mediaDelete(s, args, conn):
+        """Returns the media delete.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the media delete
+        """
         # 13.2.4: full deletion of a video file: the blob, the poster,
         # metadata and every link; the administrator only
         user, access = s.userAccess(conn)
@@ -1118,6 +1678,17 @@ class UiHttpHandlers():
 
 
     def photoFolders(s, args, conn):
+        """Returns the photo folders.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            list: the photo folders
+        """
         user, access = s.userAccess(conn)
         hash = str(args.get('hash', ''))
         if not AlbumsBlobs.HASH_RE.match(hash):
@@ -1130,6 +1701,17 @@ class UiHttpHandlers():
 
 
     def photoUpdate(s, args, conn):
+        """Returns the photo update.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the photo update
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         hash = s.visibleBlob(access, data.get('hash', ''))
@@ -1170,6 +1752,17 @@ class UiHttpHandlers():
 
 
     def photosTags(s, args, conn):
+        """Returns the photos tags.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the photos tags
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         hashes = [str(item) for item in (data.get('hashes') or [])]
@@ -1195,6 +1788,17 @@ class UiHttpHandlers():
 
 
     def photoDelete(s, args, conn):
+        """Returns the photo delete.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the photo delete
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         folder = s.visibleFolder(access, data.get('path', ''))
@@ -1221,6 +1825,19 @@ class UiHttpHandlers():
 
 
     def photosTransfer(s, args, conn, move):
+        """Returns the photos transfer.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+            move (bool): True to remove the source links (a move), False to
+                         keep them (a copy)
+        Returns:
+            dict: the photos transfer
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         src = s.visibleFolder(access, data.get('path', ''))
@@ -1268,16 +1885,49 @@ class UiHttpHandlers():
 
 
     def photosCopy(s, args, conn):
+        """Returns the photos copy.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the photos copy
+        """
         return s.photosTransfer(args, conn, False)
 
 
     def photosMove(s, args, conn):
+        """Returns the photos move.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the photos move
+        """
         return s.photosTransfer(args, conn, True)
 
 
     # ----- search -----
 
     def search(s, args, conn):
+        """Searches the object.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the search
+        """
         user, access = s.userAccess(conn)
         query = args.get('q', '')
         try:
@@ -1292,11 +1942,33 @@ class UiHttpHandlers():
     # ----- status -----
 
     def status(s, args, conn):
+        """Returns the status.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the status
+        """
         user, access = s.userAccess(conn)
         return s.pa.status.state(access=access)
 
 
     def task(s, args, conn):
+        """Returns the task.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the task
+        """
         # 17.9: the light state of the blocking task for the
         # maintenance window: no locks, no disk reads
         user = None
@@ -1308,6 +1980,17 @@ class UiHttpHandlers():
 
 
     def taskStop(s, args, conn):
+        """Returns the task stop.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the task stop
+        """
         # 17.9: stop the task by hand - only the one who started it
         user, access = s.userAccess(conn)
         state = s.pa.status.taskState(user)
@@ -1325,6 +2008,17 @@ class UiHttpHandlers():
 
 
     def statusActualize(s, args, conn):
+        """Returns the status actualize.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the status actualize
+        """
         # 5.1: the long tasks are the administrators' business only
         user, access = s.userAccess(conn)
         s.adminOnly(user)
@@ -1337,6 +2031,17 @@ class UiHttpHandlers():
 
 
     def statusSync(s, args, conn):
+        """Returns the status sync.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the status sync
+        """
         user, access = s.userAccess(conn)
         s.adminOnly(user)
         try:
@@ -1353,6 +2058,17 @@ class UiHttpHandlers():
 
 
     def statusRestore(s, args, conn):
+        """Returns the status restore.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the status restore
+        """
         user, access = s.userAccess(conn)
         s.adminOnly(user)
         try:
@@ -1364,6 +2080,17 @@ class UiHttpHandlers():
 
 
     def statusIntegrity(s, args, conn):
+        """Returns the status integrity.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the status integrity
+        """
         # 22.10.2: "Check archive" task - the administrator only
         user, access = s.userAccess(conn)
         s.adminOnly(user)
@@ -1378,6 +2105,17 @@ class UiHttpHandlers():
     # ----- archives (14, 15.2) -----
 
     def archivesList(s, args, conn):
+        """Returns the archives list.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            list: the archives list
+        """
         user, access = s.userAccess(conn)
         archives = s.pa.status.archives
         archives.cleanExpired()
@@ -1385,6 +2123,17 @@ class UiHttpHandlers():
 
 
     def archiveCreate(s, args, conn):
+        """Returns the archive create.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the archive create
+        """
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         kind = str(data.get('kind') or 'photos')
@@ -1417,6 +2166,17 @@ class UiHttpHandlers():
 
 
     def archiveState(s, args, conn):
+        """Returns the archive state.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the archive state
+        """
         user, access = s.userAccess(conn)
         archives = s.pa.status.archives
         id = str(args.get('id', ''))
@@ -1431,6 +2191,17 @@ class UiHttpHandlers():
 
 
     def archiveDelete(s, args, conn):
+        """Returns the archive delete.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the archive delete
+        """
         user, access = s.userAccess(conn)
         state = s.archiveState(args, conn)
         id = state.get('id')
@@ -1448,6 +2219,17 @@ class UiHttpHandlers():
 
 
     def archiveDownload(s, args, conn):
+        """Returns the archive download.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            HttpServer.FileResponse: the archive download
+        """
         try:
             user, access = s.userAccess(conn)
         except HttpHandlerError:
@@ -1469,17 +2251,39 @@ class UiHttpHandlers():
     # ----- shares (13.4, 15.2) -----
 
     def sharesList(s, args, conn):
+        """Returns the shares list.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            list: the shares list
+        """
         user, access = s.userAccess(conn)
         return {'shares': s.albums.sharesList(access)}
 
 
     def shareClose(s, args, conn):
+        """Shares the close.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the share close
+        """
         # 13.4.2: close a share by the admin or by its author
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         path = s.albums.normalizePath(data.get('path', ''))
         try:
-            folder = s.albums.folderByPath(path)
+            folder = s.albums.albumByPath(path)
         except FolderNotFound:
             raise HttpHandlerError("folder is not found", "notFound")
         if not access.isAdmin() and folder.shareCreatedBy() != user.id():
@@ -1487,3 +2291,8 @@ class UiHttpHandlers():
         token = s.closeShare(folder, user, access)
         return {'shareToken': None, 'path': folder.path(),
                 'closed': bool(token)}
+
+
+
+    def __repr__(s):
+        return "%s:%s" % (type(s).__name__, s.name())

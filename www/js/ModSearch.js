@@ -2,6 +2,10 @@ import { ModuleBase } from './ModuleBase.js'
 import { fmtDuration } from './PhotoViewer_Video.js'
 
 
+/**
+ * Search results page (#search?q=...): the found folders and media
+ *  rows, the paging of the results.
+ */
 export class ModSearch extends ModuleBase {
     constructor(ui) {
         super(ui, 'search', 'Поиск')
