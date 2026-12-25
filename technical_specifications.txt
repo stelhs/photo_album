@@ -1112,9 +1112,11 @@ configs/photoalbum.conf — JSON с комментариями «#» (комме
      (check/section/finish), wait_idle/wait_archive. Тесты не касаются
      рабочего storage/: в скопированном конфиге теста prepare_work()
      принудительно ставит "storageDir": "storage" (рабочая папка теста) и
-     проверяет checkWorkPaths(), что ни storageDir, ни storagePath синхры
-     не указывают за пределы рабочей папки — иначе RuntimeError. Это
-     важно на сервере, где боевой storageDir абсолютный
+     "minFreeDiskSpace": 0 (резерв места — настройка боевого сервера, тест
+     не должен зависеть от свободного места машины: tmpfs /tmp может быть
+     меньше гигабайта), и проверяет checkWorkPaths(), что ни storageDir,
+     ни storagePath синхры не указывают за пределы рабочей папки — иначе
+     RuntimeError. Это важно на сервере, где боевой storageDir абсолютный
      (/storage/photo_album): без подмены тесты писали бы в живой архив.
 25.2. tests/it_test.py — интеграционные проверки API (свой сервер в
      рабочей папке PA_TEST_WORK, порт PA_TEST_PORT, по умолчанию 18095):

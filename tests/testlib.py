@@ -90,6 +90,12 @@ def prepare_work(work, port=None, confHook=None):
     # a test change the real photo archive.
     conf = re.sub(r'"storageDir"\s*:\s*"[^"]*"',
                   '"storageDir": "storage"', conf, count=1)
+    # 27.x: the reserve of free disk space is a setting of a production
+    # server (1 GB by default); a test must not depend on the free space
+    # of the machine it runs on (a tmpfs /tmp may be smaller). The tests
+    # that need a full disk fake shutil.disk_usage themselves.
+    conf = re.sub(r'"minFreeDiskSpace"\s*:\s*\d+',
+                  '"minFreeDiskSpace": 0', conf, count=1)
     if confHook is not None:
         conf = confHook(conf)
     checkWorkPaths(conf, work)
