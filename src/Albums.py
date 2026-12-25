@@ -33,6 +33,10 @@ class Albums():
         s.log = pa.log
         s.lock = threading.RLock()
         s.folders = {}  # slug path -> Folder
+        # 21.x: parent path -> folders, built on demand (see
+        # childrenIndex): childFolders() is asked for every folder of a
+        # list and walking the whole map each time is quadratic
+        s._children = None
         s.warnings = []
         s.blobs = Albums.Blobs(s)
         s.tree = Albums.Tree(s)
@@ -406,24 +410,36 @@ class Albums():
 
     def folderByName(s, parentPath, name):
         parentPath = s.normalizePath(parentPath)
-        with s.lock:
-            for folder in s.folders.values():
-                if folder.parentPath() == parentPath and folder.name() == name:
-                    return folder
+        for folder in s.childrenIndex().get(parentPath, []):
+            if folder.name() == name:
+                return folder
         return None
 
+    def foldersTouched(s):
+        # 21.x: the folder map has changed; the children index is built
+        # again on the next childFolders()
+        s._children = None
+
+    def childrenIndex(s):
+        index = s._children
+        if index is not None:
+            return index
+        index = {}
+        # list() of the folder map is atomic, so the status page does
+        # not wait for Albums.lock while actualization is running
+        for folder in list(s.folders.values()):
+            index.setdefault(folder.parentPath(), []).append(folder)
+        s._children = index
+        return index
+
     def rootFolders(s):
-        with s.lock:
-            rows = [f for f in s.folders.values() if not f.parentPath()]
+        rows = list(s.childrenIndex().get('', []))
         rows.sort(key=lambda f: f.name().lower())
         return rows
 
     def childFolders(s, path):
         path = s.normalizePath(path)
-        # list() of the folder map is atomic, so the status page does
-        # not wait for Albums.lock while actualization is running
-        rows = [f for f in list(s.folders.values())
-                if f.parentPath() == path]
+        rows = list(s.childrenIndex().get(path, []))
         rows.sort(key=lambda f: f.name().lower())
         return rows
 
@@ -524,9 +540,11 @@ class Albums():
             moved.sort(key=lambda p: len(p))
             for path in moved:
                 folder = s.folders.pop(path)
+                s.foldersTouched()
                 suffix = path[len(oldPath):]
                 folder.setPath(newPath + suffix)
                 s.folders[newPath + suffix] = folder
+                s.foldersTouched()
 
 
     # ----- actualization (scan and self-repair) -----
@@ -588,6 +606,7 @@ class Albums():
             finally:
                 s._scanState = None
             s.folders = folders
+            s.foldersTouched()
             if progress:
                 progress.setMessage("Сверка метаданных блобов")
                 progress.step()
@@ -999,6 +1018,7 @@ class Albums():
             folder.links = {}
             folder.saveMeta()
             s.folders[path] = folder
+            s.foldersTouched()
             s.tree.rebuild()
             return folder
 
@@ -1100,6 +1120,7 @@ class Albums():
             for rowPath in list(s.folders.keys()):
                 if rowPath == prefix or rowPath.startswith(prefix + '/'):
                     s.folders.pop(rowPath, None)
+            s.foldersTouched()
             try:
                 shutil.rmtree(folder.absPath())
             except OSError as e:

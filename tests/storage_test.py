@@ -237,6 +237,12 @@ ck.check('transliterate keeps case',
 ck.check('titleToDirName makes a latin slug',
          albums.titleToDirName('Привет, Мир! 2024') ==
          'privet-mir-2024', albums.titleToDirName('Привет, Мир! 2024'))
+ck.check('kindOfBlob reads the extension in any case',
+         blobs.kindOfBlob('abc.mp4') == 'video' and
+         blobs.kindOfBlob('ABC.MP4') == 'video' and
+         blobs.kindOfBlob('abc.jpg') == 'photo' and
+         blobs.kindOfBlob('noext') == 'photo' and
+         blobs.kindOfBlob('') == 'photo')
 ck.check('titleToDirName fallback for empty/symbols',
          albums.titleToDirName('!!!') == 'album' and
          albums.titleToDirName('') == 'album')
@@ -527,6 +533,11 @@ ck.check('child folder and displayPath',
          [sub.path()] and
          [f.path() for f in albums.rootFolders()] ==
          sorted([folder.path(), dup.path()]), sub.path())
+ck.check('childFolders follows a folder move (children index)',
+         [f.path() for f in albums.childFolders(folder.path())] ==
+         [sub.path()] and
+         [f.path() for f in albums.childFolders('')] ==
+         sorted([folder.path(), dup.path()]))
 moved = albums.updateFolder(sub.path(), name='Новое имя',
                             description='Новое описание', tags='x y',
                             parentPath=dup.path())
@@ -550,6 +561,13 @@ try:
 except Exception as e:
     selfMove = type(e).__name__ == 'AlbumError'
 ck.check('a folder cannot be moved into its own subtree', selfMove)
+ck.check('childFolders follows a move to another parent',
+         albums.childFolders(folder.path()) == [] and
+         [f.path() for f in albums.childFolders(dup.path())] ==
+         [moved.path()] and
+         albums.folderByName(dup.path(), 'Новое имя') is moved,
+         ([f.path() for f in albums.childFolders(dup.path())],
+          [f.path() for f in albums.childFolders(folder.path())]))
 
 # ===== actualization: import files from albums/ =====
 
@@ -640,6 +658,23 @@ ck.check('tree.json and linkmap.json are written',
          os.path.isfile(albums.linkMapPath()) and
          'ruchnaya-papka' in (albums.tree.foldersData() or {}) and
          manualHash in albums.linkMap(), albums.linkMap().get(manualHash))
+metaFirst = blobs.meta(manualHash, kind='photo')
+metaSecond = blobs.meta(manualHash, kind='photo')
+ck.check('blob meta is cached and equal on repeated reads',
+         metaFirst == metaSecond and metaFirst is not metaSecond, None)
+metaFirst['origName'] = 'changed by a caller'
+ck.check('a changed meta dict does not leak into the cache',
+         blobs.meta(manualHash, kind='photo').get('origName') !=
+         'changed by a caller')
+savedMeta = blobs.meta(manualHash, kind='photo')
+savedMeta['description'] = 'правка описания'
+blobs.saveMeta(manualHash, savedMeta, kind='photo')
+ck.check('saveMeta drops the meta cache (the new value is read)',
+         blobs.meta(manualHash, kind='photo').get('description') ==
+         'правка описания', blobs.meta(manualHash, kind='photo')
+         .get('description'))
+savedMeta['description'] = ''
+blobs.saveMeta(manualHash, savedMeta, kind='photo')
 ck.check('blob metadata cache files are written',
          os.path.isfile(os.path.join(STORAGE, 'blob_photo',
                                      'metadata.json')) and

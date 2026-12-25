@@ -71,6 +71,10 @@ class AlbumsBlobs():
         s.ffprobe = None
         s.exif = AlbumsBlobs.Exif(s)
         s.videoMeta = AlbumsBlobs.VideoMeta(s)
+        # 21.x: parsed blob metadata kept in memory (see metaJson)
+        s._metaCache = {}
+        s._metaResult = {}
+        s._metaGen = 0
 
     # ----- paths -----
 
@@ -126,6 +130,33 @@ class AlbumsBlobs():
                 pass
             raise FileError("writeJson(%s) error: %s" % (path, e)) from e
 
+    def metaCacheClear(s):
+        # 21.x: drops the metadata cache and starts a new generation.
+        # Every write of a <hash>.json, the orphans cleanup and the
+        # actualization call it, so a cached answer is never stale
+        with s.lock:
+            s._metaCache = {}
+            s._metaResult = {}
+            s._metaGen += 1
+
+    def metaJson(s, hash, kind, renameBroken=True):
+        # 21.x: blob metadata is asked for on every request (privacy of
+        # a link, covers, sizes, the status page). On a 19 GB storage on
+        # NFS that is thousands of small file reads per click, so the
+        # parsed file is cached until the next metadata write
+        key = (kind, hash)
+        with s.lock:
+            gen = s._metaGen
+            row = s._metaCache.get(key)
+        if row is not None and row[0] == gen:
+            return row[1]
+        data = s._readJsonFile(s.metaPath(hash, kind),
+                               renameBroken=renameBroken)
+        with s.lock:
+            if gen == s._metaGen:
+                s._metaCache[key] = (gen, data)
+        return data
+
     def _readJsonFile(s, path, renameBroken=True):
         if not os.path.isfile(path):
             return None
@@ -153,8 +184,11 @@ class AlbumsBlobs():
 
     @staticmethod
     def kindOfBlob(blobName):
-        ext = os.path.splitext(str(blobName or ''))[1].lstrip('.').lower()
-        if ext in AlbumsBlobs.VIDEO_EXTS:
+        # 21.x: called for every link of every folder; no path helpers
+        # here, only the extension after the last dot
+        name = str(blobName or '').lower()
+        dot = name.rfind('.')
+        if dot >= 0 and name[dot + 1:] in AlbumsBlobs.VIDEO_EXTS:
             return 'video'
         return 'photo'
 
@@ -205,6 +239,7 @@ class AlbumsBlobs():
                     continue
                 physical[m.group(1)] = entry.name
             s._setPhysical(kind, physical)
+            s.metaCacheClear()
             return dict(physical)
 
     def scanAllPhysical(s):
@@ -386,10 +421,27 @@ class AlbumsBlobs():
         return meta
 
     def meta(s, hash, renameBroken=True, kind=None):
+        # 21.x: the full answer is cached too: the status page and a
+        # folder list ask for the metadata of every link (privacy,
+        # covers, sizes) and building it from the defaults each time is
+        # the second half of the cost on a big storage. Callers get a
+        # copy: a few of them change the dict before saving it
+        key = (kind, hash)
+        with s.lock:
+            gen = s._metaGen
+            row = s._metaResult.get(key)
+        if row is not None and row[0] == gen:
+            return dict(row[1])
+        result = s.buildMeta(hash, renameBroken=renameBroken, kind=kind)
+        with s.lock:
+            if gen == s._metaGen:
+                s._metaResult[key] = (gen, result)
+        return dict(result)
+
+    def buildMeta(s, hash, renameBroken=True, kind=None):
         if kind is None:
             kind = AlbumsBlobs.kindOfBlob(s.blobNameByHash(hash) or '')
-        data = s._readJsonFile(s.metaPath(hash, kind),
-                               renameBroken=renameBroken)
+        data = s.metaJson(hash, kind, renameBroken=renameBroken)
         if kind == 'video':
             result = AlbumsBlobs.defaultVideoMeta(
                 s.blobNameByHash(hash, kind=kind) or '')
@@ -449,6 +501,7 @@ class AlbumsBlobs():
             data['updated'] = now()
         with s.lock:
             s.writeJson(s.metaPath(hash, kind), data, sync=sync)
+            s.metaCacheClear()
         return data
 
     def ensureMeta(s, hash, blobName, origName='', mime='', body=None,
@@ -963,7 +1016,7 @@ class AlbumsBlobs():
         if not os.path.isfile(path):
             return result
         hash = os.path.splitext(blobName)[0]
-        data = s._readJsonFile(s.metaPath(hash, kind), renameBroken=False)
+        data = s.metaJson(hash, kind, renameBroken=False)
         if isinstance(data, dict):
             for key in ('duration', 'width', 'height', 'codec', 'poster',
                         'unknownContainer'):
@@ -1097,6 +1150,7 @@ class AlbumsBlobs():
                     s.log.err("can't apply conflict resolution for %s: %s" % (
                               hash, e))
                     continue
+            s.metaCacheClear()
             AlbumsBlobs.warnCbCall(
                 warnCb,
                 "разрешён конфликт метаданных %s %s: оставлена запись "
@@ -1163,6 +1217,7 @@ class AlbumsBlobs():
                     except OSError as e:
                         s.log.err("can't remove orphan metadata %s: %s" % (
                             name, e))
+            s.metaCacheClear()
             # posters of non-existing videos
             try:
                 posters = list(os.listdir(s.postersDirPath()))
@@ -1278,7 +1333,7 @@ class AlbumsBlobs():
     def needMeta(s, hash, kind, force=False):
         if force:
             return True
-        data = s._readJsonFile(s.metaPath(hash, kind), renameBroken=False)
+        data = s.metaJson(hash, kind, renameBroken=False)
         if not isinstance(data, dict):
             return True
         return not s.metaBlockDone(data, kind)
@@ -1360,6 +1415,7 @@ class AlbumsBlobs():
                 except OSError as e:
                     s.log.err("can't remove %s: %s" % (path, e))
             s.physicalFor(kind).pop(hash, None)
+            s.metaCacheClear()
 
     def verifyBlob(s, hash, kind='photo', renameBroken=True):
         # Full sha256 verification of one blob (22.3.3)
@@ -1412,6 +1468,7 @@ class AlbumsBlobs():
                         os.remove(extra)
                 except OSError:
                     pass
+            s.metaCacheClear()
         return dest
 
     # ----- photo thumbnails and sizes -----
