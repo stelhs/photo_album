@@ -301,23 +301,24 @@ ck.check('the HD button has three states: grey, blue, green (21.2)',
          'viewer_hd_loading' in viewerJs and
          'viewer_hd_on' in viewerJs and
          'syncOriginalButton' in viewerJs and
-         '.viewer_hd_loading {' in cssJs and
-         '.viewer_hd_on {' in cssJs and
+         '.viewer_hd_loading .viewer_hd {' in cssJs and
+         '.viewer_hd_on .viewer_hd {' in cssJs and
          "classList.toggle('viewer_hd_loading', loading)" in viewerJs and
          "classList.toggle('viewer_hd_on', shown)" in viewerJs and
-         'background-color: #9fd3ff' in cssJs and
-         'background-color: #7ddc9a' in cssJs)
+         'background-color: #2f7fd1' in cssJs and
+         'background-color: #35b46c' in cssJs and
+         'border-radius: 50%' in cssJs)
 showOrig = viewerJs[viewerJs.index('export function showOriginal'):
                     viewerJs.index('export function showPreview')]
 shownAt = showOrig.index('slide.pswpOriginalShown = true')
 ck.check('the HD button turns blue at the click and green when loaded',
          showOrig.index('syncOriginalButton(pswp, slide)') <
-         showOrig.index('loader.src = url') and
-         showOrig.index('syncOriginalButton(pswp, slide)', shownAt) >
-         shownAt and
-         'loader.onerror' in showOrig and
+         showOrig.index('img.src = url') and
+         showOrig.index('img.addEventListener(') >
+         showOrig.index("slide.pswpOriginalLoading = true") and
+         'notify(' in showOrig and
          'syncOriginalButton(pswp, pswp.currSlide)' in
-         showOrig[showOrig.index('loader.onerror'):],
+         showOrig[showOrig.index('error: () => {'):],
          showOrig[:200])
 ck.check('the tags are links to the search by a tag (15.5)',
          'export function tagLink' in tagsJs and
@@ -458,5 +459,54 @@ ck.check('the shared folders path is clickable breadcrumbs (13.4)',
          "'breadcrumbs': folder.breadcrumbs()" in
          open(os.path.join(ROOT, 'src', 'Albums.py'),
               encoding='utf-8').read())
+
+# ===== 13.4.1/21.2: the upload queue with the play circle and the
+# resolution line of the viewer =====
+
+ck.section('upload queue: retry, cancel, resume; resolution line')
+uiJs3 = open(os.path.join(JS, 'Ui.js'), encoding='utf-8').read()
+uploadRowTpl = open(os.path.join(TPL, 'w_upload_row.html'),
+                    encoding='utf-8').read()
+ck.check('a cancelled or a failed upload offer a green play circle '
+         '(13.4.1)',
+         'resumeFile(' in uploadJs and
+         'upload_row_play' in uploadJs and
+         'rowActionKind' in uploadJs and
+         '&#9654;</a>' in uploadJs and
+         '&#10005;</a>' in uploadJs and
+         'onclick="ui.uploader.resumeFile(' in uploadJs and
+         '{action}' in uploadRowTpl and
+         'upload_row_action' in uploadRowTpl and
+         '.upload_row_play {' in cssJs and
+         'background-color: #35b46c' in cssJs and
+         'border-radius: 50%' in cssJs)
+ck.check('the row button is not rebuilt while the file is uploading '
+         '(13.4.1)',
+         'row.actionKind != kind' in uploadJs and
+         'row.actionKind = this.rowActionKind(row)' in uploadJs and
+         'this.rowActionHtml(row, index)' in uploadJs)
+ck.check('a file lost by a broken connection is sent again (13.4.1)',
+         'static TRIES = 5' in uploadJs and
+         'static RETRY_DELAY = 2000' in uploadJs and
+         'Uploader.sleep(Uploader.RETRY_DELAY' in uploadJs and
+         'isNetworkError' in uploadJs and
+         "code == 'network'" in uploadJs and
+         'async runQueue()' in uploadJs and
+         'this.pending.push(index)' in uploadJs and
+         "'network')" in uiJs3 and
+         'static STALL_MS = 45000' in uiJs3 and
+         'stallTimer' in uiJs3 and
+         'xhr.upload.onloadstart' in uiJs3 and
+         'xhr.upload.onload = () => clearStall()' in uiJs3)
+ck.check('the resolution line reads the photo, not its placeholder '
+         '(21.2)',
+         "classList.contains('pswp__img--placeholder')" in viewerJs and
+         'slide.content' in viewerJs and
+         'img.complete && img.naturalWidth' in viewerJs and
+         'slide.pswpShownSize' in viewerJs and
+         'slide.pswpShownKind' in viewerJs and
+         'loadingKind != shownKind' in viewerJs and
+         'slide.imageUpdate = update' not in viewerJs and
+         'pswp.captionUpdate = update' in viewerJs)
 
 ck.finish('client checks')

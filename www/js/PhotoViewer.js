@@ -120,38 +120,48 @@ export function galleryCountersText(pswp) {
 
 
 // 21.2: the resolution line of the viewer: the size of the image that
-// is on the screen now (loaded in full) and, separately, the size of
-// the image that is loading at this moment (preview or original)
+// is on the screen now and, separately, the size of the image that is
+// loading at this moment (preview or original)
 export function resolutionText(pswp, slide, previewSize) {
     if (!slide || !slide.data)
         return ''
     const data = slide.data
     const img = slideImage(pswp, slide)
-    const originalUrl = data.photoOriginal || ''
+    const originalUrl = originalSrc(data)
     const src = img ? (img.getAttribute('src') || '') : ''
     const isOriginalSrc = !!(originalUrl && src && src == originalUrl)
-    const loaded = img && img.naturalWidth ?
+    const natural = (img && img.complete && img.naturalWidth) ?
         sizeText(img.naturalWidth, img.naturalHeight) : ''
+    // While the next image is on its way the line keeps telling what is
+    // on the screen now: the size of the last image that was loaded
+    // into this slide
+    if (natural) {
+        slide.pswpShownSize = natural
+        slide.pswpShownKind = isOriginalSrc ? 'оригинал' : 'превью'
+    }
+    const shownSize = natural || slide.pswpShownSize || ''
+    const shownKind = slide.pswpShownKind ||
+        (isOriginalSrc ? 'оригинал' : 'превью')
     const originalSize = sizeText(data.width, data.height)
     const previewText = previewSizeText(data, previewSize) || 'превью'
     let loadingKind = ''
     let loadingSize = ''
     if (slide.pswpOriginalLoading) {
         loadingKind = 'оригинал'
-        loadingSize = originalSize || ''
+        loadingSize = originalSize
     } else if (img && !img.complete) {
         loadingKind = isOriginalSrc ? 'оригинал' : 'превью'
         loadingSize = isOriginalSrc ? originalSize : previewText
-    } else if (!loaded) {
+    } else if (!shownSize) {
         loadingKind = 'превью'
         loadingSize = previewText
     }
     const parts = []
-    if (loaded) {
-        parts.push('показано ' + loaded +
-                   (isOriginalSrc ? ' (оригинал)' : ' (превью)'))
+    if (shownSize) {
+        parts.push('показано ' + shownSize + ' (' + shownKind + ')')
     }
-    if (loadingKind) {
+    // the loading part is left out when that very image is shown already
+    if (loadingKind && (!shownSize || loadingKind != shownKind)) {
         parts.push('загружается ' + (loadingSize ?
                    (loadingSize + ' ') : '') + '(' + loadingKind + ')')
     }
@@ -159,17 +169,48 @@ export function resolutionText(pswp, slide, previewSize) {
 }
 
 
-// The <img> of the slide the viewer is showing now
+// 21.2: the <img> of the slide the viewer is showing now: the content
+// image itself, never the stretched thumbnail PhotoSwipe puts in front
+// of the first slide as a placeholder (it stays in the DOM a second
+// after the image arrives, and its size is the 320 px thumbnail, not
+// the photo on the screen)
 function slideImage(pswp, slide) {
-    if (!slide || !slide.holderElement)
+    if (!slide)
         return null
-    return slide.holderElement.querySelector('img.pswp__img')
+    const content = slide.content
+    if (content && content.element && content.element.tagName == 'IMG')
+        return content.element
+    const holder = slide.holderElement
+    if (!holder)
+        return null
+    const imgs = holder.querySelectorAll('img.pswp__img')
+    for (let i = 0; i < imgs.length; i++) {
+        if (!imgs[i].classList.contains('pswp__img--placeholder'))
+            return imgs[i]
+    }
+    return null
 }
 
 
-// 21.2: loads the original photo of the slide and swaps it into the same
-// <img>: the zoom and the position stay (PhotoSwipe lays the slide out by
-// the real size of the photo, data-pswp-width/height)
+// 21.2: the listeners of the loading of the original of a slide are
+// taken off (the file is loaded or the slide has gone back to the
+// preview)
+function finishOriginal(slide, img) {
+    if (!slide)
+        return
+    const handlers = slide.pswpOriginalHandlers
+    if (handlers && img) {
+        img.removeEventListener('load', handlers.load)
+        img.removeEventListener('error', handlers.error)
+    }
+    slide.pswpOriginalHandlers = null
+}
+
+
+// 21.2: loads the original photo into the image that is on the screen:
+// the browser shows the preview until the original arrives, so the zoom
+// and the position stay, and the resolution line says what is loading
+// at this moment
 export function showOriginal(pswp, slide=null) {
     slide = slide || (pswp ? pswp.currSlide : null)
     if (!slide || !slide.data)
@@ -182,28 +223,34 @@ export function showOriginal(pswp, slide=null) {
     if (slide.pswpOriginalLoading || slide.pswpOriginalShown)
         return
     slide.pswpOriginalLoading = true
-    // the button turns blue at the very click and the resolution line
-    // says what size is loading now
+    // the circle of the button turns blue at the very click and the
+    // resolution line says which size is loading now
     syncOriginalButton(pswp, slide)
-    const loader = new Image()
-    loader.onload = () => {
-        slide.pswpOriginalLoading = false
-        if (pswp.currSlide !== slide) {
-            slide.pswpOriginalShown = false
+    const handlers = {
+        load: () => {
+            finishOriginal(slide, img)
+            slide.pswpOriginalLoading = false
+            if (img.getAttribute('src') != url) {
+                syncOriginalButton(pswp, pswp.currSlide)
+                return
+            }
+            // the original is on the screen: the circle turns green
+            slide.pswpOriginalShown = true
             syncOriginalButton(pswp, pswp.currSlide)
-            return
+        },
+        error: () => {
+            finishOriginal(slide, img)
+            slide.pswpOriginalLoading = false
+            slide.pswpOriginalShown = false
+            img.src = data.src
+            syncOriginalButton(pswp, pswp.currSlide)
+            notify('Не удалось загрузить оригинал фотографии')
         }
-        slide.pswpOriginalShown = true
-        img.src = url
-        // the original is fully loaded: the button turns green
-        syncOriginalButton(pswp, slide)
     }
-    loader.onerror = () => {
-        slide.pswpOriginalLoading = false
-        syncOriginalButton(pswp, pswp.currSlide)
-        notify('Не удалось загрузить оригинал фотографии')
-    }
-    loader.src = url
+    slide.pswpOriginalHandlers = handlers
+    img.addEventListener('load', handlers.load)
+    img.addEventListener('error', handlers.error)
+    img.src = url
 }
 
 
@@ -213,6 +260,7 @@ export function showPreview(pswp, slide=null) {
     if (!slide || !slide.data || !slide.pswpOriginalShown)
         return
     const img = slideImage(pswp, slide)
+    finishOriginal(slide, img)
     slide.pswpOriginalShown = false
     slide.pswpOriginalLoading = false
     if (img)

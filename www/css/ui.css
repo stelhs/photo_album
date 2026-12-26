@@ -336,31 +336,45 @@ a.tag:hover {
     opacity: 0.9;
 }
 
+/* 21.2: the three states of the "Original" (HD) button: the circle
+   is grey while the preview is shown, blue while the original is
+   loading and green when the original is loaded. The color is the
+   background of the circle itself, not of the button element: the
+   viewer buttons drop their background on hover and focus, so a
+   background on the button was invisible after a tap */
 .viewer_hd {
-    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 2px solid #6b7683;
+    background-color: #6b7683;
+    color: #ffffff;
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.5px;
-    border: 1px solid currentColor;
-    border-radius: 6px;
-    padding: 2px 5px;
+    letter-spacing: 0.3px;
     line-height: 1;
+    box-sizing: border-box;
+    transition: background-color 0.15s linear, border-color 0.15s linear;
 }
 
-/* 21.2: the three states of the "Original" button: grey - the preview
-   is shown, blue - the original is loading, green - it is loaded */
-.viewer_hd_loading {
-    background-color: #9fd3ff;
-    border-color: #9fd3ff;
-}
 .viewer_hd_loading .viewer_hd {
-    color: #10202c;
+    background-color: #2f7fd1;
+    border-color: #2f7fd1;
+    animation: viewer_hd_pulse 0.9s ease-in-out infinite;
 }
-.viewer_hd_on {
-    background-color: #7ddc9a;
-    border-color: #7ddc9a;
-}
+
 .viewer_hd_on .viewer_hd {
-    color: #0d2a17;
+    background-color: #35b46c;
+    border-color: #35b46c;
+}
+
+@keyframes viewer_hd_pulse {
+    0% { opacity: 1; }
+    50% { opacity: 0.6; }
+    100% { opacity: 1; }
 }
 
 .load_more {
@@ -789,6 +803,36 @@ a.tag:hover {
     user-select: none;
 }
 
+/* 6.5.5: the green circle with "play": a cancelled or a failed file
+   is sent again by a click */
+.upload_row_action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    min-height: 26px;
+}
+
+.upload_row_play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background-color: #35b46c;
+    color: #ffffff;
+    font-size: 10px;
+    line-height: 1;
+    padding-left: 2px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.upload_row_play:hover {
+    background-color: #45c97e;
+}
+
 .upload_row_wait .upload_row_state {
     opacity: 0.6;
 }
@@ -806,8 +850,7 @@ a.tag:hover {
 }
 
 .upload_row_done .upload_row_del,
-.upload_row_error .upload_row_del,
-.upload_row_cancelled .upload_row_del {
+.upload_row_done .upload_row_play {
     visibility: hidden;
 }
 

@@ -731,7 +731,9 @@ START BLOCK / END BLOCK).
       кнопок шапки и элементов страницы).
   Страницы-модули: ModLogin, ModAlbumTree, ModFolder, ModSearch, ModStatus,
       ModUsers — наследники ModuleBase.
-  Вспомогательные объекты: Uploader (очередь загрузки), FolderPicker
+  Вспомогательные объекты: Uploader (очередь загрузки: строки файлов,
+      крестик отмены / зелёный «▶» возобновления, повтор файла при обрыве
+      связи — 13.4.1/13.4.2), FolderPicker
       (выбор папки), ArchiveBox (архив), PhotoViewer/VideoViewer
       (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
       TaskWindow (окно задачи/экран обслуживания), SharePage (публичная
@@ -752,15 +754,26 @@ START BLOCK / END BLOCK).
       data-photo-bytes; просмотрщик по умолчанию показывает preview, а
       оригинал подгружает по кнопке «Оригинал» (HD, блок original_icon) или
       при приближении больше ORIGINAL_ZOOM=2.5x (PhotoViewer.showOriginal/
-      showPreview, подмена img.pswp__img без сдвига масштаба); кнопка HD
-      показывает состояние цветом (серая -> синяя viewer_hd_loading ->
-      зелёная viewer_hd_on, syncOriginalButton); внизу подписи — строка
+      showPreview: img.src картинки слайда меняется на оригинал, пока он
+      грузится, остаётся превью, состояние — по load/error этой картинки,
+      без сдвига масштаба); кнопка HD показывает состояние цветом КРУЖКА
+      (серый .viewer_hd -> синий .viewer_hd_loading .viewer_hd -> зелёный
+      .viewer_hd_on .viewer_hd; классы ставит syncOriginalButton на кнопку,
+      фон — на кружок: у .pswp__button:hover/:focus background: none, фон
+      на самой кнопке был не виден); внизу подписи — строка
       разрешения (PhotoViewer.resolutionText, блок caption_resolution):
       «показано 1280×853 (превью) · загружается 4032×2720 (оригинал)» —
       размер уже загруженной картинки и отдельно размер той, что грузится
       сейчас (ожидаемый размер превью считается из размеров оригинала и
-      config.previewSize из /api/setup); перерисовка по событию load/error
-      картинки (ловля на элементе просмотрщика) и по syncOriginalButton;
+      config.previewSize из /api/setup); размер «показано» берётся у
+      картинки слайда (slide.content.element), а не у плейсхолдера
+      pswp__img--placeholder (тот — растянутая миниатюра 320 px и живёт в
+      DOM ещё секунду после прихода превью); пока грузится следующая
+      картинка, показывается последний загруженный размер
+      (slide.pswpShownSize/pswpShownKind), а «загружается» печатается
+      только для другой картинки, чем уже показана; перерисовка по событию
+      load/error картинки (ловля на элементе просмотрщика) и по
+      syncOriginalButton;
       рядом — счётчики папки «12 фото · 3 подпапки» (galleryCountersText
       читает data-photos-total/data-child-count с элемента галереи, их
       ставит страница перед lightboxOpen);
@@ -814,7 +827,11 @@ value-помощники), где это не вредит скорости и �
 8. СКВОЗНЫЕ СЦЕНАРИИ: КТО КОГО ЗОВЁТ
 ---------------------------------------------------------------------
 8.1. Загрузка фото с телефона.
-  ModFolder (кнопка «+Медиа») -> Uploader -> POST /api/folder/photo
+  ModFolder (кнопка «+Медиа») -> Uploader (очередь строк: pending/runQueue,
+  крестик отмены у файла -> зелёный «▶» resumeFile, сетевые ошибки —
+  до 5 попыток uploadRow, молчание соединения 45 с — Ui.uploadPhoto
+  обрывает запрос как сетевую ошибку, control.stallMs) -> Ui.uploadPhoto
+  -> POST /api/folder/photo
   (потоковое тело) -> UiHttpHandlers.photoUpload -> albums.uploadPhoto
   -> blobs.importStream (sniff mime, sha256, атомарная запись блоба,
   лимиты и место) -> albums._createSymlink -> Link.create -> обновление

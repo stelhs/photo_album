@@ -1,8 +1,10 @@
 <!-- ============================================================
      A file row in the upload window (Uploader.js): name, size,
      state (percents, "done", "cancelled", error text) and the
-     cross cancelling exactly this file.
-     Marks: index, name, size, state, row_class.
+     button on the right: a cross cancels exactly this file, a green
+     circle with "play" sends a cancelled or a failed file again
+     (6.5.5).
+     Marks: index, name, size, state, action, row_class.
      Blocks: none.
      Embedded into: w_upload_panel.html (rows_html mark).
      ============================================================ -->
@@ -10,6 +12,5 @@
     <span class="upload_row_name" title="{name}">{name}</span>
     <span class="upload_row_size">{size}</span>
     <span class="upload_row_state">{state}</span>
-    <a class="upload_row_del" title="Отменить этот файл"
-       onclick="ui.uploader.cancelFile({index})">&#10005;</a>
+    <span class="upload_row_action">{action}</span>
 </div>

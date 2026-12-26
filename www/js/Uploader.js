@@ -20,22 +20,39 @@ function uploadClock(seconds) {
 // over the whole site (shaded, the site cannot be used meanwhile):
 // a file list with sizes, percents and a cancel cross for each file,
 // a common progress bar, speed and time left, free video space.
+// A cancelled or failed file gets a green "play" circle in place of
+// the cross: a click sends that file again (13.4.1). A file that was
+// lost by a broken connection is sent again by itself.
 // The window never closes itself: there is a "Close" button at the
 // bottom, and only after it the folder opens (6.5.4).
 export class Uploader {
+    // 13.4.1: how many times one file is sent (short outages of a
+    // mobile connection are waited out: about 20 seconds in all)
+    static TRIES = 5
+
+    // 13.4.1: the pause before the next try grows (ms): 2, 4, 6, 8
+    static RETRY_DELAY = 2000
+
     constructor(ui) {
         this.ui = ui
         this.input = null
         this.panel = null
         this.target = {'path': '', 'createDateAlbum': true}
         this.uploading = false
+        this.running = false
         this.cancelled = false
         this.current = null
         this.rows = []
+        this.pending = []
         this.startedAt = 0
         this.quotaText = ''
         this.targetPath = null
         this.uploadedCount = 0
+    }
+
+    // Pauses between the tries of one file
+    static sleep(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms))
     }
 
     ensureDom() {
@@ -77,12 +94,39 @@ export class Uploader {
     // ----- window -----
 
     rowHtml(row, index) {
+        row.actionKind = this.rowActionKind(row)
         return this.ui.tplRender('w_upload_row.html', null, {
             'index': index,
             'name': escapeHtml(row.name),
             'size': escapeHtml(formatSize(row.size)),
             'state': escapeHtml(row.stateText),
+            'action': this.rowActionHtml(row, index),
             'row_class': 'upload_row_' + row.state})
+    }
+
+    // 13.4.1: the button on the right of a row: a cross cancels the file,
+    // a green circle with "play" sends a cancelled or a failed file again
+    rowActionKind(row) {
+        if (row.state == 'cancelled' || row.state == 'error')
+            return 'play'
+        if (row.state == 'done')
+            return ''
+        return 'cancel'
+    }
+
+    rowActionHtml(row, index) {
+        const kind = this.rowActionKind(row)
+        if (kind == 'play') {
+            return '<a class="upload_row_play" ' +
+                   'title="Возобновить загрузку" ' +
+                   'onclick="ui.uploader.resumeFile(' + index + ')">' +
+                   '&#9654;</a>'
+        }
+        if (kind != 'cancel')
+            return ''
+        return '<a class="upload_row_del" title="Отменить этот файл" ' +
+               'onclick="ui.uploader.cancelFile(' + index + ')">' +
+               '&#10005;</a>'
     }
 
     rowsHtml() {
@@ -155,6 +199,17 @@ export class Uploader {
         const stateEl = el.querySelector('.upload_row_state')
         if (stateEl)
             stateEl.innerHTML = escapeHtml(row.stateText)
+        const actionEl = el.querySelector('.upload_row_action')
+        if (actionEl) {
+            // the button is rebuilt only when it changes: a click on a
+            // cross or on a play circle is never lost to a redraw of
+            // the percents of the file
+            const kind = this.rowActionKind(row)
+            if (row.actionKind != kind) {
+                row.actionKind = kind
+                actionEl.innerHTML = this.rowActionHtml(row, index)
+            }
+        }
     }
 
     rowSet(index, state, stateText) {
@@ -244,7 +299,7 @@ export class Uploader {
         return this.footerStats()
     }
 
-    // ----- cancel -----
+    // ----- cancel and resume -----
 
     // Cancel all: the current file is aborted, the rest are not sent
     cancel() {
@@ -253,6 +308,7 @@ export class Uploader {
             return
         }
         this.cancelled = true
+        this.pending = []
         for (let i = 0; i < this.rows.length; i++) {
             const row = this.rows[i]
             if (row.state == 'wait')
@@ -270,6 +326,9 @@ export class Uploader {
         if (!row)
             return
         row.cancelled = true
+        const at = this.pending.indexOf(index)
+        if (at >= 0)
+            this.pending.splice(at, 1)
         if (row.state == 'wait')
             this.rowSet(index, 'cancelled', 'отменён')
         if (row.state == 'upload' && this.current &&
@@ -279,6 +338,32 @@ export class Uploader {
                 try { control.abort() } catch (err) {}
             }
         }
+    }
+
+    // 13.4.1: the green "play" circle of a cancelled or of a failed
+    // file: the file goes into the queue again and is sent once more
+    resumeFile(index) {
+        const row = this.rows[index]
+        if (!row)
+            return
+        if (row.state != 'cancelled' && row.state != 'error')
+            return
+        row.cancelled = false
+        row.loaded = 0
+        this.cancelled = false
+        this.rowSet(index, 'wait', 'в очереди')
+        if (this.pending.indexOf(index) < 0)
+            this.pending.push(index)
+        // the window may be showing the summary already: back to the list
+        // with the common progress line and the "Cancel" button
+        if (this.panel && !this.running) {
+            this.panelShow('Загрузка медиафайлов', {
+                'rows_html': this.rowsHtml(),
+                'cancel': true})
+            this.progressRefresh()
+        }
+        this.footerRefresh()
+        this.runQueue()
     }
 
     // The window may be closed only after the upload is over
@@ -329,9 +414,18 @@ export class Uploader {
                '&name=' + encodeURIComponent(file.name)
     }
 
+    // 13.4.1: a network failure means the connection broke or the server
+    // said nothing useful: the same file is sent again. A refusal of
+    // the server (access denied, file too big) is not retried
+    isNetworkError(err) {
+        if (!(err instanceof Ui.NetworkError))
+            return false
+        const code = err.errCode || ''
+        return code == '' || code == 'network' || code == 'protocol'
+    }
+
     async uploadRow(index) {
         const row = this.rows[index]
-        const file = row.file
         const check = await this.checkFile(index)
         if (row.cancelled) {
             this.rowSet(index, 'cancelled', 'отменён')
@@ -348,6 +442,37 @@ export class Uploader {
                 this.quotaText = 'доступно для видео: ' + left
             this.footerRefresh()
         }
+        // 13.4.1: a broken connection does not lose the file: it is sent
+        // again by itself, with a short pause before every next try
+        for (let attempt = 1; attempt <= Uploader.TRIES; attempt++) {
+            if (row.cancelled) {
+                this.rowSet(index, 'cancelled', 'отменён')
+                return
+            }
+            if (attempt > 1) {
+                this.rowSet(index, 'upload', sprintf('повтор %d из %d',
+                                                     attempt,
+                                                     Uploader.TRIES))
+                await Uploader.sleep(Uploader.RETRY_DELAY * (attempt - 1))
+                if (row.cancelled) {
+                    this.rowSet(index, 'cancelled', 'отменён')
+                    return
+                }
+            }
+            const result = await this.uploadAttempt(index)
+            if (result != 'retry')
+                return
+        }
+        this.rowSet(index, 'error', sprintf(
+            'нет связи: файл не загружен (%d %s)', Uploader.TRIES,
+            pluralRu(Uploader.TRIES, 'попытка', 'попытки', 'попыток')))
+    }
+
+    // One try to send the file: 'done', 'stop' (cancelled, refused) or
+    // 'retry' (the connection broke: the file goes again)
+    async uploadAttempt(index) {
+        const row = this.rows[index]
+        const file = row.file
         this.rowSet(index, 'upload', '0%')
         const control = {'index': index}
         this.current = control
@@ -365,19 +490,65 @@ export class Uploader {
                 this.targetPath = resp['path']
             row.loaded = row.size
             this.rowSet(index, 'done', 'готово')
+            return 'done'
         } catch (err) {
             if (err instanceof Ui.AuthError)
                 throw err
-            if (row.cancelled || (err && err.errCode == 'aborted'))
+            if (row.cancelled || (err && err.errCode == 'aborted')) {
                 this.rowSet(index, 'cancelled', 'отменён')
-            else
-                this.rowSet(index, 'error', 'ошибка: ' +
-                            (err.message || String(err)))
+                return 'stop'
+            }
+            if (this.isNetworkError(err))
+                return 'retry'
+            this.rowSet(index, 'error', 'ошибка: ' +
+                        (err.message || String(err)))
+            return 'stop'
         } finally {
             if (this.current === control)
                 this.current = null
             this.progressRefresh()
         }
+    }
+
+    // 13.4.1: the queue of the rows: one file at a time; a resumed file
+    // is put into the queue and the same loop sends it
+    async runQueue() {
+        if (this.running)
+            return
+        if (!this.pending.length)
+            return
+        this.running = true
+        this.uploading = true
+        try {
+            while (this.pending.length) {
+                const index = this.pending.shift()
+                const row = this.rows[index]
+                if (!row || row.cancelled || row.state == 'done')
+                    continue
+                await this.uploadRow(index)
+                this.uploadedCount = this.footerRefresh()['uploaded']
+            }
+        } finally {
+            this.running = false
+            this.uploading = false
+            this.current = null
+        }
+        this.finishUpload()
+    }
+
+    finishUpload() {
+        const summary = this.footerStats()
+        this.uploadedCount = summary['uploaded']
+        this.panelShow('Загрузка завершена', {
+            'rows_html': this.rowsHtml(),
+            'total_text': sprintf('Загружено %s из %s',
+                                  formatSize(this.loadedBytes()),
+                                  formatSize(this.totalBytes())),
+            'footer': this.footerText(true),
+            'error': (summary['uploaded'] == 0 && summary['failed'] > 0) ?
+                'Ни один файл не загружен' : ''})
+        this.panelPercent(this.totalBytes() > 0 ?
+                          100 * this.loadedBytes() / this.totalBytes() : 0)
     }
 
     async onFilesSelected() {
@@ -391,18 +562,21 @@ export class Uploader {
         this.input.value = ''
 
         this.cancelled = false
-        this.uploading = true
+        this.running = false
+        this.uploading = false
         this.current = null
         this.targetPath = null
         this.uploadedCount = 0
         this.quotaText = ''
         this.startedAt = Date.now()
         this.rows = []
+        this.pending = []
         for (let i = 0; i < files.length; i++) {
             this.rows.push({'file': files[i], 'name': files[i].name,
                             'size': files[i].size, 'loaded': 0,
                             'state': 'wait', 'stateText': 'в очереди',
                             'cancelled': false})
+            this.pending.push(i)
         }
         this.panelShow('Загрузка медиафайлов', {
             'rows_html': this.rowsHtml(),
@@ -410,32 +584,6 @@ export class Uploader {
             'total_text': sprintf('Загружено 0 Б из %s (0%%)',
                                   formatSize(this.totalBytes()))})
         this.footerRefresh()
-        try {
-            for (let i = 0; i < this.rows.length; i++) {
-                if (this.cancelled) {
-                    this.rowSet(i, 'cancelled', 'отменён')
-                    continue
-                }
-                if (this.rows[i].cancelled)
-                    continue
-                await this.uploadRow(i)
-                this.uploadedCount = this.footerRefresh()['uploaded']
-            }
-        } finally {
-            this.uploading = false
-            this.current = null
-        }
-        const summary = this.footerStats()
-        this.uploadedCount = summary['uploaded']
-        this.panelShow('Загрузка завершена', {
-            'rows_html': this.rowsHtml(),
-            'total_text': sprintf('Загружено %s из %s',
-                                  formatSize(this.loadedBytes()),
-                                  formatSize(this.totalBytes())),
-            'footer': this.footerText(true),
-            'error': (summary['uploaded'] == 0 && summary['failed'] > 0) ?
-                'Ни один файл не загружен' : ''})
-        this.panelPercent(this.totalBytes() > 0 ?
-                          100 * this.loadedBytes() / this.totalBytes() : 0)
+        await this.runQueue()
     }
 }

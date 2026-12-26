@@ -37,6 +37,11 @@ export class Ui {
         }
     }
 
+    // 13.4.1: how long the silence of the connection is waited out
+    // while a file is on its way to the server (ms): then the upload
+    // is aborted as a network failure and the file is sent again
+    static STALL_MS = 45000
+
     constructor() {
         this.templates = {}
         this.divMainContent = $$('mainContent')
@@ -289,27 +294,57 @@ export class Ui {
     // upload photo by raw body (not multipart). Progress is available
     // because fetch doesn't report upload progress, XMLHttpRequest does.
     // control - an optional object: abort() is put into it, so the
-    // upload can be interrupted (the "Cancel" button)
+    // upload can be interrupted (the "Cancel" button); stallMs - how
+    // long the silence of the connection is waited out before the
+    // upload is aborted as a network failure (the Uploader sends the
+    // file again)
     uploadPhoto(url, file, onProgress, control=null) {
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest()
             xhr.open('POST', url, true)
             xhr.withCredentials = true
+            let stalled = false
+            let stallTimer = null
+            const clearStall = () => {
+                if (stallTimer) {
+                    clearTimeout(stallTimer)
+                    stallTimer = null
+                }
+            }
+            const touchStall = () => {
+                const limit = control && control.stallMs !== undefined ?
+                    Number(control.stallMs) : Ui.STALL_MS
+                if (!limit)
+                    return
+                clearStall()
+                stallTimer = setTimeout(() => {
+                    stalled = true
+                    try { xhr.abort() } catch (err) {}
+                }, limit)
+            }
             if (control) {
                 control.abort = () => {
+                    clearStall()
                     try { xhr.abort() } catch (err) {}
                 }
             }
             xhr.setRequestHeader('Content-Type',
                                  file.type || 'application/octet-stream')
             xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
-            if (xhr.upload && onProgress) {
+            if (xhr.upload) {
+                // the silence is watched only while the bytes are on
+                // their way: after the body is sent the server may
+                // work on the file for a long time
+                xhr.upload.onloadstart = () => touchStall()
                 xhr.upload.onprogress = (e) => {
-                    if (e.lengthComputable)
+                    touchStall()
+                    if (onProgress && e.lengthComputable)
                         onProgress(e.loaded / e.total, e.loaded, e.total)
                 }
+                xhr.upload.onload = () => clearStall()
             }
             xhr.onload = () => {
+                clearStall()
                 let data = null
                 try {
                     data = JSON.parse(xhr.responseText)
@@ -320,7 +355,7 @@ export class Ui {
                     } catch (e) {}
                     reject(new Ui.NetworkError(sprintf(
                         'ошибка загрузки: %s %s', xhr.status,
-                        text || xhr.statusText)))
+                        text || xhr.statusText), 'protocol'))
                     return
                 }
                 if (data['status'] == 'ok') {
@@ -335,12 +370,19 @@ export class Ui {
                     reject(new Ui.NetworkError(reason, errCode))
             }
             xhr.onerror = () => {
+                clearStall()
                 reject(new Ui.NetworkError(
-                    'ошибка сети при загрузке (сервер закрыл соединение)'))
+                    'ошибка сети при загрузке (сервер закрыл соединение)',
+                    'network'))
             }
             xhr.onabort = () => {
-                reject(new Ui.NetworkError('загрузка отменена',
-                                            'aborted'))
+                clearStall()
+                if (stalled)
+                    reject(new Ui.NetworkError(
+                        'связь с сервером прервалась', 'network'))
+                else
+                    reject(new Ui.NetworkError('загрузка отменена',
+                                                'aborted'))
             }
             xhr.send(file)
         })
