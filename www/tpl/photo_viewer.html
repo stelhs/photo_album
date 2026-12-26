@@ -6,6 +6,7 @@
        download_icon - the "Download" button icon
        share_icon    - the "Share" button icon
        info_icon     - the "Info" button icon (exif/video, 11.5)
+       original_icon - the "Original" button (HD) of the photo viewer
        caption       - the caption under a photo; subblocks:
          caption_text - "Name - description" (line breaks kept)
          caption_tags - photo tags
@@ -55,6 +56,12 @@
         <path d="M12 11v6"/><path d="M12 7.5h.01"/>
     </svg>
 <!-- END BLOCK: info_icon -->
+
+<!-- The "Original" button: the viewer shows the 1280 px preview, this
+     button loads the original photo (21.2) -->
+<!-- START BLOCK: original_icon -->
+    <span class="viewer_hd">HD</span>
+<!-- END BLOCK: original_icon -->
 
 <!-- The caption under a photo: name - description, tags below -->
 <!-- START BLOCK: caption -->

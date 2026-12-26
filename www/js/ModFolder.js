@@ -15,6 +15,8 @@ import { ArchiveBox, assignArchiveButtons, buildingArchive }
  */
 export class ModFolder extends ModuleBase {
     static UploadError = class extends ModuleBase.Error {}
+    // 21.3: the rows of a long folder come in portions of PAGE rows
+    static PAGE = 100
 
     constructor(ui) {
         super(ui, 'folder', 'Папка')
@@ -30,6 +32,13 @@ export class ModFolder extends ModuleBase {
         this.archiveBox = null
         this.photoEditHash = ''
         this.archives = {'photos': null, 'videos': null}
+        // 21.3: how many rows of the folder are in the DOM now
+        this.photoOffset = 0
+        this.videoOffset = 0
+        this.photosTotal = 0
+        this.videosTotal = 0
+        this.loadingMore = false
+        this.moreObserver = null
     }
 
     async html(args) {
@@ -46,12 +55,19 @@ export class ModFolder extends ModuleBase {
         this.selected = new Set()
         this.photoEditHash = ''
         this.stopVideos()
+        this.stopMore()
 
-        const resp = await this.ui.requestGet('/api/folder',
-                                              {'path': this.path})
+        // todo5 2.4: the edit page gets every row (its photo card looks
+        // up a row by hash), the view page gets the first portion
+        const wantEdit = args['edit'] == '1'
+        const resp = await this.ui.requestGet('/api/folder', {
+            'path': this.path, 'offset': 0,
+            'limit': wantEdit ? 0 : ModFolder.PAGE})
         const folder = resp['folder']
         this.folder = folder
-        this.editMode = args['edit'] == '1' && !!folder['canModify']
+        this.editMode = wantEdit && !!folder['canModify']
+        this.photosTotal = folder['photosTotal'] || 0
+        this.videosTotal = folder['videosTotal'] || 0
         // A separate photo edit section: photo=<hash>
         this.photoEditHash = this.editMode ? (args['photo'] || '') : ''
         this.pathPick = folder['parentPath'] || ''
@@ -146,8 +162,10 @@ export class ModFolder extends ModuleBase {
             }
         }
 
-        // 14.2.4: folder archives - "Pack" or a ready archive frame
-        const archives = await this.loadArchives()
+        // 14.2.4: folder archives - "Pack" or a ready archive frame.
+        // 21.3: the rows come with the folder JSON (no second request on
+        // the way of the navigation)
+        const archives = this.folderArchives(folder)
         this.archives = assignArchiveButtons(
             tpl, archives, this.path,
             {'photos': folder['photoCount'] || 0,
@@ -201,6 +219,11 @@ export class ModFolder extends ModuleBase {
         if (!photos.length && !videos.length)
             tpl.assign('no_photos')
 
+        this.photoOffset = photos.length
+        this.videoOffset = videos.length
+        if (!this.editMode && this.hasMore())
+            tpl.assign('more_btn')
+
         const result = tpl.result()
         const openPhotoHash = args['photo'] || null
         const openVideoHash = args['video'] || null
@@ -211,6 +234,7 @@ export class ModFolder extends ModuleBase {
             if (!editMode) {
                 this.initLightbox(openPhotoHash)
                 this.initVideos(videos, openVideoHash, shareMaxSize)
+                this.watchMore()
             }
             if (inProgress) {
                 const boxEl = $$('archive_status')
@@ -262,7 +286,9 @@ export class ModFolder extends ModuleBase {
         const tagsText = (photo['tags'] || []).map(t => '#' + t).join(' ')
         const tpl = this.ui.tplOpen('w_photo_tile.html')
         tpl.assign(null, {
-            'url': escapeHtml(photo['url']),
+            'preview': escapeHtml(photo['preview'] || photo['url']),
+            'original': escapeHtml(photo['url']),
+            'bytes': photo['size'] ? photo['size'] : 0,
             'thumb': escapeHtml(photo['thumb']),
             'width': photo['width'] ? photo['width'] : 0,
             'height': photo['height'] ? photo['height'] : 0,
@@ -355,13 +381,100 @@ export class ModFolder extends ModuleBase {
         }
     }
 
-    // 14.2.4: archives of the current folder (one photo and one video)
-    async loadArchives() {
-        try {
-            const resp = await this.ui.requestGet('/api/archives')
-            return resp['archives'] || []
-        } catch (err) {
+    // 14.2.4: archives of the current folder (one photo and one video).
+    // 21.3: they come inside the folder JSON: the page does not make a
+    // second request before it is drawn
+    folderArchives(folder) {
+        if (!folder)
             return []
+        return folder['archives'] || []
+    }
+
+    // 21.3: is there another portion of rows to load
+    hasMore() {
+        return this.photoOffset < this.photosTotal ||
+               this.videoOffset < this.videosTotal
+    }
+
+    // 21.3: the next portion of the rows (the "Show more" button and
+    // the scroll sentinel both call it)
+    async loadMore() {
+        if (this.loadingMore || !this.folder || this.editMode)
+            return
+        if (!this.hasMore())
+            return
+        this.loadingMore = true
+        const offset = Math.min(this.photoOffset, this.videoOffset)
+        try {
+            const resp = await this.ui.requestGet('/api/folder', {
+                'path': this.path, 'offset': offset,
+                'limit': ModFolder.PAGE})
+            const folder = resp['folder'] || {}
+            const photos = folder['photos'] || []
+            const videos = folder['videos'] || []
+            const photoHtml = []
+            for (let i = 0; i < photos.length; i++) {
+                if (offset + i < this.photoOffset)
+                    continue
+                photoHtml.push(this.photoTileHtml(photos[i]))
+            }
+            const videoHtml = []
+            for (let i = 0; i < videos.length; i++) {
+                if (offset + i < this.videoOffset)
+                    continue
+                videoHtml.push(videoTileHtml(this.ui, videos[i]))
+            }
+            const photoGrid = $$('photo_grid')
+            if (photoGrid && photoHtml.length)
+                photoGrid.insertAdjacentHTML('beforeend',
+                                             photoHtml.join(''))
+            const videoGrid = $$('video_grid')
+            if (videoGrid && videoHtml.length)
+                videoGrid.insertAdjacentHTML('beforeend',
+                                             videoHtml.join(''))
+            this.photoOffset = Math.max(
+                this.photoOffset,
+                Math.min(this.photosTotal, offset + photos.length))
+            this.videoOffset = Math.max(
+                this.videoOffset,
+                Math.min(this.videosTotal, offset + videos.length))
+        } catch (err) {
+            this.selectionError(err.message || err)
+        } finally {
+            this.loadingMore = false
+            this.updateMore()
+        }
+    }
+
+    updateMore() {
+        const more = this.hasMore()
+        const btn = $$('photos_more')
+        if (btn && btn.parentNode)
+            btn.parentNode.style.display = more ? '' : 'none'
+        if (!more)
+            this.stopMore()
+    }
+
+    // 21.3: the next portion is loaded while scrolling: the button at the
+    // end of the list is watched with a margin of one screen
+    watchMore() {
+        this.stopMore()
+        const btn = $$('photos_more')
+        if (!btn || !('IntersectionObserver' in window))
+            return
+        this.moreObserver = new IntersectionObserver((entries) => {
+            for (let entry of entries) {
+                if (entry.isIntersecting)
+                    this.loadMore()
+            }
+        }, {'rootMargin': '600px 0px'})
+        this.moreObserver.observe(btn)
+    }
+
+    stopMore() {
+        if (this.moreObserver) {
+            this.moreObserver.disconnect()
+            this.moreObserver = null
         }
     }
 
@@ -421,26 +534,36 @@ export class ModFolder extends ModuleBase {
     }
 
     stopLightbox() {
+        // 21.5: a viewer that is still loading (async) is dropped too
+        this._lightboxToken = (this._lightboxToken || 0) + 1
         if (this.lightbox) {
             try { this.lightbox.destroy() } catch (err) {}
             this.lightbox = null
         }
     }
 
+    // 21.5: the viewer and PhotoSwipe are loaded on demand (async)
     initLightbox(openPhotoHash=null) {
         this.stopLightbox()
         const grid = $$('photo_grid')
         if (!grid)
             return
-        this.lightbox = lightboxOpen(
-            grid, (lightbox, pswp) =>
-                registerViewerUi(lightbox, pswp, this.ui))
-        if (openPhotoHash && this.lightbox && this.folder) {
-            const photos = this.folder['photos'] || []
-            const index = photos.findIndex(p => p['hash'] == openPhotoHash)
-            if (index >= 0)
-                this.lightbox.loadAndOpen(index)
-        }
+        const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
+        lightboxOpen(grid, (lightbox, pswp) =>
+            registerViewerUi(lightbox, pswp, this.ui)).then((lightbox) => {
+            if (token !== this._lightboxToken || !lightbox) {
+                try { if (lightbox) lightbox.destroy() } catch (err) {}
+                return
+            }
+            this.lightbox = lightbox
+            if (openPhotoHash && this.folder) {
+                const photos = this.folder['photos'] || []
+                const index = photos.findIndex(
+                    p => p['hash'] == openPhotoHash)
+                if (index >= 0)
+                    lightbox.loadAndOpen(index)
+            }
+        })
     }
 
     applySelectionDom() {
@@ -867,6 +990,8 @@ export class ModFolder extends ModuleBase {
         switch (evType) {
         case 'archiveDelete':
             return this.onArchiveDelete(evData)
+        case 'photoMore':
+            return this.loadMore()
         case 'save':
             return this.onSave()
         case 'pathPick':

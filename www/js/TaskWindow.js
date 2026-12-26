@@ -7,25 +7,34 @@ import { visualRect } from './InfoPanel.js'
 // and the "Stop" button on every page; everybody else gets the
 // "maintenance" screen. The markup is in w_task_window.html and
 // w_maintenance.html, the styles in ui.css (.task_window*).
+//
+// 21.4: the state is a long-poll (GET /api/task?wait=25): the request
+// stays open on the server and answers at once when the state changes
+// (a task started, its progress moved, it ended, the client
+// synchronization lock was armed or released). One quiet request
+// instead of a poll every 1.5 s; a hidden tab keeps no request at all.
 
-const POLL_MS = 1500
+const WAIT_SECONDS = 25
+const RETRY_MS = [2000, 4000, 8000, 15000]
+const LOOP_MS = 1000
 
 let ui = null
-let timer = null
+let loopOn = false
 let inflight = null
 let wasMaintenance = false
 let lastState = {}
+let retryIndex = 0
 
 
-// Start polling the light task state (Ui.init): the window must appear
-// on any page, in any tab, as soon as a blocking task is running
+// Start the long-poll of the light task state (Ui.init): the window
+// must appear on any page, in any tab, as soon as a blocking task runs
 export function startTaskWatch(owner) {
     ui = owner
-    if (timer)
-        clearInterval(timer)
     watchViewport()
-    poll()
-    timer = setInterval(poll, POLL_MS)
+    if (loopOn)
+        return
+    loopOn = true
+    runLoop()
 }
 
 
@@ -36,10 +45,79 @@ export function taskWindowState() {
 }
 
 
-// Poll at once and wait for the answer (Ui.render() needs the state of
-// the running task to pick the text of the maintenance page)
+// Ask the state at once (no wait) and apply it: Ui.render() needs it to
+// pick the text of the maintenance page
 export async function taskStateNow() {
-    return await poll()
+    if (!ui)
+        return lastState
+    let data = null
+    try {
+        data = await ui.requestGet('/api/task')
+    } catch (err) {
+        return lastState
+    }
+    apply(data || {})
+    return lastState
+}
+
+
+// A hidden tab waits here: no request while the page is in the
+// background (the phone radio and the battery are free)
+function waitVisible() {
+    if (!document.hidden)
+        return Promise.resolve()
+    return new Promise(resolve => {
+        const onVisible = () => {
+            if (document.hidden)
+                return
+            document.removeEventListener('visibilitychange', onVisible)
+            resolve()
+        }
+        document.addEventListener('visibilitychange', onVisible)
+    })
+}
+
+
+async function runLoop() {
+    while (loopOn) {
+        await waitVisible()
+        if (!loopOn)
+            break
+        let data = null
+        try {
+            data = await ui.requestGet('/api/task',
+                                       {'wait': WAIT_SECONDS})
+            retryIndex = 0
+        } catch (err) {
+            data = null
+        }
+        if (data === null) {
+            // 21.4: a broken connection waits 2/4/8/15 s and tries
+            // again, it never hammers the server
+            const delay = RETRY_MS[Math.min(retryIndex, RETRY_MS.length - 1)]
+            retryIndex++
+            await sleep(delay)
+            continue
+        }
+        apply(data)
+        if (!document.hidden)
+            continue
+        await sleep(LOOP_MS)
+    }
+}
+
+
+async function pollNow() {
+    if (inflight)
+        return await inflight
+    if (!ui)
+        return lastState
+    inflight = pollOnce()
+    try {
+        return await inflight
+    } finally {
+        inflight = null
+    }
 }
 
 
@@ -84,20 +162,6 @@ function stateText(state) {
     case 'error': return 'завершено с ошибкой'
     case 'waiting': return 'ожидание'
     default: return state || 'неизвестно'
-    }
-}
-
-
-async function poll() {
-    if (inflight)
-        return await inflight
-    if (!ui)
-        return lastState
-    inflight = pollOnce()
-    try {
-        return await inflight
-    } finally {
-        inflight = null
     }
 }
 
@@ -259,5 +323,5 @@ async function stopTask() {
         }
         return
     }
-    poll()
+    pollNow()
 }

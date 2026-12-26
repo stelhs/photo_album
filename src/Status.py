@@ -37,6 +37,15 @@ class Status():
     # the longest lock a client may ask for (a broken clock in the lock
     # file cannot close the site for a day)
     SYNC_LOCK_MAX = 600
+    # 21.4: the task state is long-polled: GET /api/task?wait=<seconds>
+    # holds the request until something changes (or the wait is over),
+    # so the phone keeps one quiet request instead of polling every
+    # 1.5 s, and still reacts at once
+    TASK_WAIT_MAX = 25
+    # how many requests may wait at the same time; over the limit the
+    # state is answered at once (hundreds of open tabs must not hold
+    # hundreds of threads)
+    TASK_WAITERS = 16
 
     def __init__(s, pa):
         """Creates the object.
@@ -59,6 +68,10 @@ class Status():
         s.externalAliveCache = False
         # 17.10: the lock of a client synchronization (see setSyncLock)
         s._syncLock = None
+        # 21.4: the long-poll of the task state (see waitTaskState)
+        s._stateCond = threading.Condition()
+        s._stateVer = 0
+        s._waiters = 0
         # the archives service belongs to the albums collection
         # (Albums.Archives, 14.x); the status keeps the shortcut to it
         s.archives = pa.albums.archives()
@@ -118,6 +131,72 @@ class Status():
             s.lastWrite = time.time()
         except Exception as e:
             s.log.err("can't write status file %s: %s" % (path, e))
+        s.stateChanged()
+
+    def stateChanged(s):
+        """Wakes the long-poll requests of /api/task (21.4).
+
+        Every change of the task state (a started task, a progress
+        message, the end, the lock of a client synchronization) bumps a
+        counter and wakes everybody who waits for the state, so the
+        maintenance window appears within a moment instead of a poll.
+
+        Returns:
+            None: the method only wakes the waiting requests.
+        """
+        with s._stateCond:
+            s._stateVer += 1
+            s._stateCond.notify_all()
+
+    def waitTaskState(s, user=None, wait=0):
+        """The task state, held until it changes or the wait is over (21.4).
+
+        This is the server half of the long-poll of GET /api/task: the
+        request waits on the condition of the state for at most `wait`
+        seconds and answers at once when something changed (a task
+        started, its progress moved, it finished, the client
+        synchronization lock was armed or released). The phone keeps one
+        quiet request open instead of polling every 1.5 s.
+
+        Args:
+            user (UsersUser or None): the user of the request (see
+                taskState: the initiator of the task gets the task
+                window, everybody else the maintenance screen).
+            wait (int): how many seconds the request may wait; 0 answers
+                at once, the value is cut to TASK_WAIT_MAX; over
+                TASK_WAITERS waiting requests the state is answered at
+                once so open tabs cannot hold hundreds of threads.
+        Returns:
+            dict: the same state as taskState.
+        """
+        try:
+            wait = int(wait or 0)
+        except (TypeError, ValueError):
+            wait = 0
+        if wait <= 0:
+            return s.taskState(user)
+        if wait > Status.TASK_WAIT_MAX:
+            wait = Status.TASK_WAIT_MAX
+        with s._stateCond:
+            if s._waiters >= Status.TASK_WAITERS:
+                wait = 0
+            else:
+                s._waiters += 1
+                version = s._stateVer
+        if not wait:
+            return s.taskState(user)
+        try:
+            deadline = time.time() + wait
+            with s._stateCond:
+                while s._stateVer == version:
+                    left = deadline - time.time()
+                    if left <= 0:
+                        break
+                    s._stateCond.wait(left)
+        finally:
+            with s._stateCond:
+                s._waiters -= 1
+        return s.taskState(user)
 
     def _writeStateThrottle(s):
         """Writes the state throttle.
@@ -261,6 +340,7 @@ class Status():
             task['current'] = 0
             task['total'] = total
             s._writeStateThrottle()
+        s.stateChanged()
 
     def _taskUpdate(s, task, message=None, total=None, add=0, warning=None,
                     current=None):
@@ -286,6 +366,8 @@ class Status():
             if warning:
                 task['warnings'].append(warning)
             s._writeStateThrottle()
+        # 21.4: the progress message wakes the long-poll of /api/task
+        s.stateChanged()
 
     def auditLog(s, user, action, details=None):
         """Writes to the audit journal: log.
@@ -549,6 +631,7 @@ class Status():
         if first:
             s.log.info("sync lock: the site is closed until %d (host %s)"
                        % (lock['until'], lock['host'] or 'unknown'))
+        s.stateChanged()
         return dict(lock)
 
 
@@ -567,6 +650,7 @@ class Status():
         if lock is None:
             return False
         s.log.info("sync lock: the site is open again")
+        s.stateChanged()
         return True
 
 

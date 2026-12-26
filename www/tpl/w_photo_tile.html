@@ -2,8 +2,11 @@
      A photo tile for the gallery grid
      (album page, folder page, share page).
      The .photo_link link is used by PhotoSwipe (data-pswp-*).
-     Marks: url, thumb, width, height, name, origName,
-            description, tags_text, meta, date, camera.
+     Marks: preview, original, thumb, bytes, width, height, name,
+            origName, description, tags_text, meta, date, camera.
+            preview - the 1280 px image the viewer opens (21.2), the
+            original photo is loaded only on demand (button/original
+            zoom), original and bytes - its url and size for that;
             meta - "1" when the file has exif/video metadata (11.3),
             date and camera - the short caption line (11.2).
      Blocks: description (caption), tags (tags).
@@ -12,16 +15,18 @@
      share_page.html (photo_row block).
      ============================================================ -->
 <div class="photo_tile">
-    <a class="photo_link" href="{url}"
+    <a class="photo_link" href="{preview}"
        data-pswp-width="{width}" data-pswp-height="{height}"
        data-photo-name="{name}"
        data-photo-orig="{origName}"
+       data-photo-original="{original}"
+       data-photo-bytes="{bytes}"
        data-pswp-caption="{description}"
        data-pswp-tags="{tags_text}"
        data-pswp-meta="{meta}"
        data-pswp-date="{date}"
        data-pswp-camera="{camera}">
-        <img src="{thumb}" loading="lazy" alt="{name}">
+        <img src="{thumb}" loading="lazy" decoding="async" alt="{name}">
     </a>
     <!-- Photo description (when set) -->
     <!-- START BLOCK: description -->

@@ -302,6 +302,28 @@ textarea {
     opacity: 0.9;
 }
 
+.viewer_hd {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    padding: 2px 5px;
+    line-height: 1;
+}
+
+.viewer_hd_on {
+    background-color: #9fd3ff;
+    border-color: #9fd3ff;
+    color: #10202c;
+}
+
+.load_more {
+    display: flex;
+    justify-content: center;
+    padding: 12px 0 4px;
+}
+
 .photo_grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));

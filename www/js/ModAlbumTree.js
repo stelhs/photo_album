@@ -13,10 +13,20 @@ import { ArchiveBox, assignArchiveButtons, buildingArchive }
  *  A UI module of the SPA: extends ModuleBase, refreshed by polling.
  */
 export class ModAlbumTree extends ModuleBase {
+    // 21.3: the rows of a long folder come in portions of PAGE rows
+    static PAGE = 100
+
     constructor(ui) {
         super(ui, 'album_tree', 'Альбомы')
         this.path = ''
         this.folder = null
+        // 21.3: how many rows of the folder are in the DOM now
+        this.photoOffset = 0
+        this.videoOffset = 0
+        this.photosTotal = 0
+        this.videosTotal = 0
+        this.loadingMore = false
+        this.moreObserver = null
         this.lightbox = null
         this.videoBinder = null
         this.archiveBox = null
@@ -27,12 +37,15 @@ export class ModAlbumTree extends ModuleBase {
     async html(args) {
         this.stopLightbox()
         this.stopVideos()
+        this.stopMore()
         this.path = args['path'] || ''
-        const resp = await this.ui.requestGet('/api/folder',
-                                              {'path': this.path})
+        const resp = await this.ui.requestGet('/api/folder', {
+            'path': this.path, 'offset': 0, 'limit': ModAlbumTree.PAGE})
         const folder = resp['folder']
         this.folder = folder
         this.path = folder['path'] || ''
+        this.photosTotal = folder['photosTotal'] || 0
+        this.videosTotal = folder['videosTotal'] || 0
 
         const folders = folder['folders'] || []
         const photos = folder['photos'] || []
@@ -62,8 +75,9 @@ export class ModAlbumTree extends ModuleBase {
             tpl.assign('hidden_warning')
         tpl.assign('share_box')
 
-        // 14.2.4: folder archives - "Pack" or a ready archive frame
-        const archives = await this.loadArchives()
+        // 14.2.4: folder archives - "Pack" or a ready archive frame.
+        // 21.3: the rows come with the folder JSON (no second request)
+        const archives = this.folderArchives(folder)
         this.archives = assignArchiveButtons(
             tpl, archives, this.path,
             {'photos': folder['photoCount'] || 0,
@@ -89,6 +103,11 @@ export class ModAlbumTree extends ModuleBase {
         if (!folders.length && !photos.length && !videos.length)
             tpl.assign(this.path ? 'empty_folder' : 'empty_root')
 
+        this.photoOffset = photos.length
+        this.videoOffset = videos.length
+        if (this.hasMore())
+            tpl.assign('more_btn')
+
         const result = tpl.result()
         const shareMaxSize =
             (this.ui.config || {})['videoShareMaxSize'] || 0
@@ -96,6 +115,7 @@ export class ModAlbumTree extends ModuleBase {
         setTimeout(() => {
             this.initLightbox()
             this.initVideos(videos, shareMaxSize)
+            this.watchMore()
             if (inProgress) {
                 const boxEl = $$('archive_status')
                 if (boxEl)
@@ -163,7 +183,9 @@ export class ModAlbumTree extends ModuleBase {
         const desc = photo['description'] ? photo['description'] : ''
         const tagsText = (photo['tags'] || []).map(t => '#' + t).join(' ')
         tpl.assign(null, {
-            'url': escapeHtml(photo['url']),
+            'preview': escapeHtml(photo['preview'] || photo['url']),
+            'original': escapeHtml(photo['url']),
+            'bytes': photo['size'] ? photo['size'] : 0,
             'thumb': escapeHtml(photo['thumb']),
             'width': photo['width'] ? photo['width'] : 0,
             'height': photo['height'] ? photo['height'] : 0,
@@ -185,6 +207,8 @@ export class ModAlbumTree extends ModuleBase {
     }
 
     stopLightbox() {
+        // 21.5: a viewer that is still loading (async) is dropped too
+        this._lightboxToken = (this._lightboxToken || 0) + 1
         if (this.lightbox) {
             try { this.lightbox.destroy() } catch (err) {}
             this.lightbox = null
@@ -202,14 +226,21 @@ export class ModAlbumTree extends ModuleBase {
         }
     }
 
+    // 21.5: the viewer and PhotoSwipe are loaded on demand (async)
     initLightbox() {
         this.stopLightbox()
         const grid = $$('photo_grid')
         if (!grid)
             return
-        this.lightbox = lightboxOpen(
-            grid, (lightbox, pswp) =>
-                registerViewerUi(lightbox, pswp, this.ui))
+        const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
+        lightboxOpen(grid, (lightbox, pswp) =>
+            registerViewerUi(lightbox, pswp, this.ui)).then((lightbox) => {
+            if (token !== this._lightboxToken || !lightbox) {
+                try { if (lightbox) lightbox.destroy() } catch (err) {}
+                return
+            }
+            this.lightbox = lightbox
+        })
     }
 
     initVideos(videos, shareMaxSize) {
@@ -229,13 +260,99 @@ export class ModAlbumTree extends ModuleBase {
         }
     }
 
-    // 14.2.4: archives of the current folder (one photo and one video)
-    async loadArchives() {
-        try {
-            const resp = await this.ui.requestGet('/api/archives')
-            return resp['archives'] || []
-        } catch (err) {
+    // 14.2.4: archives of the current folder (one photo and one video).
+    // 21.3: they come inside the folder JSON (no second request)
+    folderArchives(folder) {
+        if (!folder)
             return []
+        return folder['archives'] || []
+    }
+
+    // 21.3: is there another portion of rows to load
+    hasMore() {
+        return this.photoOffset < this.photosTotal ||
+               this.videoOffset < this.videosTotal
+    }
+
+    // 21.3: the next portion of the rows (the "Show more" button and
+    // the scroll sentinel both call it)
+    async loadMore() {
+        if (this.loadingMore || !this.folder)
+            return
+        if (!this.hasMore())
+            return
+        this.loadingMore = true
+        const offset = Math.min(this.photoOffset, this.videoOffset)
+        try {
+            const resp = await this.ui.requestGet('/api/folder', {
+                'path': this.path, 'offset': offset,
+                'limit': ModAlbumTree.PAGE})
+            const folder = resp['folder'] || {}
+            const photos = folder['photos'] || []
+            const videos = folder['videos'] || []
+            const photoHtml = []
+            for (let i = 0; i < photos.length; i++) {
+                if (offset + i < this.photoOffset)
+                    continue
+                photoHtml.push(this.photoTileHtml(photos[i]))
+            }
+            const videoHtml = []
+            for (let i = 0; i < videos.length; i++) {
+                if (offset + i < this.videoOffset)
+                    continue
+                videoHtml.push(videoTileHtml(this.ui, videos[i]))
+            }
+            const photoGrid = $$('photo_grid')
+            if (photoGrid && photoHtml.length)
+                photoGrid.insertAdjacentHTML('beforeend',
+                                             photoHtml.join(''))
+            const videoGrid = $$('video_grid')
+            if (videoGrid && videoHtml.length)
+                videoGrid.insertAdjacentHTML('beforeend',
+                                             videoHtml.join(''))
+            this.photoOffset = Math.max(
+                this.photoOffset,
+                Math.min(this.photosTotal, offset + photos.length))
+            this.videoOffset = Math.max(
+                this.videoOffset,
+                Math.min(this.videosTotal, offset + videos.length))
+        } catch (err) {
+            this.errorShow(err.message || err)
+        } finally {
+            this.loadingMore = false
+            this.updateMore()
+        }
+    }
+
+    updateMore() {
+        const more = this.hasMore()
+        const btn = $$('photos_more')
+        if (btn && btn.parentNode)
+            btn.parentNode.style.display = more ? '' : 'none'
+        if (!more)
+            this.stopMore()
+    }
+
+    // 21.3: the next portion is loaded while scrolling: the button at the
+    // end of the list is watched with a margin of one screen
+    watchMore() {
+        this.stopMore()
+        const btn = $$('photos_more')
+        if (!btn || !('IntersectionObserver' in window))
+            return
+        this.moreObserver = new IntersectionObserver((entries) => {
+            for (let entry of entries) {
+                if (entry.isIntersecting)
+                    this.loadMore()
+            }
+        }, {'rootMargin': '600px 0px'})
+        this.moreObserver.observe(btn)
+    }
+
+    stopMore() {
+        if (this.moreObserver) {
+            this.moreObserver.disconnect()
+            this.moreObserver = null
         }
     }
 
@@ -441,6 +558,8 @@ export class ModAlbumTree extends ModuleBase {
         switch (evType) {
         case 'archiveDelete':
             return this.onArchiveDelete(evData)
+        case 'photoMore':
+            return this.loadMore()
         case 'folderCreate':
             return this.onFolderCreate()
         case 'folderDelete':

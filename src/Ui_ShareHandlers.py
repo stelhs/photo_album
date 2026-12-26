@@ -143,8 +143,14 @@ class UiShareHandlers():
         shareFile = "%s/share.html" % s.conf.photoalbum['web_www']
         if not os.path.isfile(shareFile):
             raise HttpHandlerError("share page is not found", "notFound")
-        return FileResponse(shareFile, "text/html; charset=utf-8",
-                            cacheControl="no-cache")
+        # 21.5: the page gets versioned asset urls (?v=<version>) and
+        # travels gzipped, like the main page (see HttpServer.serveStatic)
+        body = s.httpServer.staticBody(shareFile, 'html')
+        if body is None:
+            return FileResponse(shareFile, "text/html; charset=utf-8",
+                                cacheControl="no-cache")
+        return Response(body, "text/html; charset=utf-8",
+                        headers=["Cache-Control: no-cache"])
 
 
     def folderByToken(s, token, conn=None):
@@ -187,7 +193,9 @@ class UiShareHandlers():
         root = s.folderByToken(args['shareToken'], conn)
         try:
             relPath = s.albums.normalizePath(args.get('path', ''))
-            data = s.albums.publicAlbumDict(root, relPath)
+            offset, limit = s.handlers().pageArgs(args)
+            data = s.albums.publicAlbumDict(root, relPath, offset=offset,
+                                            limit=limit)
         except FolderNotFound:
             raise HttpHandlerError("folder is not found", "notFound")
         return {'folder': data}

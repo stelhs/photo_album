@@ -15,6 +15,11 @@ from Albums_Warning import AlbumsWarning
 
 
 class Albums():
+    # 21.5: the fields of a row of the picker list (albumsList)
+    LIST_FIELDS = ('path', 'parentPath', 'dirName', 'name', 'displayPath',
+                   'photoCount', 'videoCount', 'childCount', 'cover',
+                   'privacy')
+
     # Filesystem-first photo storage. storage/albums is the folder tree
     # (slug directory names + symlinks to blobs), storage/blob is a flat
     # directory of physical photos named by content hash. All in-memory
@@ -79,6 +84,8 @@ class Albums():
         # read-only snapshots of the status page (summary, videos
         # top, shares): kept per access kind, see _snapshotCached()
         s._snapshots = {}
+        # 21.5: the short cache of the picker list (albumsList)
+        s._briefCache = {}
         s.overview = Albums.Summary(s)
         s.ensureDirs()
         s.migrateLegacyPosters()
@@ -229,12 +236,42 @@ class Albums():
         """
         return "%s/.cache" % s.storageDir()
 
-    def thumbsDirPath(s):
-        """Returns the thumbs dir path.
+    def thumbSize(s):
+        """The side of a tile thumbnail in pixels (config thumbSize).
+
         Returns:
-            str: the thumbs dir path
+            int: the largest side of the thumbnail; 320 by default. Part
+                of the directory name of the cache (see thumbsDirPath),
+                so a changed size starts a new cache directory.
         """
-        return "%s/thumbs" % s.cacheDirPath()
+        return confInt(s.conf.photoalbum, 'thumbSize', 320)
+
+    def previewSize(s):
+        """The largest side of the viewer preview in pixels (previewSize).
+
+        Returns:
+            int: the largest side of the preview; 1280 by default.
+        """
+        return confInt(s.conf.photoalbum, 'previewSize', 1280)
+
+    def thumbsDirPath(s):
+        """The directory of the tile thumbnails of the current size.
+
+        Returns:
+            str: "<storage>/.cache/thumbs-<thumbSize>": the directory is
+                named after the size, so a changed thumbSize uses a new
+                empty directory and the thumbnails are made again by the
+                requests themselves (no manual cleanup of .cache).
+        """
+        return "%s/thumbs-%d" % (s.cacheDirPath(), s.thumbSize())
+
+    def previewsDirPath(s):
+        """The directory of the viewer previews of the current size.
+
+        Returns:
+            str: "<storage>/.cache/previews-<previewSize>".
+        """
+        return "%s/previews-%d" % (s.cacheDirPath(), s.previewSize())
 
     def conflictsDirPath(s):
         """Returns the conflicts dir path.
@@ -269,8 +306,8 @@ class Albums():
         """
         paths = [s.dirPath(), s.blobPhotoDirPath(), s.blobVideoDirPath(),
                  s.archivesDirPath(), s.tmpDirPath(),
-                 s.thumbsDirPath(), s.conflictsDirPath(),
-                 s.quarantineDirPath()]
+                 s.thumbsDirPath(), s.previewsDirPath(),
+                 s.conflictsDirPath(), s.quarantineDirPath()]
         for path in paths:
             os.makedirs(path, exist_ok=True)
 
@@ -1571,6 +1608,9 @@ class Albums():
         Returns:
             bool: True when the file was rewritten.
         """
+        # 21.5: the links of the albums changed - the picker list cache
+        # is stale
+        s._briefCache = {}
         rows = s.treeSnapshot()
         with s._treeLock:
             tree = s._tree or {}
@@ -2106,16 +2146,17 @@ class Albums():
 
     # ----- public dicts, search, share -----
 
-    def photoDict(s, album, linkName):
-        """Returns the photo dict.
+    def photoDict(s, album, linkName, compact=False):
+        """Returns the photo dict (the row of one media tile).
 
         Args:
             album (Album): the album (one directory of storage/albums)
             linkName (str): the link name.
+            compact (bool): True for the short row of a list (todo5 2.2).
         Returns:
             dict: the JSON row of one media tile
         """
-        return album.presenter().photoDict(linkName)
+        return album.presenter().photoDict(linkName, compact)
 
     def albumVideoSize(s, album, access=None):
         """The total size of the videos of the album and its subalbums.
@@ -2141,18 +2182,21 @@ class Albums():
         """
         return album.presenter().albumBrief(access)
 
-    def albumDict(s, album, photos=True, access=None):
-        """Returns the album dict.
+    def albumDict(s, album, photos=True, access=None, offset=0, limit=0):
+        """Returns the album dict (one portion of its media rows).
 
         Args:
             album (Album): the album (one directory of storage/albums)
             photos (bool): True to include the rows of photos and videos
             access (AlbumsAccess): the visibility and permission rules of the
                                    user
+            offset (int): how many rows of each list to skip.
+            limit (int): how many rows of each list to return; 0 means
+                all rows.
         Returns:
             dict: the JSON of the album page
         """
-        return album.presenter().albumDict(photos, access)
+        return album.presenter().albumDict(photos, access, offset, limit)
 
     def rootDict(s, access=None):
         """The JSON of the storage root (the "All folders" page).
@@ -2185,6 +2229,9 @@ class Albums():
                 'folders': [s.albumBrief(child, access)
                             for child in children],
                 'photos': [], 'videos': [], 'media': [],
+                'photosTotal': 0, 'videosTotal': 0, 'mediaTotal': 0,
+                'offset': 0, 'limit': 0,
+                'archives': s.archives().list(access),
                 'hiddenContent': False, 'hiddenPhotos': 0,
                 'hiddenFolders': 0,
                 'canModify': False, 'canCreate': canCreate,
@@ -2192,22 +2239,44 @@ class Albums():
                 'isAdmin': access.isAdmin(),
                 'readOnly': access.readOnly()}
 
+    LIST_TTL = 2.0
+
     def albumsList(s, access=None):
-        """Returns the folders list.
+        """The flat list of the albums for the pickers (21.5).
+
+        Every row is a short albumBrief (the fields the folder picker and
+        the user page read; the «Сведения» fields are not needed there).
+        The answer is cached for LIST_TTL seconds per access: the list
+        walked all links of all albums and took ~0.4 s on a 3000 photo
+        storage, while the pickers ask for it on every open. The cache is
+        dropped on saveTree/saveLinkMap (an album or its links changed).
 
         Args:
             access (AlbumsAccess): the visibility and permission rules of the
                                    user
         Returns:
-            list: the folders list
+            list: the folders list, sorted by the display path.
         """
         access = s.accessFor(access)
+        key = s._snapshotKey('albumsList', access)
+        moment = time.time()
+        with s.lock:
+            cached = s._briefCache.get(key)
+            if cached is not None and moment - cached[0] < Albums.LIST_TTL:
+                return list(cached[1])
         with s.lock:
             folders = list(s.albums.values())
-        rows = [s.albumBrief(folder, access) for folder in folders
-                if access.visible(folder)]
-        rows.sort(key=lambda r: r['displayPath'].lower())
-        return rows
+        rows = []
+        for folder in folders:
+            if not access.visible(folder):
+                continue
+            brief = s.albumBrief(folder, access)
+            rows.append({name: brief.get(name) for name in
+                         Albums.LIST_FIELDS})
+        rows.sort(key=lambda r: (r.get('displayPath') or '').lower())
+        with s.lock:
+            s._briefCache[key] = (moment, rows)
+        return list(rows)
 
     def search(s, query='', limit=200, offset=0, access=None):
         """Searches the object.
@@ -2609,12 +2678,20 @@ class Albums():
                 'childCount': len(children),
                 'cover': s.shareCover(root, album)}
 
-    def publicAlbumDict(s, album, relPath=''):
-        """Returns the public album dict.
+    def publicAlbumDict(s, album, relPath='', offset=0, limit=0):
+        """The public JSON of a shared album (one portion of its media).
+
+        The public page is opened from phones too (21.2, todo5 2.4), so
+        it gets the same portions of rows as /api/folder, the compact
+        rows and the preview url of the viewer (the original photo is
+        only the download link).
 
         Args:
             album (Album): the album (one directory of storage/albums)
             relPath (str): the slug path relative to the album directory
+            offset (int): how many rows of each list to skip.
+            limit (int): how many rows of each list to return; 0 means
+                all rows.
         Returns:
             dict: the public album dict
         """
@@ -2630,27 +2707,44 @@ class Albums():
             raise FolderNotFound("album is not found in share")
 
         photoPath = urllib.parse.quote(relPath, safe='')
-        photos = []
-        videos = []
+        photoLinks = []
+        videoLinks = []
         for linkName in sorted(current.links.keys()):
             if not s.sharePhotoVisible(root, current, linkName):
                 continue
-            row = s.photoDict(current, linkName)
-            hash = row['hash']
-            suffix = ('?path=%s' % photoPath) if photoPath else ''
-            sep = '&' if suffix else '?'
-            row['url'] = ('/api/share/%s/photo/%s%s' % (
-                token, hash, suffix))
-            if row.get('kind') == 'video':
-                if row.get('poster'):
-                    row['poster'] = ('/api/share/%s/poster/%s%s' % (
-                        token, hash, suffix))
-                row['thumb'] = row.get('poster')
-                videos.append(row)
+            blobName = current.links.get(linkName) or ''
+            if s.blobs.kindOfBlob(blobName) == 'video':
+                videoLinks.append(linkName)
             else:
-                row['thumb'] = ('/api/share/%s/photo/%s%s%ssize=thumb' % (
-                    token, hash, suffix, sep))
-                photos.append(row)
+                photoLinks.append(linkName)
+        offset = max(int(offset or 0), 0)
+        limit = int(limit or 0)
+        photos = []
+        videos = []
+        for kind, linkNames, target in (
+                ('photo', photoLinks, photos),
+                ('video', videoLinks, videos)):
+            for linkName in Album.Presenter.sliceRows(linkNames, offset,
+                                                      limit):
+                row = s.photoDict(current, linkName, compact=True)
+                hash = row['hash']
+                suffix = ('?path=%s' % photoPath) if photoPath else ''
+                sep = '&' if suffix else '?'
+                row['url'] = ('/api/share/%s/photo/%s%s' % (
+                    token, hash, suffix))
+                if kind == 'video':
+                    if row.get('poster'):
+                        row['poster'] = ('/api/share/%s/poster/%s%s' % (
+                            token, hash, suffix))
+                    row['thumb'] = row.get('poster')
+                    row['preview'] = row.get('poster')
+                else:
+                    row['thumb'] = ('/api/share/%s/photo/%s%s%ssize=thumb'
+                                    % (token, hash, suffix, sep))
+                    row['preview'] = (
+                        '/api/share/%s/photo/%s%s%ssize=preview'
+                        % (token, hash, suffix, sep))
+                target.append(row)
 
         breadcrumbs = [{'name': root.title(), 'path': ''}]
         if relPath:
@@ -2675,10 +2769,13 @@ class Albums():
                 'breadcrumbs': breadcrumbs,
                 'photos': photos,
                 'videos': videos,
-                'media': sorted(photos + videos,
-                                key=lambda row: row['name'].lower()),
-                'photoCount': len(photos),
-                'videoCount': len(videos),
+                'photosTotal': len(photoLinks),
+                'videosTotal': len(videoLinks),
+                'mediaTotal': len(photoLinks) + len(videoLinks),
+                'offset': offset,
+                'limit': limit,
+                'photoCount': len(photoLinks),
+                'videoCount': len(videoLinks),
                 'shareSubfolders': root.shareSubfolders(),
                 'folders': ([s.shareAlbumBrief(root, child)
                              for child in s.childAlbums(current.path())
@@ -2772,6 +2869,7 @@ class Albums():
             None: None: the method changes the stored data or the files and
                   returns nothing
         """
+        s._briefCache = {}
         return s.overview.saveLinkMap()
 
     def linkMap(s, rebuild=False):

@@ -16,6 +16,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -908,8 +909,8 @@ write_bytes(os.path.join(STORAGE, 'blob_photo', '%s.png' % orphanHash),
 write_json(os.path.join(STORAGE, 'blob_photo',
                         '%s.json' % orphanHash),
            {'origName': 'orphan.png', 'mime': 'image/png', 'size': 6})
-write_bytes(os.path.join(STORAGE, '.cache', 'thumbs',
-                         '%s.jpg' % orphanHash), b'\xff\xd8\xff')
+write_bytes(blobs.thumbPath(orphanHash), b'\xff\xd8\xff')
+write_bytes(blobs.previewPath(orphanHash), b'\xff\xd8\xff')
 write_bytes(os.path.join(STORAGE, '.cache', 'posters',
                          '%s.jpg' % orphanHash), b'\xff\xd8\xff')
 albums.actualize()
@@ -918,8 +919,8 @@ ck.check('actualize removes an orphan blob, metadata, thumb and poster',
                                          '%s.png' % orphanHash)) and
          not os.path.exists(os.path.join(STORAGE, 'blob_photo',
                                          '%s.json' % orphanHash)) and
-         not os.path.exists(os.path.join(STORAGE, '.cache', 'thumbs',
-                                         '%s.jpg' % orphanHash)) and
+         not os.path.exists(blobs.thumbPath(orphanHash)) and
+         not os.path.exists(blobs.previewPath(orphanHash)) and
          not os.path.exists(os.path.join(STORAGE, '.cache', 'posters',
                                          '%s.jpg' % orphanHash)))
 
@@ -1932,6 +1933,81 @@ ck.check('the renamed album is deleted from the disk and the map',
          'bunkery-2/granit' not in albums.albums and
          not os.path.exists(os.path.join(STORAGE, 'albums', 'bunkery-2')))
 
+# ===== 21.2: thumbnails and previews are made on request =====
+
+ck.section('thumbnails and previews (21.2)')
+
+
+def paddedJpeg(base):
+    # a valid JPEG with big COM segments: the file is heavy, the image is
+    # the same small picture (the original is much bigger than a thumb)
+    extra = b''
+    for i in range(4):
+        payload = b'x' * 60000
+        extra += b'\xff\xfe' + struct.pack('>H', len(payload) + 2) + payload
+    return base[:2] + extra + base[2:]
+
+
+BIG_JPG = paddedJpeg(JPG)
+ck.check('the fixture is a heavy JPEG',
+         len(BIG_JPG) > 200000 and len(BIG_JPG) > len(JPG))
+thAlbum = albums.createAlbum('', 'Миниатюры', createdBy=1)
+thUp = albums.uploadPhoto(thAlbum.path(), 'big.jpg', BIG_JPG, 'image/jpeg',
+                          createdBy=1)
+thHash = thUp.get('hash')
+thOriginal = os.path.getsize(blobs.blobPathByHash(thHash, kind='photo'))
+ck.check('the thumbnail cache is a directory named after the size',
+         albums.thumbSize() == 320 and albums.previewSize() == 1280 and
+         blobs.thumbPath(thHash).endswith('.cache/thumbs-320/%s.jpg'
+                                           % thHash) and
+         blobs.previewPath(thHash).endswith('.cache/previews-1280/%s.jpg'
+                                            % thHash) and
+         os.path.isdir(albums.thumbsDirPath()) and
+         os.path.isdir(albums.previewsDirPath()))
+ck.check('folder json rows point at the thumb, the preview and the '
+         'original (21.2)',
+         thUp.get('thumb') == '/api/media/%s?size=thumb' % thHash and
+         thUp.get('preview') == '/api/media/%s?size=preview' % thHash and
+         thUp.get('url') == '/api/media/%s' % thHash)
+tool = blobs.imageTool()
+if tool:
+    thOk = blobs.ensureThumb(thHash)
+    prevOk = blobs.ensurePreview(thHash)
+    thSize = (os.path.getsize(blobs.thumbPath(thHash))
+              if os.path.isfile(blobs.thumbPath(thHash)) else -1)
+    prevSize = (os.path.getsize(blobs.previewPath(thHash))
+                if os.path.isfile(blobs.previewPath(thHash)) else -1)
+    thDim = blobs.imageSizeFromFile(blobs.thumbPath(thHash))
+    prevDim = blobs.imageSizeFromFile(blobs.previewPath(thHash))
+    ck.check('ensureThumb makes a light thumbnail, not the original',
+             thOk and 0 < thSize < thOriginal and
+             thSize < 60000 and thDim[0] == 64 and thDim[1] == 48,
+             (thOk, thSize, thOriginal, thDim))
+    ck.check('ensurePreview makes the viewer image (heavier than the '
+             'thumb, lighter than the original)',
+             prevOk and 0 < prevSize < thOriginal and prevDim[0] == 64,
+             (prevOk, prevSize, prevDim))
+    # the existing file is not rebuilt by an actualization
+    with open(blobs.thumbPath(thHash), 'wb') as f:
+        f.write(b'sentinel')
+    albums.actualize()
+    ck.check('actualization does not rebuild an existing thumbnail',
+             open(blobs.thumbPath(thHash), 'rb').read() == b'sentinel')
+    os.remove(blobs.thumbPath(thHash))
+    warm = blobs.prepareThumbs(thAlbum)
+    ck.check('prepareThumbs warms thumbnails and previews of an album',
+             warm.get('thumbs', 0) >= 1 and warm.get('previews', 0) >= 1 and
+             warm.get('failed') == 0 and
+             os.path.isfile(blobs.thumbPath(thHash)), warm)
+else:
+    ck.check('without Pillow/ffmpeg no image is made and nothing breaks',
+             blobs.ensureThumb(thHash) is False and
+             blobs.imageTool() == '' and
+             len(blobs.placeholderJpeg()) < 2000)
+    ck.check('the placeholder is a tiny JPEG',
+             blobs.placeholderJpeg()[:2] == b'\xff\xd8')
+thAlbum.delete()
+
 # ===== 12.2: one size format for the whole project =====
 
 ck.section('sizes: the single format of the project')
@@ -2104,6 +2180,42 @@ ck.check('a task that holds the storage still closes the site',
                                title='') is not None and
          pa.status.maintenanceTask() is not None)
 pa.status.clearSyncLock()
+
+# ===== 21.4: the long-poll of the task state =====
+
+ck.section('task state long-poll (21.4)')
+poStart = time.time()
+poState = pa.status.waitTaskState(None, 0)
+ck.check('waitTaskState with wait=0 answers at once',
+         isinstance(poState, dict) and
+         time.time() - poStart < 0.5 and
+         poState.get('maintenance') is False, poState)
+lpStart = time.time()
+lpState = pa.status.waitTaskState(None, 1)
+lpElapsed = time.time() - lpStart
+ck.check('the long-poll answers by its wait time when nothing changes',
+         0.8 <= lpElapsed <= 2.5 and
+         lpState.get('maintenance') is False, lpElapsed)
+
+
+def wakeLock():
+    time.sleep(0.2)
+    pa.status.setSyncLock(int(time.time()) + 30, started=1, title='')
+
+
+wakeThread = threading.Thread(target=wakeLock)
+wakeThread.start()
+wakeStart = time.time()
+wakeState = pa.status.waitTaskState(None, 5)
+wakeElapsed = time.time() - wakeStart
+wakeThread.join()
+ck.check('a change wakes the long-poll at once (the sync lock)',
+         wakeState.get('maintenance') is True and wakeElapsed < 2.0 and
+         (wakeState.get('task') or {}).get('client') is True,
+         (wakeElapsed, wakeState))
+pa.status.clearSyncLock()
+ck.check('the wait is cut to TASK_WAIT_MAX',
+         pa.status.TASK_WAIT_MAX == 25 and pa.status.TASK_WAITERS >= 8)
 
 # ===== final: summary after all operations =====
 

@@ -1,5 +1,7 @@
+import hashlib
 import os
 import re
+import threading
 import time
 from HttpServer import *
 from Exceptions import *
@@ -48,6 +50,9 @@ class UiHttpHandlers():
             ui (Ui): the HTTP layer: the server and the handlers
         """
         s._name = 'httpHandlers'
+        # 21.5: the templates are read once and kept until a file changes
+        s._tplLock = threading.Lock()
+        s._tplCache = {}
         s.ui = ui
         s.pa = ui.pa
         s.users = s.pa.users
@@ -558,7 +563,16 @@ class UiHttpHandlers():
         return name
 
     def mediaResponse(s, hash, args, access=None):
-        """Returns the media response.
+        """Returns the answer of a media route (21.2).
+
+        ?size=thumb (tile, 320 px) and ?size=preview (viewer, 1280 px)
+        answer with the cached image of that size, made on this very
+        request when it is missing; a request that cannot wait for the
+        image (no Pillow/ffmpeg, the generation pool is busy) gets a tiny
+        placeholder with no-store instead of the original photo: those
+        routes never send the original. Without ?size the original blob
+        is streamed (video with Range). Answering the original was the
+        reason a phone page loaded gigabytes of photos (todo5 1).
 
         Args:
             hash (str): the sha256 hash of the blob content (64 hex digits)
@@ -568,40 +582,79 @@ class UiHttpHandlers():
             access (AlbumsAccess): the visibility and permission rules of the
                                    user
         Returns:
-            HttpServer.FileResponse: the media response
+            HttpServer.FileResponse or HttpServer.Response: the media
+                answer: a file of the cache or of the storage, or the
+                placeholder picture.
         """
         blobs = s.albums.blobs
         kind = s.blobKind(hash)
-        meta = blobs.meta(hash, kind=kind)
-        if args.get('size') == 'thumb':
-            if kind == 'photo' and blobs.ensureThumb(hash):
-                path = blobs.thumbPath(hash)
-                if os.path.isfile(path):
-                    return FileResponse(
-                        path, 'image/jpeg',
-                        cacheControl='private, max-age=86400')
-            if meta.get('poster'):
-                path = blobs.posterPath(hash)
-                if os.path.isfile(path):
-                    return FileResponse(
-                        path, 'image/jpeg',
-                        cacheControl='private, max-age=86400')
+        size = str(args.get('size') or '')
+        if size in ('thumb', 'preview'):
+            return s.mediaSizeResponse(hash, kind, size)
         path = blobs.blobPathByHash(hash)
         if not path or not os.path.isfile(path):
             raise HttpHandlerError("file is not found", "notFound")
-        cacheControl = ('private, max-age=86400' if args.get('size')
-                        else 'private, max-age=3600')
         downloadName = None
         if s.boolValue(args.get('download')):
             downloadName = s.downloadNameFor(hash, args.get('name'))
-        return FileResponse(path, s.blobMime(path, kind),
-                            cacheControl=cacheControl,
-                            downloadName=downloadName)
+        return FileResponse(
+            path, s.blobMime(path, kind),
+            cacheControl='private, max-age=31536000, immutable',
+            downloadName=downloadName)
+
+    def mediaSizeResponse(s, hash, kind, size):
+        """The answer of a ?size=thumb or ?size=preview media request.
+
+        The file name of every media answer is the sha256 of the content,
+        so the browser may keep it forever (immutable). The placeholder
+        is never cached: the browser asks again later and gets the
+        finished thumbnail.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): the kind of media: "photo" or "video".
+            size (str): "thumb" or "preview".
+        Returns:
+            HttpServer.FileResponse or HttpServer.Response: the cached
+                image (200) or the placeholder (200, no-store).
+        """
+        blobs = s.albums.blobs
+        immutable = 'private, max-age=31536000, immutable'
+        if kind == 'photo':
+            ready = (blobs.ensureThumb(hash) if size == 'thumb'
+                     else blobs.ensurePreview(hash))
+            if ready:
+                path = blobs.imagePath(hash, size)
+                if os.path.isfile(path):
+                    return FileResponse(path, 'image/jpeg',
+                                        cacheControl=immutable)
+        else:
+            # A video has a poster frame instead of a thumbnail (8.4)
+            path = blobs.posterPath(hash)
+            if not os.path.isfile(path):
+                try:
+                    blobs.ensurePoster(hash)
+                except Exception as e:
+                    s.pa.log.err("poster error for %s: %s" % (hash, e))
+                path = blobs.posterPath(hash)
+            if os.path.isfile(path):
+                return FileResponse(path, 'image/jpeg',
+                                    cacheControl=immutable)
+        return Response(blobs.placeholderJpeg(), 'image/jpeg',
+                        headers=['Cache-Control: no-store'])
 
     # ----- auth -----
 
     def setup(s, args, conn):
-        """Returns the setup.
+        """The setup of the client: templates, config and the user (21.5).
+
+        The answer carries the version of the templates and the user of
+        the request (so the first page load needs one request, not two:
+        /api/user is not asked separately). When the client already has
+        that version of the templates (it sends ?v=<version>), the
+        templates are left out of the answer: a repeated page load is a
+        tiny answer instead of 85 KB of templates. The templates
+        themselves are cached in memory until a template file changes.
 
         Args:
             args (dict): the parameters of the HTTP request (the query string
@@ -610,26 +663,15 @@ class UiHttpHandlers():
             conn (HttpServer.Connection): the client connection: the request
                                           body, the cookies and the answer
         Returns:
-            dict: the setup
+            dict: the setup: version, config, userInfo (when logged in)
+                and templates (unless the client already has them).
         """
         setup = {}
-        files = []
-        tplDir = "%s/tpl" % s.conf.photoalbum['web_www']
-        try:
-            for item in os.listdir(tplDir):
-                itemPath = os.path.join(tplDir, item)
-                if os.path.isfile(itemPath):
-                    files.append(item)
-        except FileNotFoundError:
-            raise HttpHandlerError("directory %s not found" % tplDir)
-        except PermissionError:
-            raise HttpHandlerError("directory %s permission denied" % tplDir)
-
-        templates = {}
-        for fileName in files:
-            templates[fileName] = tplStripComments(
-                fileGetContent("%s/%s" % (tplDir, fileName)))
-        setup['templates'] = templates
+        version = s.templatesVersion()
+        setup['version'] = version
+        known = str(args.get('v') or '')
+        if known != version:
+            setup['templates'] = s.templatesDict()
         setup['config'] = {
             'maxPhotoSize': confInt(s.conf.photoalbum, 'maxPhotoSize',
                                     40000000),
@@ -650,7 +692,58 @@ class UiHttpHandlers():
         setup['config']['syncRole'] = syncInfo.get('role', 'server')
         setup['config']['syncConfigured'] = bool(
             syncInfo.get('configured'))
+        # 21.5: the user comes with the setup (one round trip instead of
+        # the separate GET /api/user on the first page load)
+        try:
+            setup['userInfo'] = s.userByConn(conn).publicInfo()
+        except HttpHandlerError:
+            pass
         return setup
+
+    def templatesVersion(s):
+        """The version of the templates and the static assets (21.5).
+
+        It is the same version that HttpServer puts into the asset URLs
+        of the pages (?v=<version>): one hash of all text files of
+        www/. It changes when a template, a script or a style is edited,
+        so the client knows when its stored copy of the templates is
+        stale.
+
+        Args:
+            none
+        Returns:
+            str: the version of the static assets (16 hex digits).
+        """
+        return s.httpServer.staticVersion()
+
+    def templatesDict(s):
+        """The texts of all templates for the client (21.5).
+
+        Returns:
+            dict: file name -> template text with the comments stripped.
+                Read once and kept in memory: the templates do not change
+                while the program runs (the version covers an edit).
+        """
+        version = s.templatesVersion()
+        with s._tplLock:
+            if s._tplCache.get('version') == version:
+                return s._tplCache.get('templates') or {}
+        tplDir = "%s/tpl" % s.conf.photoalbum['web_www']
+        try:
+            names = sorted(os.listdir(tplDir))
+        except FileNotFoundError:
+            raise HttpHandlerError("directory %s not found" % tplDir)
+        except PermissionError:
+            raise HttpHandlerError("directory %s permission denied" % tplDir)
+        templates = {}
+        for fileName in names:
+            itemPath = os.path.join(tplDir, fileName)
+            if os.path.isfile(itemPath):
+                templates[fileName] = tplStripComments(
+                    fileGetContent(itemPath))
+        with s._tplLock:
+            s._tplCache = {'version': version, 'templates': templates}
+        return templates
 
 
     def login(s, args, conn):
@@ -1054,7 +1147,41 @@ class UiHttpHandlers():
         if not path:
             return {'folder': s.albums.rootDict(access)}
         folder = s.visibleFolder(access, path)
-        return {'folder': s.albums.albumDict(folder, access=access)}
+        offset, limit = s.pageArgs(args)
+        return {'folder': s.albums.albumDict(folder, access=access,
+                                              offset=offset, limit=limit)}
+
+    def pageArgs(s, args):
+        """The pagination of a media list from the query string (21.3).
+
+        The page asks for 100 rows at a time and loads the next portion
+        while scrolling (todo5 2.4): a folder of 456 photos never comes
+        as one 250 KB answer and a phone never builds 456 tiles at once.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query
+                string and the groups of the route).
+        Returns:
+            tuple: (int offset, int limit): 0 and 100 by default; a
+                limit of 0 (the edit page asks for `limit=0`) means all
+                rows; the limit is capped at 500 rows.
+        """
+        try:
+            offset = int(args.get('offset', 0))
+        except (TypeError, ValueError):
+            offset = 0
+        if 'limit' in args and str(args.get('limit')) != '':
+            try:
+                limit = int(args.get('limit'))
+            except (TypeError, ValueError):
+                limit = 100
+        else:
+            limit = 100
+        if offset < 0:
+            offset = 0
+        if limit > 500:
+            limit = 500
+        return offset, limit
 
 
     def folderCreate(s, args, conn):
@@ -1958,7 +2085,14 @@ class UiHttpHandlers():
 
 
     def task(s, args, conn):
-        """Returns the task.
+        """The light state of the blocking task for the maintenance window.
+
+        GET /api/task answers at once; GET /api/task?wait=<seconds> is the
+        long-poll of 21.4: the request is held until the state changes
+        (a task started, its progress moved, the task ended, the client
+        synchronization lock was armed or released) or the wait is over.
+        The phone keeps one quiet request open instead of polling every
+        1.5 s and still shows the window at once.
 
         Args:
             args (dict): the parameters of the HTTP request (the query string
@@ -1967,16 +2101,16 @@ class UiHttpHandlers():
             conn (HttpServer.Connection): the client connection: the request
                                           body, the cookies and the answer
         Returns:
-            dict: the task
+            dict: the task state: {maintenance, task, mine, canStop}
         """
-        # 17.9: the light state of the blocking task for the
-        # maintenance window: no locks, no disk reads
+        # 17.9: no locks and no disk reads for the polling route
         user = None
         try:
             user = s.userByConn(conn)
         except HttpHandlerError:
             user = None
-        return s.pa.status.taskState(user)
+        wait = args.get('wait', 0)
+        return s.pa.status.waitTaskState(user, wait)
 
 
     def taskStop(s, args, conn):

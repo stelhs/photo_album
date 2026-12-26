@@ -63,11 +63,16 @@ class AlbumPresenter():
                     return cover
         return None
 
-    def photoDict(s, linkName):
+    def photoDict(s, linkName, compact=False):
         """One media row of the album (a photo or a video tile).
 
         Args:
             linkName (str): the name of the link in the album.
+            compact (bool): True for the row of a list (todo5 2.2): only
+                the fields the tile and the photo edit card read; the
+                fields of the «Сведения» panel (blob, mime, added,
+                updated, createdBy) are left out, they come from
+                GET /api/media/<hash>/info.
         Returns:
             dict: the JSON row of the tile (hash, kind, name, size,
                 urls, tags, description, exif or video summary).
@@ -92,8 +97,11 @@ class AlbumPresenter():
         if kind == 'video':
             poster = s.albums.posterUrl(hash)
             thumb = poster
+            preview = poster
         else:
             thumb = '/api/media/%s?size=thumb' % hash
+            # 21.2: the viewer shows the 1280 px preview, not the original
+            preview = '/api/media/%s?size=preview' % hash
         row = {'hash': hash,
                'blob': blobName,
                'kind': kind,
@@ -110,7 +118,8 @@ class AlbumPresenter():
                'privacy': meta.get('privacy', 'public'),
                'createdBy': meta.get('createdBy'),
                'url': '/api/media/%s' % hash,
-               'thumb': thumb}
+               'thumb': thumb,
+               'preview': preview}
         if kind == 'video':
             row['poster'] = poster
             row['duration'] = meta.get('duration')
@@ -128,6 +137,9 @@ class AlbumPresenter():
             row['dateRecorded'] = info.get('dateRecorded')
         else:
             row['dateTaken'] = info.get('dateTaken')
+        if compact:
+            for name in ('blob', 'mime', 'added', 'updated', 'createdBy'):
+                row.pop(name, None)
         return row
 
     def albumBrief(s, access=None):
@@ -169,16 +181,26 @@ class AlbumPresenter():
                 'childCount': len(children),
                 'cover': s.albumCover(access)}
 
-    def albumDict(s, photos=True, access=None):
-        """The full JSON of the album page.
+    def albumDict(s, photos=True, access=None, offset=0, limit=0):
+        """The full JSON of the album page (todo5 2.1, 2.4).
+
+        The rows of photos and of videos are given in portions: the
+        phone page never asks for the rows of 456 photos at once (they
+        were also sent twice: photos/videos and the field media, which
+        is gone). *Total fields always carry the full counters, so the
+        page shows «N фото» without loading every row.
 
         Args:
             photos (bool): include the rows of photos and videos.
             access (AlbumsAccess or None): the visibility rules; None
                 means full access.
+            offset (int): how many rows of each list to skip (0 for the
+                first portion).
+            limit (int): how many rows of each list to return; 0 means
+                all rows (the console and the tests use it).
         Returns:
-            dict: the album with its subalbums, media, breadcrumbs and
-                the permissions of the user.
+            dict: the album with its subalbums, the portion of media,
+                breadcrumbs and the permissions of the user.
         """
         access = s.albums.accessFor(access)
         album = s.album
@@ -192,20 +214,34 @@ class AlbumPresenter():
                            for child in album.children()
                            if access.visible(child)]
         if photos:
-            photoRows = []
-            videoRows = []
+            photoLinks = []
+            videoLinks = []
             for linkName in sorted(album.links.keys()):
                 if not access.photoVisible(album, linkName):
                     continue
-                row = s.photoDict(linkName)
-                if row['kind'] == 'video':
-                    videoRows.append(row)
+                blobName = album.links.get(linkName) or ''
+                if s.blobs.kindOfBlob(blobName) == 'video':
+                    videoLinks.append(linkName)
                 else:
-                    photoRows.append(row)
-            data['photos'] = photoRows
-            data['videos'] = videoRows
-            data['media'] = sorted(photoRows + videoRows,
-                                   key=lambda row: row['name'].lower())
+                    photoLinks.append(linkName)
+            offset = max(int(offset or 0), 0)
+            limit = int(limit or 0)
+            data['photosTotal'] = len(photoLinks)
+            data['videosTotal'] = len(videoLinks)
+            data['mediaTotal'] = len(photoLinks) + len(videoLinks)
+            data['offset'] = offset
+            data['limit'] = limit
+            data['photos'] = [s.photoDict(name, compact=True)
+                              for name in s.sliceRows(photoLinks, offset,
+                                                      limit)]
+            data['videos'] = [s.photoDict(name, compact=True)
+                              for name in s.sliceRows(videoLinks, offset,
+                                                      limit)]
+        # todo5 3.4: the archive toolbar blocks of the page came from a
+        # second request (/api/archives) before the page was drawn; the
+        # rows are small and cheap now (short cache of the service), so
+        # the page gets them in one answer and one round trip
+        data['archives'] = s.albums.archives().list(access)
         hidden = access.hiddenCounts(album)
         data['hiddenContent'] = bool(hidden['photos'] or hidden['folders'])
         data['hiddenPhotos'] = hidden['photos'] if access.isAdmin() else None
@@ -217,6 +253,21 @@ class AlbumPresenter():
         data['isAdmin'] = access.isAdmin()
         data['readOnly'] = access.readOnly()
         return data
+
+    @staticmethod
+    def sliceRows(rows, offset, limit):
+        """One portion of a list (todo5 2.4).
+
+        Args:
+            rows (list): the full ordered list of link names.
+            offset (int): how many rows to skip.
+            limit (int): how many rows to return; 0 means all.
+        Returns:
+            list: the requested portion of the list.
+        """
+        if limit <= 0:
+            return rows[offset:]
+        return rows[offset:offset + limit]
 
     def __repr__(s):
         return "%s:%s" % (type(s).__name__, s.name())

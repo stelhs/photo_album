@@ -10,6 +10,10 @@ import { fmtDuration, videoItemsFromRows, openVideoViewer }
  *  shared folders. Blocks are redrawn only when their data changed.
  */
 export class ModStatus extends ModuleBase {
+    // 21.4: the poll period of the page: quiet and during a task
+    static POLL_MS = 3000
+    static POLL_BUSY_MS = 1000
+
     constructor(ui) {
         super(ui, 'status', 'Статус')
         this.timer = null
@@ -53,6 +57,9 @@ export class ModStatus extends ModuleBase {
         return cfg['syncRole'] == 'client'
     }
 
+    // 21.4: the "Status" page polls /api/status every 3 s in quiet
+    // times and every 1 s while a task is running; a hidden tab does
+    // not poll at all and asks at once when it comes back
     startPolling() {
         this.stopPolling()
         this.timer = setInterval(() => {
@@ -61,8 +68,17 @@ export class ModStatus extends ModuleBase {
                 this.stopPolling()
                 return
             }
+            if (document.hidden)
+                return
             this.refresh()
-        }, 2000)
+        }, ModStatus.POLL_MS)
+        if (!ModStatus.visibleHooked) {
+            ModStatus.visibleHooked = true
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && this.timer)
+                    this.refresh()
+            })
+        }
     }
 
     stopPolling() {
@@ -70,6 +86,29 @@ export class ModStatus extends ModuleBase {
             clearInterval(this.timer)
             this.timer = null
         }
+        if (this.busyTimer) {
+            clearTimeout(this.busyTimer)
+            this.busyTimer = null
+        }
+    }
+
+    // 21.4: while a task runs the page refreshes every second, in
+    // quiet times the interval of startPolling() is enough
+    scheduleBusy(state) {
+        if (this.busyTimer) {
+            clearTimeout(this.busyTimer)
+            this.busyTimer = null
+        }
+        const task = state ? state['task'] : null
+        const busy = !!state && (state['busy'] ||
+                                 (task && task['state'] == 'running'))
+        if (!busy)
+            return
+        this.busyTimer = setTimeout(() => {
+            this.busyTimer = null
+            if (!document.hidden && this.timer)
+                this.refresh()
+        }, ModStatus.POLL_BUSY_MS)
     }
 
     stateText(state) {
@@ -113,6 +152,7 @@ export class ModStatus extends ModuleBase {
             const state = await this.ui.requestGet('/api/status')
             this.state = state
             this.renderState(state)
+            this.scheduleBusy(state)
         } catch (err) {
             if (err instanceof Ui.AuthError) {
                 this.stopPolling()

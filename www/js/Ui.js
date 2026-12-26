@@ -341,12 +341,36 @@ export class Ui {
         })
     }
 
+    // 21.5: the setup carries the version of the templates and the user
+    // of the request. The client remembers the templates of that version
+    // in localStorage and sends the version back: a repeated page load
+    // gets a tiny answer (config + user) instead of 85 KB of templates.
+    // The user comes with the setup, so the first page needs one request
+    // instead of two (/api/user is asked only when it is absent).
     async obtainSetup() {
         while (1) {
             try {
-                const resp = await this.requestGet('/api/setup')
-                this.templates = resp['templates']
+                const stored = Ui.templateStoreLoad()
+                const params = {}
+                if (stored && stored['version'])
+                    params['v'] = stored['version']
+                const resp = await this.requestGet('/api/setup', params)
+                if (resp['templates']) {
+                    this.templates = resp['templates']
+                    if (resp['version']) {
+                        Ui.templateStoreSave(resp['version'],
+                                             resp['templates'])
+                    }
+                } else if (stored) {
+                    this.templates = stored['templates'] || {}
+                }
+                if (resp['version'] && resp['templates'])
+                    this.templatesVersion = resp['version']
                 this.config = resp['config'] || {}
+                if (resp['userInfo'])
+                    this.userInfo = resp['userInfo']
+                if (Object.keys(this.templates || {}).length == 0)
+                    throw new Ui.NetworkError('templates are absent')
                 return
             } catch (err) {
                 switch(true) {
@@ -358,6 +382,31 @@ export class Ui {
                     throw err;
                 }
             }
+        }
+    }
+
+    // The templates of the previous visit (21.5): version and texts
+    static templateStoreLoad() {
+        try {
+            const raw = window.localStorage.getItem('pa_templates')
+            if (!raw)
+                return null
+            const data = JSON.parse(raw)
+            if (!data || !data['version'] || !data['templates'])
+                return null
+            return data
+        } catch (err) {
+            return null
+        }
+    }
+
+    static templateStoreSave(version, templates) {
+        try {
+            window.localStorage.setItem('pa_templates', JSON.stringify({
+                'version': version, 'templates': templates}))
+        } catch (err) {
+            // private mode or a full storage: the templates are simply
+            // fetched again on the next load
         }
     }
 

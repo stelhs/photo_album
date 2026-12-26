@@ -6,6 +6,7 @@
 #
 # Run: python3 tests/features_test.py
 import hashlib
+import gzip
 import io
 import json
 import os
@@ -1262,6 +1263,197 @@ ck.check('the task window is clear after the lock is gone',
          st == 200 and out.get('maintenance') is False, (st, out))
 os.remove(lockPath)
 admin.json('POST', '/api/share/close', {'path': pubPath})
+
+# ===== 21: speed of the phone page: thumbnails, portions, setup =====
+
+ck.section('speed: thumbnails and previews over HTTP (21.2)')
+blobs = pa.albums.blobs
+
+
+def heavyJpeg(base):
+    # a valid JPEG with big COM segments: a heavy original of a small
+    # picture (the thumbnail must be much lighter than the original)
+    extra = b''
+    for i in range(4):
+        payload = b'x' * 60000
+        extra += (b'\xff\xfe' + (len(payload) + 2).to_bytes(2, 'big') +
+                  payload)
+    return base[:2] + extra + base[2:]
+
+
+speedAlbum = pa.albums.createAlbum('', 'Скорость', createdBy=1)
+speedPhoto = pa.albums.uploadPhoto(speedAlbum.path(), 'heavy.jpg',
+                                   heavyJpeg(JPG), 'image/jpeg',
+                                   createdBy=1)
+speedPath = speedAlbum.path()
+speedHash = speedPhoto.get('hash')
+originalBytes = len(heavyJpeg(JPG))
+st, hdrs, data = admin.req('GET', '/api/media/%s?size=thumb' % speedHash)
+ck.check('?size=thumb answers a small JPEG, not the original photo',
+         st == 200 and hdrs.get('content-type') == 'image/jpeg' and
+         0 < len(data) < originalBytes // 4 and len(data) < 60000,
+         (st, len(data), originalBytes))
+ck.check('?size=thumb is cached as immutable media (21.2)',
+         'max-age=31536000' in (hdrs.get('cache-control') or '') and
+         'immutable' in (hdrs.get('cache-control') or ''),
+         hdrs.get('cache-control'))
+st, hdrs, prevData = admin.req('GET', '/api/media/%s?size=preview'
+                               % speedHash)
+ck.check('?size=preview answers the viewer image, also smaller than the '
+         'original (21.2)',
+         st == 200 and hdrs.get('content-type') == 'image/jpeg' and
+         0 < len(prevData) < originalBytes and
+         'immutable' in (hdrs.get('cache-control') or ''),
+         (st, len(prevData), originalBytes))
+st, hdrs, origData = admin.req('GET', '/api/media/%s' % speedHash)
+ck.check('the original photo is still served without ?size (21.2)',
+         st == 200 and len(origData) == originalBytes and
+         origData != prevData, (st, len(origData), originalBytes))
+# 21.2: no tool for thumbnails -> a placeholder, never the original
+savedTool = blobs._imageTool
+if os.path.isfile(blobs.thumbPath(speedHash)):
+    os.remove(blobs.thumbPath(speedHash))
+blobs._imageTool = ''
+st, hdrs, phData = admin.req('GET', '/api/media/%s?size=thumb' % speedHash)
+blobs._imageTool = savedTool
+ck.check('a missing thumbnail answers a tiny placeholder, not the original',
+         st == 200 and hdrs.get('content-type') == 'image/jpeg' and
+         phData[:2] == b'\xff\xd8' and len(phData) < 2000 and
+         'no-store' in (hdrs.get('cache-control') or ''),
+         (st, len(phData), hdrs.get('cache-control')))
+st, hdrs, data = admin.req('GET', '/api/media/%s?size=thumb' % speedHash)
+ck.check('the next request makes the thumbnail itself (on demand)',
+         st == 200 and data[:2] == b'\xff\xd8' and
+         len(data) < originalBytes // 4 and
+         'immutable' in (hdrs.get('cache-control') or ''), (st, len(data)))
+for i in range(4):
+    pa.albums.uploadPhoto(speedPath, 'more%d.png' % i, PNG + bytes([i]),
+                          'image/png', createdBy=1)
+
+ck.section('speed: portions of the folder rows (21.3)')
+st, out = admin.json('GET', '/api/folder?path=%s&offset=0&limit=2'
+                     % speedPath)
+part1 = out.get('folder') or {}
+st2, out2 = admin.json('GET', '/api/folder?path=%s&offset=2&limit=2'
+                       % speedPath)
+part2 = out2.get('folder') or {}
+names1 = [r.get('name') for r in part1.get('photos') or []]
+names2 = [r.get('name') for r in part2.get('photos') or []]
+ck.check('the folder JSON comes in portions and carries the totals',
+         st == 200 and len(names1) == 2 and len(names2) == 2 and
+         not set(names1) & set(names2) and
+         part1.get('photosTotal') == 5 and
+         part1.get('mediaTotal') == 5 and
+         part1.get('offset') == 0 and part1.get('limit') == 2,
+         (names1, names2, part1.get('photosTotal')))
+st, out = admin.json('GET', '/api/folder?path=%s' % speedPath)
+whole = out.get('folder') or {}
+ck.check('the default portion is 100 rows and there is no media duplicate',
+         whole.get('limit') == 100 and 'media' not in whole and
+         whole.get('photosTotal') == len(whole.get('photos') or []) == 5,
+         (whole.get('limit'), sorted(whole.keys())[:8]))
+firstRow = (whole.get('photos') or [{}])[0]
+ck.check('a list row carries the tile fields only (21.3)',
+         all(field not in firstRow for field in
+             ('blob', 'mime', 'createdBy', 'added', 'updated')) and
+         'preview' in firstRow and 'thumb' in firstRow and
+         'url' in firstRow, sorted(firstRow.keys()))
+ck.check('the folder JSON carries its archives (no second request, 21.3)',
+         isinstance(whole.get('archives'), list))
+st, out = admin.json('GET', '/api/folder?path=%s&limit=0' % speedPath)
+full = out.get('folder') or {}
+ck.check('limit=0 returns every row (the edit page asks for it)',
+         len(full.get('photos') or []) == 5, len(full.get('photos') or []))
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': speedPath, 'subfolders': True})
+speedToken = out.get('shareToken')
+st, out = anon.json('GET', '/api/share/%s?offset=0&limit=1' % speedToken)
+sharePart = out.get('folder') or {}
+ck.check('the public share JSON is portioned too (21.3)',
+         st == 200 and len(sharePart.get('photos') or []) == 1 and
+         sharePart.get('photosTotal') == 5 and 'media' not in sharePart,
+         sharePart.get('photosTotal'))
+st, out = anon.json('GET', '/api/share/%s' % speedToken)
+shareWhole = out.get('folder') or {}
+ck.check('share rows carry the preview url (21.2)',
+         st == 200 and '/api/share/%s/' % speedToken in
+         ((shareWhole.get('photos') or [{}])[0].get('preview') or ''),
+         (shareWhole.get('photos') or [{}])[0].get('preview'))
+admin.json('POST', '/api/share/close', {'path': speedPath})
+speedAlbum.delete()
+
+ck.section('speed: setup and static assets (21.5)')
+st, out = admin.json('GET', '/api/setup')
+setupVersion = out.get('version')
+ck.check('/api/setup gives the templates version and the user (21.5)',
+         st == 200 and bool(setupVersion) and
+         (out.get('userInfo') or {}).get('login') == 'admin' and
+         bool(out.get('templates')), sorted(out.keys()))
+st, out = admin.json('GET', '/api/setup?v=%s' % setupVersion)
+ck.check('a client that knows the version gets no templates',
+         st == 200 and 'templates' not in out and
+         out.get('version') == setupVersion and
+         bool(out.get('config')), sorted(out.keys()))
+st, out = anon.json('GET', '/api/setup?v=%s' % setupVersion)
+ck.check('without a session setup has no userInfo',
+         st == 200 and 'userInfo' not in out, sorted(out.keys()))
+st, hdrs, data = admin.req('GET', '/js/ModFolder.js',
+                           headers={'Accept-Encoding': 'gzip'})
+ck.check('a static JS file is gzipped and revalidated (21.5)',
+         st == 200 and hdrs.get('content-encoding') == 'gzip' and
+         len(data) < 12000 and
+         'no-cache' in (hdrs.get('cache-control') or ''),
+         (st, len(data), hdrs.get('content-type')))
+etag = hdrs.get('etag') or ''
+st, hdrs2, data2 = admin.req('GET', '/js/ModFolder.js',
+                             headers={'If-None-Match': etag})
+ck.check('an unchanged static file answers 304 by its ETag',
+         st == 304 and data2 == b'', (st, len(data2)))
+st, hdrs3, htmlData = admin.req('GET', '/index.html',
+                                headers={'Accept-Encoding': 'gzip'})
+raw = htmlData
+if hdrs3.get('content-encoding') == 'gzip':
+    raw = gzip.decompress(htmlData)
+html = raw.decode('utf-8')
+pageVersion = ''
+mVer = re.search(r'js/Ui\.js\?v=([0-9a-f]+)', html)
+if mVer:
+    pageVersion = mVer.group(1)
+ck.check('index.html carries the version in its asset urls (21.5)',
+         st == 200 and pageVersion == setupVersion and
+         'css/ui.css?v=' in html, html[:200])
+st, hdrs5, jsData = admin.req('GET', '/js/ModFolder.js?v=' + pageVersion)
+ck.check('a versioned static file may be cached for a year (21.5)',
+         st == 200 and 'max-age=31536000' in
+         (hdrs5.get('cache-control') or '') and
+         'immutable' in (hdrs5.get('cache-control') or ''),
+         hdrs5.get('cache-control'))
+
+ck.section('speed: long-poll of the task state (21.4)')
+t0 = _time.time()
+st, out = anon.json('GET', '/api/task?wait=1')
+waitMs = (_time.time() - t0) * 1000
+ck.check('/api/task?wait=1 answers by its wait time (about a second)',
+         st == 200 and out.get('maintenance') is False and
+         700 <= waitMs <= 2500, waitMs)
+import threading as _threading
+
+
+def wakeTaskFolder():
+    _time.sleep(0.2)
+    pa.status.setSyncLock(int(_time.time()) + 20, started=1, title='')
+
+
+waker = _threading.Thread(target=wakeTaskFolder)
+waker.start()
+t0 = _time.time()
+st, out = anon.json('GET', '/api/task?wait=5')
+wokeMs = (_time.time() - t0) * 1000
+waker.join()
+pa.status.clearSyncLock()
+ck.check('a change on the server wakes the long-poll at once (21.4)',
+         st == 200 and out.get('maintenance') is True and wokeMs < 2000,
+         wokeMs)
 
 # ===== final =====
 

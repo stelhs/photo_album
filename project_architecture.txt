@@ -269,6 +269,20 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   AlbumsBlobs — коллекция физических медиафайлов: blob_photo/ и
   blob_video/ (имя файла = sha256 содержимого + расширение), рядом
   <hash>.json (метаданные), миниатюры и постеры в .cache/.
+  Миниатюры (21.2): ensureThumb(hash) — плитка 320 px (thumbSize),
+  ensurePreview(hash) — кадр для просмотрщика 1280 px (previewSize);
+  каталоги названы по размеру: .cache/thumbs-320/<hash>.jpg и
+  .cache/previews-1280/<hash>.jpg, поэтому сменённый размер сразу даёт
+  новый пустой каталог (актуализация существующие миниатюры не трогает).
+  Генерация только по запросу (?size=...): сначала проверяется файл, потом
+  наличие инструмента (imageTool(): Pillow, иначе ffmpeg), потом уже
+  читается блоб; одновременно не больше IMAGE_THREADS=3 генераций
+  (семафор _imageSem), ожидание до IMAGE_WAIT=3 с; не дождались —
+  отдаётся заглушка placeholderJpeg() (16x16 JPEG ~630 Б) с no-store.
+  Миниатюра сохраняется на чистом холсте (метаданные оригинала в неё не
+  копируются). prepareThumbs(album) — консольный прогрев папки (не
+  фоновая задача). Без Pillow и ffmpeg миниатюры не делаются, но и
+  оригинал под видом миниатюры не отдаётся.
   Умеет: сканировать каталоги (scanPhysical), импортировать байты,
   поток и файл (importBytes/importStream/importFile), отдавать блоб
   объектом (byName -> Photo/Video, byHash, all), читать/писать/кэшировать
@@ -338,14 +352,28 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
 3.8. Presentation и сводки.
   Album.Presenter (src/Album_Presenter.py) — JSON одного альбома: его
   создаёт сам альбом (album.presenter()); методы photoDict (плитка
-  медиа), albumBrief (строка списка альбомов), albumDict (страница
-  альбома), albumCover (обложка). JSON корня (rootDict) и панель
+  медиа; compact=True — короткая строка списка: без blob/mime/added/
+  updated/createdBy, но с url, thumb, preview), albumBrief (строка
+  списка альбомов), albumDict (страница альбома; порциями: offset,
+  limit, photosTotal/videosTotal/mediaTotal, поля media-дубля больше
+  нет, в ответе же лежат архивы папки — archives), albumCover (обложка).
+  Строка медиа несёт три адреса: thumb (плитка, ?size=thumb), preview
+  (просмотрщик, ?size=preview) и url (оригинал). JSON корня (rootDict) и панель
   «Сведения» по блобу (mediaInfo) — в Albums: это уже не один альбом.
   Albums.Summary (src/Albums_Summary.py) — данные «Статуса»: summary
   (сводка хранилища), videosTop (топ видео), heavyFolders (тяжёлые
   папки), statusWarnings (квоты/место), saveStatsSnapshot (история
   размеров), blobSize, linkMap/saveLinkMap (карта «блоб -> папки»).
   У обоих сервисов нет собственного состояния, кроме ссылки на Albums.
+  Кэш сводки (21.5): summary() помнит ответ SUMMARY_TTL=4 с на каждое
+  право доступа (Albums._snapshotCached); ключ включает отпечаток
+  хранилища storageStamp() = (_metaGen блобов, число блобов фото/видео,
+  число альбомов, число предупреждений) — после изменения хранилища сводка
+  пересчитывается сразу, а опрос «Статуса» раз в 3 с не считает по 6000
+  ссылкам каждый раз. Список альбомов для выбора папки (albumsList)
+  кэшируется на LIST_TTL=2 с (Albums._briefCache, сбрасывается в
+  saveTree/saveLinkMap) и отдаёт короткие строки (Albums.LIST_FIELDS:
+  path, parentPath, dirName, name, displayPath, счётчики, cover, privacy).
   Старые имена вызовов Albums.albumBrief(album)/albumDict/photoDict/
   albumCover/rootDict/mediaInfo работают как тонкие делегаты.
 
@@ -411,6 +439,17 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   (setTotal/setMessage/step/setCurrent/addWarning), а прогресс — точка
   отмены: при остановке checkCancelled бросает StatusCancelled.
 
+  Опрос состояния задач (21.4): состояние задач — long-poll. Серверная
+  половина — Status.waitTaskState(user, wait): запрос ждёт на
+  threading.Condition (s._stateCond, счётчик версии s._stateVer) до
+  изменения состояния (старт задачи, _taskUpdate/_taskReset, окончание,
+  setSyncLock/clearSyncLock, _writeState) и отвечает тем же JSON
+  taskState; не дождался — отвечает по истечении wait (TASK_WAIT_MAX=25 с).
+  Больше TASK_WAITERS=16 одновременных «ждущих» — отвечаем сразу (сотни
+  вкладок не держат сотни потоков). stateChanged() будит ожидающих.
+  Клиент (TaskWindow.js) держит один висящий запрос /api/task?wait=25,
+  при document.hidden не запрашивает вовсе, при ошибке сети ждёт 2/4/8/15 с.
+
   Замок синхронизации клиента (17.10): клиент кладёт в .cache/sync.lock
   JSON {"until", "started", "title", "host"} и продлевает его не реже
   раза в минуту (по умолчанию каждые 20 с, lockTimeout 60 с). Сервер
@@ -427,7 +466,11 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   нельзя. Долгий замок режется SYNC_LOCK_MAX (600 с). state() отдаёт
   syncLock.
 
-4.2. Albums.Archives (src/Albums_Archives.py) — сервис архивов ZIP:
+4.2. Albums.Archives (src/Albums_Archives.py) — сервис архивов ZIP
+  (список архивов кэшируется на LIST_TTL=2 с в _rows(); любое изменение
+  (_writeMeta, removeFile) сбрасывает кэш через _cacheClear; строки
+  папки приходят в JSON /api/folder, второй запрос /api/archives на
+  навигации не нужен):
   create (в фоне задачей), состояние, сборка (сама пишет zip в
   archives/), лимиты на пользователя и на размер share-архива, срок
   жизни, cleanExpired (уборщик-задача), removeByShareToken, отмена.
@@ -474,6 +517,15 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   (обычного и потокового), Range/ETag/gzip/keep-alive, CSRF, ответы
   Response/FileResponse, коды ошибок по errCode. Ничего не знает о
   фотоальбоме: только HTTP.
+  Статика (21.5): staticVersion() — короткий хэш имён/размеров/mtime всех
+  текстовых файлов www/ (помнится staticTtl=2 с); staticBody(file, ext)
+  читает файл, подставляет версию в адреса (versionHtml — asset-ссылки
+  страниц, versionJs — относительные import'ы модулей) и держит результат
+  в памяти (_staticBodyCache); serveStatic отдаёт текстовые файлы через
+  respSend (gzip) с Cache-Control: при совпавшем ?v=<версия> —
+  public, max-age=31536000, immutable, иначе no-cache + ETag (повтор с
+  If-None-Match даёт 304). HTML-страницы (index.html, share.html) тоже
+  получают версию в адресах скриптов и стилей.
 
 ---------------------------------------------------------------------
 5. HTTP-СЛОЙ: Ui, UiHttpHandlers, UiShareHandlers
@@ -509,6 +561,23 @@ www/tpl (GET /api/setup), регистрирует обработчики:
 кроме /api/status для инициатора, получает 503 maintenance — мгновенно,
 не дожидаясь блокировок хранилища.
 
+Быстродействие на границе HTTP (21):
+  - GET /api/folder?path=&offset=&limit= — порции строк (pageArgs: по
+    умолчанию limit=100, offset=0, limit=0 — все строки для страницы
+    редактирования, максимум 500); в ответе photosTotal, videosTotal,
+    mediaTotal, archives; то же для /api/share/<token>;
+  - GET /api/media/<hash>?size=thumb|preview — mediaResponse/
+    mediaSizeResponse: готовая миниатюра из кэша (immutable на год),
+    иначе заглушка 200 с no-store (оригинал под ?size= не отдаётся
+    никогда); без ?size — оригинал (тоже immutable, имя = sha256);
+  - GET /api/task?wait=<до 25> — long-poll (Status.waitTaskState, см. 4.1);
+  - GET /api/setup — version (хеш статики/шаблонов, тот же, что ?v= в
+    адресах), config, userInfo (пользователь приходит вместе с setup,
+    отдельный /api/user на первой загрузке не нужен) и templates — только
+    если клиент не прислал ?v=<своя версия> (шаблоны в памяти,
+    _tplCache);
+  - GET /api/folders — короткие строки и кэш на 2 с (albumsList, см. 3.8).
+
 ---------------------------------------------------------------------
 6. ХРАНИЛИЩЕ: ФАЙЛЫ И КАК ИХ ЧИТАЮТ
 ---------------------------------------------------------------------
@@ -539,7 +608,10 @@ storageDir (по умолчанию storage/):
                                 его пишет клиент (Sync.sendLock), читает
                                 сервер (ExternalChanges.checkSyncLock)
   .cache/actualize.request      просьба клиента «актуализируй» (13.9)
-  .cache/thumbs/, posters/, quarantine/, conflicts/, sync_trash/, .tmp/
+  .cache/thumbs-<thumbSize>/    миниатюры плитки (21.2), например
+                                thumbs-320/<hash>.jpg
+  .cache/previews-<previewSize>/ кадр для просмотрщика, 1280 px
+  .cache/posters/, quarantine/, conflicts/, sync_trash/, .tmp/
 
 Размеры в интерфейсе и в консоли печатаются одним форматом (humanSize в
 lib/common.py, formatSize в www/js/common.js): меньше 1 МБ — КБ, меньше
@@ -574,6 +646,25 @@ START BLOCK / END BLOCK).
       (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
       TaskWindow (окно задачи/экран обслуживания), SharePage (публичная
       страница).
+  Быстродействие на телефоне (21): состояние задач — long-poll
+      /api/task?wait=25 (TaskWindow.js и Share.js; при document.hidden
+      запросов нет, при ошибке сети пауза 2/4/8/15 с); «Статус» опрашивает
+      /api/status раз в 3 с (1 с при идущей задаче); длинные списки идут
+      порциями по 100 (ModFolder.PAGE, ModAlbumTree.PAGE, PAGE в Share.js):
+      первые 100 плиток — в шаблоне страницы, дальше loadMore() по
+      IntersectionObserver на кнопке «Показать ещё» (блок more_btn,
+      #photos_more); архивы папки берутся из folder['archives'] (отдельного
+      запроса /api/archives нет); плитка показывает thumb (?size=thumb), а
+      ссылка ведёт на preview и несёт data-photo-original (url оригинала) и
+      data-photo-bytes; просмотрщик по умолчанию показывает preview, а
+      оригинал подгружает по кнопке «Оригинал» (HD, блок original_icon) или
+      при приближении больше ORIGINAL_ZOOM=2.5x (PhotoViewer.showOriginal/
+      showPreview, подмена img.pswp__img без сдвига масштаба); «Скачать» и
+      «Поделиться» всегда берут оригинал; PhotoSwipe (244 КБ) грузится
+      динамическим import() при первом открытии просмотрщика;
+      StrontiumTpl кэширует разобранные шаблоны и регулярки блоков
+      (blockPairCache, skeletonCache); Ui держит шаблоны в localStorage по
+      версии (pa_templates) и берёт пользователя из /api/setup.
   Навигация на публичной странице (20.6): та же строка крошек, что и в
   основном проекте (шаблоны w_breadcrumbs_share.html, breadcrumbsHtml в
   Share.js), но корень — название пошаренного альбома (сервер отдаёт
@@ -853,7 +944,34 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     pa.albums.linksOfBlob(hash) # то же по хэшу
     pa.albums.linkMap()         # {хэш: [альбомы]} из .cache/linkmap.json
 
-11.11. Служебные операции
+11.11. Служебные операции и миниатюры (21.2)
+    pa.albums.thumbSize(), pa.albums.previewSize()   # 320 и 1280
+    pa.albums.thumbsDirPath(), pa.albums.previewsDirPath()
+    blobs = pa.albums.blobs
+    blobs.imageTool()            # 'pillow', 'ffmpeg' или ''
+    blobs.ensureThumb(hash)      # собрать миниатюру плитки (по запросу)
+    blobs.ensurePreview(hash)    # собрать кадр просмотрщика 1280 px
+    blobs.thumbPath(hash), blobs.previewPath(hash)
+    blobs.prepareThumbs(pa.album('Бункеры'))  # прогреть папку заранее
+                                 # {'thumbs': 20, 'previews': 20,
+                                 #  'failed': 0}
+    blobs.prepareThumbs()        # то же для всех альбомов (долго)
+    blobs.placeholderJpeg()      # заглушка, пока миниатюры нет (630 Б)
+    Миниатюры — только по запросу: актуализация готовые не пересоздаёт;
+    после смены thumbSize/previewSize берётся новый каталог
+    (.cache/thumbs-<размер>), старый можно удалить.
+    Задачи и опрос (21.4):
+    pa.status.waitTaskState(None, 1)   # long-poll: ждёт до 1 с или до
+                                       # изменения состояния
+    pa.status.stateChanged()           # разбудить ожидающих вручную
+    pa.status.TASK_WAIT_MAX, pa.status.TASK_WAITERS
+    Кэши сервера (21.5):
+    pa.albums.albumsList()       # короткие строки (кэш 2 с)
+    pa.albums.summary()          # сводка (кэш 4 с + отпечаток хранилища)
+    pa.albums.archives().list()  # список архивов (кэш 2 с)
+    pa.ui.httpServer.staticVersion()   # версия статики (она же ?v=)
+
+11.11.1. Служебные операции (актуализация, задачи, целостность)
     pa.actualize()              # актуализация синхронно -> список
                                 #   предупреждений (AlbumsWarning)
     pa.actualize(meta=False)    # без чтения EXIF/видео (быстро)

@@ -227,6 +227,41 @@ r = req(b'GET /index.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
 h = head(r).decode('latin-1')
 check('static html', h.startswith('HTTP/1.1 200 OK'), h[:60])
 check('x-frame', 'X-Frame-Options: SAMEORIGIN' in h)
+# 21.5: a text asset is gzipped, carries the version ETag and is cached
+# for a year when the URL has the version (?v=)
+r = req(b'GET /js/common.js HTTP/1.1\r\nHost: x\r\n'
+        b'Accept-Encoding: gzip\r\nConnection: close\r\n\r\n')
+h = head(r).decode('latin-1')
+body = r.split(b'\r\n\r\n', 1)[1]
+version = ''
+for row in h.split('\r\n'):
+    if row.lower().startswith('etag:'):
+        version = row.split(':', 1)[1].strip().strip('"')
+check('static js is gzipped (21.5)',
+      'Content-Encoding: gzip' in h and 'Content-Type: text/javascript' in h
+      and len(body) < 3000 and version != '', (h[:300], len(body)))
+r = req(('GET /js/common.js?v=%s HTTP/1.1\r\nHost: x\r\n'
+         'Connection: close\r\n\r\n' % version).encode())
+h = head(r).decode('latin-1')
+check('a versioned static file is immutable for a year (21.5)',
+      'max-age=31536000' in h and 'immutable' in h, h[:300])
+r = req(('GET /js/common.js HTTP/1.1\r\nHost: x\r\n'
+         'If-None-Match: "%s"\r\nConnection: close\r\n\r\n'
+         % version).encode())
+check('a static file revalidates into 304 (21.5)',
+      head(r).startswith(b'HTTP/1.1 304'), head(r)[:60])
+htmlBody = r_index = None
+r = req(b'GET /index.html HTTP/1.1\r\nHost: x\r\n'
+        b'Connection: close\r\n\r\n')
+indexHtml = r.split(b'\r\n\r\n', 1)[1].decode('utf-8', 'replace')
+check('the page gets the version in its asset urls (21.5)',
+      ('js/Ui.js?v=' + version) in indexHtml and
+      ('css/ui.css?v=' + version) in indexHtml, indexHtml[:300])
+r = req(b'GET /js/ModFolder.js HTTP/1.1\r\nHost: x\r\n'
+        b'Connection: close\r\n\r\n')
+jsText = r.split(b'\r\n\r\n', 1)[1].decode('utf-8', 'replace')
+check('js module imports carry the version too (21.5)',
+      ('./PhotoViewer.js?v=' + version) in jsText, jsText[:200])
 r = req(b'GET /../configs/photoalbum.conf HTTP/1.1\r\nHost: x\r\n'
         b'Connection: close\r\n\r\n')
 check('traversal', head(r).startswith(b'HTTP/1.1 404'), head(r)[:60])

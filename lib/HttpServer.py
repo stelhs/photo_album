@@ -6,6 +6,8 @@ import ssl
 import json
 import time
 import gzip
+import hashlib
+import re
 import urllib.parse
 from Task import *
 from Syslog import *
@@ -278,6 +280,16 @@ class HttpServer():
     gzipTypes = {'application/json', 'text/json', 'text/html',
                  'text/plain', 'text/css', 'application/javascript',
                  'text/javascript', 'image/svg+xml'}
+    # 21.5: text files served through serveStatic with the version query
+    compressExts = {'html', 'htm', 'js', 'mjs', 'css', 'svg'}
+    # max size of a text asset kept in memory for sending (gzip and the
+    # version rewriting); bigger files are streamed as they are
+    staticMaxSize = 1048576
+    # how long the computed static version and the rewritten bodies are
+    # remembered (a file edit is noticed within this time)
+    staticTtl = 2.0
+    # the version is put into the URLs of the pages: ?v=<version>
+    staticVersionParam = 'v'
     # 7.4.2: how much of a streamed body (readChunk) is kept in
     # memory for bodyBytes()/body(). The rest is never buffered:
     # media uploads may be gigabytes.
@@ -328,6 +340,11 @@ class HttpServer():
         s._task = Task('http_server_%s:%d' % (host, port), s.taskDo)
         s._task.start()
         s._reqHandlers = []
+        # 21.5: the static assets version and the rewritten bodies
+        s._staticVer = None
+        s._staticVerAt = 0
+        s._staticLock = threading.Lock()
+        s._staticBodyCache = {}
         s._csrfProtect = False
         s._csrfExempt = []
         s._securityCb = None
@@ -351,6 +368,126 @@ class HttpServer():
     def name(s):
         return s._name
 
+    # ----- static assets: version, gzip and cache (21.5) -----
+
+    def staticVersion(s):
+        """The version of the static assets of the site (21.5).
+
+        The pages get the version in the URLs of their scripts, styles and
+        of the JS imports (?v=<version>): the browser may keep the files
+        for a year, and an edited file gets a new URL at once. The
+        version is a short hash of the names, sizes and mtimes of all
+        files of the www directory; it is remembered for staticTtl seconds.
+
+        Returns:
+            str: the version (16 hex digits).
+        """
+        moment = time.time()
+        if s._staticVer is not None and \
+                moment - s._staticVerAt < HttpServer.staticTtl:
+            return s._staticVer
+        wwwDir = os.path.abspath(s._wwwDir or 'www')
+        parts = []
+        for root, dirs, files in os.walk(wwwDir):
+            dirs.sort()
+            for name in sorted(files):
+                ext = os.path.splitext(name)[1].lstrip('.').lower()
+                if ext not in HttpServer.compressExts:
+                    continue
+                path = os.path.join(root, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                rel = os.path.relpath(path, wwwDir).replace(os.sep, '/')
+                parts.append("%s:%d:%d" % (rel, st.st_size,
+                                           int(st.st_mtime)))
+        digest = hashlib.sha1("|".join(parts).encode('utf-8')).hexdigest()
+        s._staticVer = digest[:16]
+        s._staticVerAt = moment
+        return s._staticVer
+
+    def staticBody(s, fileName, ext):
+        """The text of a static asset with the versioned URLs (21.5).
+
+        HTML pages get ?v=<version> on their scripts and styles; JS
+        modules get the same query on their relative imports (and on
+        dynamic import(...) specifiers), so the whole module graph is
+        versioned by the page URL. The rewritten text is kept in memory
+        until the file or the version changes.
+
+        Args:
+            fileName (str): the full path of the file inside www/.
+            ext (str): the extension of the file in lower case.
+        Returns:
+            bytes or None: the text of the file (UTF-8) or None when the
+                file is missing or too big to keep in memory.
+        """
+        try:
+            st = os.stat(fileName)
+        except OSError:
+            return None
+        if st.st_size > HttpServer.staticMaxSize:
+            return None
+        version = s.staticVersion()
+        key = (fileName, int(st.st_mtime), st.st_size, version)
+        with s._staticLock:
+            cached = s._staticBodyCache.get(key)
+        if cached is not None:
+            return cached
+        try:
+            with open(fileName, 'r', encoding='utf-8') as f:
+                text = f.read()
+        except OSError:
+            return None
+        suffix = "?%s=%s" % (HttpServer.staticVersionParam, version)
+        if ext in ('html', 'htm'):
+            text = HttpServer.versionHtml(text, suffix)
+        elif ext in ('js', 'mjs'):
+            text = HttpServer.versionJs(text, suffix)
+        body = text.encode('utf-8')
+        with s._staticLock:
+            if len(s._staticBodyCache) > 128:
+                s._staticBodyCache = {}
+            s._staticBodyCache[key] = body
+        return body
+
+    @staticmethod
+    def versionHtml(text, suffix):
+        """Puts the version into the asset URLs of an HTML page (21.5).
+
+        Args:
+            text (str): the page text.
+            suffix (str): the query to add ("?v=<version>").
+        Returns:
+            str: the page text with versioned src/href of local assets.
+        """
+        def repl(m):
+            attr, url = m.group(1), m.group(2)
+            if '://' in url or url.startswith(('#', 'data:', '//')):
+                return m.group(0)
+            if '?' in url:
+                return m.group(0)
+            if not re.match(r'^(/?)(js|css|vendor|img)/', url):
+                return m.group(0)
+            return '%s="%s%s"' % (attr, url, suffix)
+        return re.sub(r'(src|href)="([^"]+)"', repl, text)
+
+    @staticmethod
+    def versionJs(text, suffix):
+        """Puts the version into the relative imports of a JS module (21.5).
+
+        Args:
+            text (str): the module text.
+            suffix (str): the query to add ("?v=<version>").
+        Returns:
+            str: the module text with versioned relative imports.
+        """
+        def repl(m):
+            return m.group(1) + m.group(2) + suffix + m.group(3)
+        pattern = ("((?:from\\s+|import\\s*\\(\\s*)" +
+                   "['\"])(\\.{1,2}/[^'\"]+\\.js)(['\"])")
+        return re.sub(pattern, repl, text)
 
     def addr(s):
         """Returns the addr.
@@ -917,6 +1054,20 @@ class HttpServer():
             return s._url
 
 
+        def queryValue(s, name, default=""):
+            """One query parameter of the request.
+
+            Args:
+                name (str): the name of the parameter.
+                default (any): the answer when the parameter is absent.
+            Returns:
+                any: the value of the parameter or the default.
+            """
+            args = getattr(s, '_queryArgs', None) or {}
+            value = args.get(name, default)
+            return default if value is None else value
+
+
         def remoteAddr(s):
             return "%s:%s" % (s._remoteAddr[0], s._remoteAddr[1])
 
@@ -1285,7 +1436,8 @@ class HttpServer():
                 return b''
             try:
                 data = s._conn.recv(65536)
-            except (socket.timeout, ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
+            except (socket.timeout, ssl.SSLWantReadError,
+                    ssl.SSLWantWriteError, BlockingIOError):
                 return b''
             except Exception as e:
                 s.log.debug("recv error: %s" % e)
@@ -1302,7 +1454,8 @@ class HttpServer():
                     s._conn.do_handshake()
                     s._conn.settimeout(0.2)
                 except Exception as e:
-                    s.log.err('client %s: SSL handshake failed: %s' % (s.remoteAddr(), e))
+                    s.log.err('client %s: SSL handshake failed: %s' % (
+                              s.remoteAddr(), e))
                     s.close()
                     return
                 try:
@@ -1420,6 +1573,7 @@ class HttpServer():
                 page, args = s.parseUrl(url)
                 if not args:
                     args = {}
+                s._queryArgs = args
                 if len(args) > HttpServer.maxParams:
                     s.log.err("%s %s: too many query params (%d)" % (
                               method, url, len(args)))
@@ -1591,8 +1745,43 @@ class HttpServer():
 
             s.log.debug('response 200 OK, file "%s" is exist' % fileName)
             mimeType = s.mimeTypeByFileName(fileName)
+            ext = os.path.splitext(fileName)[1].lstrip('.').lower()
+            if ext in HttpServer.compressExts:
+                # 21.5: text assets are sent compressed and with a cache
+                # header; the URLs inside the pages carry ?v=<version>, so
+                # the browser may keep them for a year (immutable) and a
+                # changed file gets a new URL
+                body = s._server.staticBody(fileName, ext)
+                if body is None:
+                    s.resp404()
+                    return
+                version = s._server.staticVersion()
+                given = str(s.queryValue(HttpServer.staticVersionParam) or '')
+                headers = []
+                if given and given == version:
+                    headers.append(
+                        "Cache-Control: public, max-age=31536000, immutable")
+                else:
+                    headers.append("Cache-Control: no-cache")
+                headers.append('ETag: "%s"' % version)
+                # 21.5: a text asset asked again without the version (?v=)
+                # is revalidated by its ETag: the answer is an empty 304
+                inm = s.headerOr('If-None-Match', '').strip('" ')
+                if inm and inm == version:
+                    s.respSend("304 Not Modified", b"",
+                               "%s; charset=utf-8" % mimeType, headers)
+                    return
+                s.respSend("200 OK", body,
+                           "%s; charset=utf-8" % mimeType, headers)
+                return
+            cacheControl = ("public, max-age=86400" if ext in ('png', 'jpg',
+                                                              'jpeg', 'gif',
+                                                              'webp', 'svg',
+                                                              'ico', 'woff',
+                                                              'woff2')
+                            else "no-cache")
             s.respSendFile(FileResponse(fileName, mimeType,
-                                        cacheControl="no-cache"))
+                                        cacheControl=cacheControl))
 
 
         def close(s):

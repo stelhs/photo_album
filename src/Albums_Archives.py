@@ -27,6 +27,10 @@ class AlbumsArchives():
     ID_RE = re.compile(r'^[0-9a-f]{32}$')
     KIND_NAMES = {'photos': 'фото', 'videos': 'видео'}
     ERROR_TTL = 600
+    # 21.5: the folder page asks for the archives with every navigation;
+    # the state files are read once per TTL and the cache is dropped on
+    # every change (see _cacheClear)
+    LIST_TTL = 2.0
 
     def __init__(s, albums):
         """Creates the archives service of the storage.
@@ -44,6 +48,8 @@ class AlbumsArchives():
         s.log = albums.log
         s.lock = threading.RLock()
         s.cleanerTask = None
+        s._listCache = None
+        s._listAt = 0
         s.cleanExpired()
         s.startCleaner()
 
@@ -145,6 +151,16 @@ class AlbumsArchives():
             return None
         return data
 
+    def _cacheClear(s):
+        """Drops the cached list of the archives (21.5).
+
+        Returns:
+            None: the method only forgets the cached rows, the next
+                list() reads the state files again.
+        """
+        with s.lock:
+            s._listCache = None
+
     def _writeMeta(s, id, state):
         """Writes the meta.
 
@@ -152,6 +168,7 @@ class AlbumsArchives():
             id (str): the identifier of the object
             state (dict): a plain dictionary with the stored state
         """
+        s._cacheClear()
         with s.lock:
             try:
                 os.makedirs(s.dirPath(), exist_ok=True)
@@ -209,15 +226,14 @@ class AlbumsArchives():
         Returns:
             list: the rows of the archives, newest first
         """
-        # 13.3.1: all archives of the server, newest first
+        # 13.3.1: all archives of the server, newest first. 21.5: the
+        # state files are read through a short cache (LIST_TTL): the
+        # folder page asks for the archives on every navigation, and
+        # they are NFS files on the server
         s.cleanExpired()
         rows = []
-        for id in s._listIds():
-            state = s._readMeta(id)
-            if not state:
-                continue
-            row = s._publicState(state)
-            user = None
+        for state in s._rows():
+            row = dict(state)
             if access is not None:
                 user = getattr(access, 'user', None)
                 isAdmin = access.isAdmin()
@@ -236,6 +252,30 @@ class AlbumsArchives():
             rows.append(row)
         rows.sort(key=lambda r: r.get('created') or 0, reverse=True)
         return rows
+
+    def _rows(s):
+        """The public rows of all archives from the short cache (21.5).
+
+        Returns:
+            list: the rows (dicts) of the state files, newest first;
+                the callers copy the rows before adding the fields of a
+                user.
+        """
+        moment = time.time()
+        with s.lock:
+            if s._listCache is not None and \
+                    moment - s._listAt < AlbumsArchives.LIST_TTL:
+                return list(s._listCache)
+        rows = []
+        for id in s._listIds():
+            state = s._readMeta(id)
+            if not state:
+                continue
+            rows.append(s._publicState(state))
+        with s.lock:
+            s._listCache = rows
+            s._listAt = moment
+        return list(rows)
 
     def get(s, id):
         """Returns the object.
@@ -691,6 +731,7 @@ class AlbumsArchives():
         s._removeFile(s.zipPath(id))
         s._removeFile("%s.tmp" % s.zipPath(id))
         s._removeFile(s.metaPath(id))
+        s._cacheClear()
 
     def _checkAccess(s, state, user, isAdmin):
         """Checks the access.

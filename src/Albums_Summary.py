@@ -8,6 +8,9 @@ from Albums_Access import AlbumsAccess
 
 
 class AlbumsSummary():
+    # 21.5: how long a summary answer is kept (the status page polls
+    # every 3 s); a counter may be a few seconds stale - it is a summary
+    SUMMARY_TTL = 4.0
     # 27.x: the data of the "Status" page: the storage summary, the
     # heaviest videos and folders, the quota/disk warnings, the daily
     # statistics and the blob -> folders link map. It reads the albums
@@ -271,10 +274,21 @@ class AlbumsSummary():
         # user; physical blob counters describe the whole storage.
         # While a long task holds Albums.lock the last snapshot is
         # returned, so the status page keeps working.
+        # 21.5: the summary walks every link of every visible album
+        # (~6000 links, 0.4 s on the server) and the status page asks
+        # for it every 3 s; the answer is kept for SUMMARY_TTL seconds
+        # per access, so polling stays cheap and the counters are never
+        # older than a few seconds
         access = s.albums.accessFor(access)
+        stamp = s.storageStamp()
+        cached = s.albums._snapshotCached('summary', access)
+        if isinstance(cached, tuple) and len(cached) == 3 and \
+                cached[1] == stamp and \
+                time.time() - cached[0] < AlbumsSummary.SUMMARY_TTL:
+            return cached[2]
         if not s.albums._snapshotLock():
-            cached = s.albums._snapshotCached('summary', access)
-            return cached if cached is not None else {}
+            return cached[2] if isinstance(cached, tuple) and \
+                len(cached) == 3 else {}
         try:
             photoCount = len(s.albums.blobs.physical)
             videoCount = len(s.albums.blobs.physicalVideo)
@@ -324,8 +338,27 @@ class AlbumsSummary():
                 'albumsCount': albumCount,
                   'warningsCount': len(warnings),
                   'warnings': warnings[:100]}
-        s.albums._snapshotStore('summary', result, access)
+        s.albums._snapshotStore('summary',
+                                (time.time(), s.storageStamp(), result),
+                                access)
         return result
+
+    def storageStamp(s):
+        """A cheap stamp of the storage state (21.5).
+
+        The summary is cached for a few seconds, but must not stay stale
+        after the storage changed: the stamp changes with every metadata
+        write (AlbumsBlobs.metaCacheClear bumps its generation), with the
+        number of blobs and with the number of albums. Comparing it costs
+        nothing (all of it is in memory).
+
+        Returns:
+            tuple: the counters of the storage state.
+        """
+        blobs = s.albums.blobs
+        return (getattr(blobs, '_metaGen', 0), len(blobs.physical),
+                len(blobs.physicalVideo), len(s.albums.albums),
+                len(s.albums.warnings))
 
 
 

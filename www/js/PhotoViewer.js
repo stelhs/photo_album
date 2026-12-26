@@ -1,7 +1,21 @@
-import PhotoSwipeLightbox from '../vendor/photoswipe/photoswipe-lightbox.esm.js'
-import PhotoSwipe from '../vendor/photoswipe/photoswipe.esm.js'
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
          syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
+
+// 21.5: PhotoSwipe (189 KB + 55 KB lightbox) is loaded on demand: the
+// pages without photos (login, status, users) never download it, and a
+// phone pays for it only when the viewer is actually opened
+let photoSwipeModules = null
+
+async function loadPhotoSwipe() {
+    if (!photoSwipeModules) {
+        const [lightboxMod, pswpMod] = await Promise.all([
+            import('../vendor/photoswipe/photoswipe-lightbox.esm.js'),
+            import('../vendor/photoswipe/photoswipe.esm.js')])
+        photoSwipeModules = {PhotoSwipeLightbox: lightboxMod.default,
+                             PhotoSwipe: pswpMod.default}
+    }
+    return photoSwipeModules
+}
 
 
 // PhotoSwipe takes its sizes from the layout viewport
@@ -30,16 +44,88 @@ function applyViewport(pswp) {
 }
 
 
+// 21.2: the viewer shows the preview (1280 px); at this zoom (relative to
+// the "fit" scale) the original photo is loaded automatically
+const ORIGINAL_ZOOM = 2.5
+
+
+// The url of the original file of a slide (it is the file the browser
+// saves and shares)
+function originalSrc(data) {
+    if (!data)
+        return ''
+    return data.photoOriginal || data.src || ''
+}
+
+
+// The <img> of the slide the viewer is showing now
+function slideImage(pswp, slide) {
+    if (!slide || !slide.holderElement)
+        return null
+    return slide.holderElement.querySelector('img.pswp__img')
+}
+
+
+// 21.2: loads the original photo of the slide and swaps it into the same
+// <img>: the zoom and the position stay (PhotoSwipe lays the slide out by
+// the real size of the photo, data-pswp-width/height)
+export function showOriginal(pswp, slide=null) {
+    slide = slide || (pswp ? pswp.currSlide : null)
+    if (!slide || !slide.data)
+        return
+    const data = slide.data
+    const url = originalSrc(data)
+    const img = slideImage(pswp, slide)
+    if (!url || !img || url == data.src)
+        return
+    if (slide.pswpOriginalLoading || slide.pswpOriginalShown)
+        return
+    slide.pswpOriginalLoading = true
+    const loader = new Image()
+    loader.onload = () => {
+        slide.pswpOriginalLoading = false
+        if (pswp.currSlide !== slide) {
+            slide.pswpOriginalShown = false
+            return
+        }
+        slide.pswpOriginalShown = true
+        img.src = url
+        if (pswp.originalButton)
+            pswp.originalButton.classList.add('viewer_hd_on')
+    }
+    loader.onerror = () => {
+        slide.pswpOriginalLoading = false
+        notify('Не удалось загрузить оригинал фотографии')
+    }
+    loader.src = url
+}
+
+
+// 21.2: back to the preview (the "Original" button works as a toggle)
+export function showPreview(pswp, slide=null) {
+    slide = slide || (pswp ? pswp.currSlide : null)
+    if (!slide || !slide.data || !slide.pswpOriginalShown)
+        return
+    const img = slideImage(pswp, slide)
+    slide.pswpOriginalShown = false
+    if (img)
+        img.src = slide.data.src
+    if (pswp.originalButton)
+        pswp.originalButton.classList.remove('viewer_hd_on')
+}
+
+
 // gallery - the element with a.photo_link links, onRegister(lightbox, pswp) -
 // an optional uiRegister handler (buttons and so on)
 // provider - ui or the Share page: the template supplier (tplOpen)
-export function lightboxOpen(gallery, onRegister=null) {
+export async function lightboxOpen(gallery, onRegister=null) {
     if (!gallery)
         return null
-    const lightbox = new PhotoSwipeLightbox({
+    const modules = await loadPhotoSwipe()
+    const lightbox = new modules.PhotoSwipeLightbox({
         gallery: gallery,
         children: 'a.photo_link',
-        pswpModule: PhotoSwipe,
+        pswpModule: modules.PhotoSwipe,
         // A tap on the background (where there is no photo) closes the viewer.
         // By default a mobile tap on the background only toggled the
         // control bars. A tap on the photo itself still shows and hides
@@ -92,6 +178,12 @@ export function lightboxOpen(gallery, onRegister=null) {
             itemData.pswpMeta = linkEl.dataset.pswpMeta || ''
             itemData.pswpDate = linkEl.dataset.pswpDate || ''
             itemData.pswpCamera = linkEl.dataset.pswpCamera || ''
+            // 21.2: the slide shows the 1280 px preview; the original
+            // photo is loaded only on demand (the "Original" button or a
+            // strong zoom) and is the file "Download"/"Share" send
+            itemData.photoOriginal = linkEl.dataset.photoOriginal ||
+                itemData.src
+            itemData.photoBytes = Number(linkEl.dataset.photoBytes || 0)
         }
         return itemData
     })
@@ -118,6 +210,18 @@ export function lightboxOpen(gallery, onRegister=null) {
             vv.addEventListener('scroll', onViewportChange)
         }
         window.addEventListener('scroll', onWindowScroll)
+        // 21.2: a strong zoom (pinch / double tap beyond 2.5x) loads the
+        // original photo of the slide in the background and swaps it in
+        // without moving the zoom or the position
+        pswp.on('zoomPanUpdate', () => {
+            const slide = pswp.currSlide
+            if (!slide || !slide.zoomLevels)
+                return
+            const fit = slide.zoomLevels.fit || 0
+            const level = slide.currZoomLevel || 0
+            if (fit > 0 && level / fit >= ORIGINAL_ZOOM)
+                showOriginal(pswp, slide)
+        })
         pswp.on('close', () => {
             closeInfoPanel()
             if (vv) {
@@ -248,9 +352,59 @@ export function registerDownloadButton(lightbox, pswp, provider) {
             el.setAttribute('aria-label', 'Скачать')
             pswp.on('change', () => {
                 const data = pswp.currSlide.data
-                el.href = data.src
+                // 21.2: "Download" always saves the original photo
+                el.href = originalSrc(data)
                 el.download = slideFileName(data)
             })
+        }
+    })
+}
+
+
+// 21.2: the "Original" button (HD) in the viewer bar: toggles between the
+// preview and the original photo of the slide; the title tells the size
+// of the original (a panorama may be tens of megabytes)
+export function registerOriginalButton(lightbox, pswp, provider) {
+    pswp.ui.registerElement({
+        name: 'original-button',
+        order: 10,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'original_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Показать оригинал'
+            el.setAttribute('aria-label', 'Оригинал')
+            pswp.originalButton = el
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const slide = pswp.currSlide
+                if (!slide)
+                    return
+                if (slide.pswpOriginalShown)
+                    showPreview(pswp, slide)
+                else
+                    showOriginal(pswp, slide)
+            })
+            const refresh = () => {
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                const url = originalSrc(data)
+                const differs = !!(data && url && url != data.src)
+                el.style.display = differs ? '' : 'none'
+                if (el) {
+                    el.classList.toggle(
+                        'viewer_hd_on',
+                        !!(pswp.currSlide && pswp.currSlide.pswpOriginalShown))
+                    const bytes = data ? Number(data.photoBytes || 0) : 0
+                    el.title = bytes ?
+                        'Оригинал (' + formatSize(bytes) + ')' :
+                        'Показать оригинал'
+                }
+            }
+            pswp.on('change', refresh)
+            refresh()
         }
     })
 }
@@ -334,6 +488,7 @@ export function registerViewerUi(lightbox, pswp, provider) {
     registerInfoButton(lightbox, pswp, provider)
     registerShareButton(lightbox, pswp, provider)
     registerDownloadButton(lightbox, pswp, provider)
+    registerOriginalButton(lightbox, pswp, provider)
 }
 
 
@@ -401,7 +556,8 @@ async function shareCurrentPhoto(pswp) {
     if (!pswp || !pswp.currSlide || !pswp.currSlide.data)
         return
     const data = pswp.currSlide.data
-    const url = data.src
+    // 21.2: the shared file is the original photo, not the preview
+    const url = originalSrc(data)
     const name = slideFileName(data)
     const title = slideName(data)
     const text = slideCaption(data)

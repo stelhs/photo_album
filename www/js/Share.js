@@ -4,6 +4,30 @@ import { bindVideoTiles, videoItemsFromRows, videoTileHtml }
     from './PhotoViewer_Video.js'
 import { ArchiveBox } from './Archives_UI.js'
 
+// 21.4: the share page keeps the same long-poll of the task state
+const WAIT_SECONDS = 25
+const RETRY_MS = [2000, 4000, 8000, 15000]
+// 21.3: the rows of a long shared folder come in portions of PAGE rows
+const PAGE = 100
+
+
+// A hidden tab waits here: no request while the page is in the
+// background
+function waitVisible() {
+    if (!document.hidden)
+        return Promise.resolve()
+    return new Promise(resolve => {
+        const onVisible = () => {
+            if (document.hidden)
+                return
+            document.removeEventListener('visibilitychange', onVisible)
+            resolve()
+        }
+        document.addEventListener('visibilitychange', onVisible)
+    })
+}
+
+
 // Public folder page (share link /s/TOKEN/relpath, see shareUrl).
 // Works without login; navigation stays inside the shared folder (12.2).
 // Page markup lives in share_page.html, w_folder_card_share.html,
@@ -70,6 +94,15 @@ class SharePage {
         this.archiveBox = null
         this.maintenanceTimer = null
         this.wasBusy = false
+        this.maintenanceOn = false
+        this.retryIndex = 0
+        // 21.3: how many rows of the folder are in the DOM now
+        this.photoOffset = 0
+        this.videoOffset = 0
+        this.photosTotal = 0
+        this.videosTotal = 0
+        this.loadingMore = false
+        this.moreObserver = null
         window.addEventListener('popstate', () => {
             const cur = parseLocation()
             this.token = cur.token
@@ -86,25 +119,41 @@ class SharePage {
     // 17.9/17.10: while a long task runs (a client synchronization
     // too) the site is closed: the share page shows the same
     // "maintenance" screen as the main site and opens by itself when
-    // the work is over
+    // the work is over. 21.4: the state is a long-poll (GET
+    // /api/task?wait=25) - one quiet request, no poll every 2 s; a
+    // hidden tab keeps no request at all.
     startMaintenanceWatch() {
-        if (this.maintenanceTimer)
+        if (this.maintenanceOn)
             return
-        this.maintenanceTimer = setInterval(() => this.checkMaintenance(),
-                                            2000)
-        this.checkMaintenance()
+        this.maintenanceOn = true
+        this.maintenanceLoop()
     }
 
-    async checkMaintenance() {
-        let data = null
-        try {
-            const resp = await fetch('/api/task')
-            data = await resp.json()
-        } catch (err) {
-            return
+    async maintenanceLoop() {
+        while (this.maintenanceOn) {
+            if (document.hidden) {
+                await waitVisible()
+                continue
+            }
+            let data = null
+            try {
+                const resp = await fetch('/api/task?wait=' + WAIT_SECONDS)
+                data = await resp.json()
+            } catch (err) {
+                data = null
+            }
+            if (!data || data['status'] != 'ok') {
+                await sleep(RETRY_MS[Math.min(this.retryIndex || 0,
+                                              RETRY_MS.length - 1)])
+                this.retryIndex = (this.retryIndex || 0) + 1
+                continue
+            }
+            this.retryIndex = 0
+            this.applyMaintenance(data)
         }
-        if (!data || data['status'] != 'ok')
-            return
+    }
+
+    applyMaintenance(data) {
         const busy = !!data['maintenance'] && !data['mine']
         if (busy) {
             this.showMaintenance(data['task'] || {})
@@ -208,6 +257,8 @@ class SharePage {
     }
 
     stopLightbox() {
+        // 21.5: a viewer that is still loading (async) is dropped too
+        this._lightboxToken = (this._lightboxToken || 0) + 1
         if (this.lightbox) {
             try { this.lightbox.destroy() } catch (err) {}
             this.lightbox = null
@@ -236,10 +287,15 @@ class SharePage {
             this.errorShow('Ошибка загрузки шаблонов: ' + err)
             return
         }
+        this.stopMore()
         try {
-            let url = '/api/share/' + encodeURIComponent(this.token)
+            // 21.3: the first portion of the rows (100); the rest comes
+            // while scrolling
+            const params = new URLSearchParams({'offset': 0, 'limit': PAGE})
             if (this.rel)
-                url += '?path=' + encodeURIComponent(this.rel)
+                params.set('path', this.rel)
+            const url = '/api/share/' + encodeURIComponent(this.token) +
+                '?' + params.toString()
             const resp = await fetch(url)
             const data = await resp.json()
             if (data['status'] != 'ok') {
@@ -258,6 +314,95 @@ class SharePage {
             this.render()
         } catch (err) {
             this.errorShow('Ошибка загрузки: ' + err)
+        }
+    }
+
+    // 21.3: the next portion of the rows of the shared folder
+    async loadMore() {
+        if (this.loadingMore || !this.folder)
+            return
+        const more = this.photoOffset < this.photosTotal ||
+                     this.videoOffset < this.videosTotal
+        if (!more)
+            return
+        this.loadingMore = true
+        const offset = Math.min(this.photoOffset, this.videoOffset)
+        try {
+            const params = new URLSearchParams({'offset': offset,
+                                                'limit': PAGE})
+            if (this.rel)
+                params.set('path', this.rel)
+            const resp = await fetch('/api/share/' +
+                                     encodeURIComponent(this.token) + '?' +
+                                     params.toString())
+            const data = await resp.json()
+            if (data['status'] != 'ok')
+                return
+            const folder = data['folder'] || {}
+            const photos = folder.photos || []
+            const videos = folder.videos || []
+            const photoHtml = []
+            for (let i = 0; i < photos.length; i++) {
+                if (offset + i < this.photoOffset)
+                    continue
+                photoHtml.push(this.photoTileHtml(photos[i]))
+            }
+            const videoHtml = []
+            for (let i = 0; i < videos.length; i++) {
+                if (offset + i < this.videoOffset)
+                    continue
+                videoHtml.push(videoTileHtml(this, videos[i]))
+            }
+            const photoGrid = document.getElementById('photo_grid')
+            if (photoGrid && photoHtml.length)
+                photoGrid.insertAdjacentHTML('beforeend',
+                                             photoHtml.join(''))
+            const videoGrid = document.getElementById('video_grid')
+            if (videoGrid && videoHtml.length)
+                videoGrid.insertAdjacentHTML('beforeend',
+                                             videoHtml.join(''))
+            this.photoOffset = Math.max(
+                this.photoOffset,
+                Math.min(this.photosTotal, offset + photos.length))
+            this.videoOffset = Math.max(
+                this.videoOffset,
+                Math.min(this.videosTotal, offset + videos.length))
+        } catch (err) {
+        } finally {
+            this.loadingMore = false
+            this.updateMore()
+        }
+    }
+
+    updateMore() {
+        const more = this.photoOffset < this.photosTotal ||
+                     this.videoOffset < this.videosTotal
+        const btn = document.getElementById('photos_more')
+        if (btn && btn.parentNode)
+            btn.parentNode.style.display = more ? '' : 'none'
+        if (!more)
+            this.stopMore()
+    }
+
+    // 21.3: the next portion is loaded while scrolling
+    watchMore() {
+        this.stopMore()
+        const btn = document.getElementById('photos_more')
+        if (!btn || !('IntersectionObserver' in window))
+            return
+        this.moreObserver = new IntersectionObserver((entries) => {
+            for (let entry of entries) {
+                if (entry.isIntersecting)
+                    this.loadMore()
+            }
+        }, {'rootMargin': '600px 0px'})
+        this.moreObserver.observe(btn)
+    }
+
+    stopMore() {
+        if (this.moreObserver) {
+            this.moreObserver.disconnect()
+            this.moreObserver = null
         }
     }
 
@@ -340,7 +485,9 @@ class SharePage {
         const tagsText = (photo.tags || []).map(t => '#' + t).join(' ')
         const tpl = this.tplOpen('w_photo_tile.html')
         tpl.assign(null, {
-            'url': escapeHtml(photo.url),
+            'preview': escapeHtml(photo.preview || photo.url),
+            'original': escapeHtml(photo.url),
+            'bytes': photo.size ? photo.size : 0,
             'thumb': escapeHtml(photo.thumb),
             'width': photo.width ? photo.width : 0,
             'height': photo.height ? photo.height : 0,
@@ -364,9 +511,11 @@ class SharePage {
         const folders = folder.folders || []
         const photos = folder.photos || []
         const videos = folder.videos || []
-        let counts = sprintf('%d фото', photos.length)
-        if (videos.length)
-            counts += sprintf(' \u00b7 %d видео', videos.length)
+        this.photosTotal = folder.photosTotal || photos.length
+        this.videosTotal = folder.videosTotal || videos.length
+        let counts = sprintf('%d фото', this.photosTotal)
+        if (this.videosTotal)
+            counts += sprintf(' \u00b7 %d видео', this.videosTotal)
 
         const tpl = this.tplOpen('share_page.html')
         tpl.assign(null)
@@ -405,21 +554,36 @@ class SharePage {
                            {'html': videoTileHtml(this, video)})
             }
         }
-        if (!folders.length && !photos.length && !videos.length)
+        if (!folders.length && !photos.length && !videos.length &&
+                !this.photosTotal && !this.videosTotal)
             tpl.assign('empty')
+        this.photoOffset = photos.length
+        this.videoOffset = videos.length
+        if (this.photoOffset < this.photosTotal ||
+                this.videoOffset < this.videosTotal)
+            tpl.assign('more_btn')
         this.div.innerHTML = tpl.result()
 
+        // 21.5: the viewer and PhotoSwipe are loaded on demand (async)
         const grid = document.getElementById('photo_grid')
         if (grid) {
-            this.lightbox = lightboxOpen(
-                grid, (lightbox, pswp) =>
-                    registerViewerUi(lightbox, pswp, this))
+            const token = (this._lightboxToken =
+                (this._lightboxToken || 0) + 1)
+            lightboxOpen(grid, (lightbox, pswp) =>
+                registerViewerUi(lightbox, pswp, this)).then((lightbox) => {
+                if (token !== this._lightboxToken || !lightbox) {
+                    try { if (lightbox) lightbox.destroy() } catch (err) {}
+                    return
+                }
+                this.lightbox = lightbox
+            })
         }
         const videoGrid = document.getElementById('video_grid')
         if (videoGrid && videos.length) {
             this.videoBinder = bindVideoTiles(
                 videoGrid, videoItemsFromRows(videos), this)
         }
+        this.watchMore()
     }
 }
 

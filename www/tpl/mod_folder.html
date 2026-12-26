@@ -356,6 +356,15 @@
         </div>
     <!-- END BLOCK: photo_edit_grid -->
 
+    <!-- "Show more" of a long list (21.3): the next 100 rows come while
+         scrolling, the button is the fallback -->
+    <!-- START BLOCK: more_btn -->
+        <div class="load_more">
+            <a class="btn btn_small" id="photos_more"
+               onclick="ui.pushUiEvent('photoMore')">Показать ещё</a>
+        </div>
+    <!-- END BLOCK: more_btn -->
+
     <!-- Video grid (edit mode): select, delete, metadata -->
     <!-- START BLOCK: video_edit_grid -->
         <div class="photo_grid video_grid" id="video_edit_grid">

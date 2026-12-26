@@ -213,4 +213,74 @@ ck.check('Uploader uses the common formatSize',
          'formatSize(' in uploaderJs and
          len(re.findall(r'formatSize\(', uploaderJs)) >= 5)
 
+# ===== 21: the speed of the phone page (todo5) =====
+
+ck.section('speed of the phone page (21)')
+taskJs = open(os.path.join(JS, 'TaskWindow.js'), encoding='utf-8').read()
+statusJs = open(os.path.join(JS, 'ModStatus.js'), encoding='utf-8').read()
+folderJs = open(os.path.join(JS, 'ModFolder.js'), encoding='utf-8').read()
+treeJs = open(os.path.join(JS, 'ModAlbumTree.js'), encoding='utf-8').read()
+viewerJs = open(os.path.join(JS, 'PhotoViewer.js'), encoding='utf-8').read()
+tplJs = open(os.path.join(JS, 'StrontiumTpl.js'), encoding='utf-8').read()
+uiJs = open(os.path.join(JS, 'Ui.js'), encoding='utf-8').read()
+tileTpl = open(os.path.join(TPL, 'w_photo_tile.html'),
+               encoding='utf-8').read()
+viewerTpl = open(os.path.join(TPL, 'photo_viewer.html'),
+                 encoding='utf-8').read()
+ck.check('the task state is a long-poll with a hidden-tab pause (21.4)',
+         "'wait': WAIT_SECONDS" in taskJs and
+         'document.hidden' in taskJs and
+         'visibilitychange' in taskJs and
+         'RETRY_MS' in taskJs and
+         'setInterval(poll' not in taskJs)
+ck.check('the share page long-polls the task state too (21.4)',
+         '/api/task?wait=' in shareJs and 'document.hidden' in shareJs and
+         'setInterval(() => this.checkMaintenance' not in shareJs)
+ck.check('the status page polls 3 s in quiet times and 1 s while busy',
+         'static POLL_MS = 3000' in statusJs and
+         'static POLL_BUSY_MS = 1000' in statusJs and
+         'document.hidden' in statusJs)
+ck.check('a tile shows the thumbnail and the viewer the preview (21.2)',
+         'loading="lazy"' in tileTpl and
+         'decoding="async"' in tileTpl and
+         'href="{preview}"' in tileTpl and
+         'data-photo-original="{original}"' in tileTpl)
+ck.check('the viewer loads the original only on demand (21.2)',
+         'showOriginal' in viewerJs and 'ORIGINAL_ZOOM' in viewerJs and
+         'original_icon' in viewerJs and
+         'viewer_hd' in viewerTpl and
+         'photoOriginal' in viewerJs)
+ck.check('PhotoSwipe is loaded on demand, not imported statically (21.5)',
+         "import('../vendor/photoswipe/" in viewerJs and
+         "from '../vendor/photoswipe" not in viewerJs and
+         'export async function lightboxOpen' in viewerJs)
+ck.check('a long folder comes in portions of 100 rows (21.3)',
+         'static PAGE = 100' in folderJs and
+         'loadMore()' in folderJs and
+         'IntersectionObserver' in folderJs and
+         "'limit': wantEdit ? 0 : ModFolder.PAGE" in folderJs and
+         'loadMore()' in treeJs and 'static PAGE = 100' in treeJs)
+ck.check('the folder page makes no second request for archives (21.3)',
+         "/api/archives" not in folderJs and
+         "/api/archives" not in treeJs and
+         "folder['archives']" in folderJs and
+         "folder['archives']" in treeJs)
+ck.check('the templates carry the "show more" button (21.3)',
+         all('START BLOCK: more_btn' in
+             open(os.path.join(TPL, name), encoding='utf-8').read()
+             for name in ('mod_folder.html', 'mod_album_tree.html',
+                          'share_page.html')) and
+         'photos_more' in folderJs and 'loadMore()' in shareJs)
+ck.check('the template engine caches its block patterns (21.3)',
+         'blockPairCache' in tplJs and 'skeletonCache' in tplJs and
+         'new RegExp' in tplJs and
+         tplJs.count('new RegExp') <= 3)
+ck.check('the client keeps the templates by version (21.5)',
+         'pa_templates' in uiJs and 'templateStoreLoad' in uiJs and
+         "params['v'] = stored['version']" in uiJs)
+ck.check('the share page portions its public rows too (21.3)',
+         'loadMore' in shareJs and 'photosTotal' in shareJs and
+         "params.set('limit', PAGE)" in shareJs.replace("'limit': PAGE", "x")
+         or "'limit': PAGE" in shareJs)
+
 ck.finish('client checks')

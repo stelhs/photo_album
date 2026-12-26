@@ -3,6 +3,7 @@ import io
 import re
 import json
 import time
+import base64
 import shutil
 import hashlib
 import threading
@@ -68,6 +69,33 @@ class AlbumsBlobs():
     META_VERSION = 1
     META_KEYS = {'photo': 'exif', 'video': 'video'}
     MAX_META_WARNINGS = 20
+    # 21.2: how many thumbnails/previews are made at once and how long a
+    # request waits for its turn before it gets the placeholder
+    IMAGE_THREADS = 3
+    IMAGE_WAIT = 3.0
+    # sizes of the image qualities (JPEG): the tile thumb and the viewer
+    # preview (todo5 1.2)
+    THUMB_QUALITY = 82
+    PREVIEW_QUALITY = 80
+    # 21.2: the answer to a ?size= request while the image is not ready
+    # yet: a 16x16 dark JPEG (the colour of a tile), ~630 bytes; it is
+    # never cached (no-store) so the browser asks again later
+    PLACEHOLDER_B64 = (
+        '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExIS'
+        'EyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//'
+        '2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09P'
+        'T09PT09PT09PT09PT09PT09PT09PT0//wAARCAAQABADASIAAhEBAxEB/8QA'
+        'HwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUF'
+        'BAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkK'
+        'FhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1'
+        'dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXG'
+        'x8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEB'
+        'AQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAEC'
+        'AxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRom'
+        'JygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOE'
+        'hYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU'
+        '1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDiKKKK2Mj/'
+        '2Q==')
 
     def __init__(s, albums):
         """Creates the object.
@@ -92,6 +120,11 @@ class AlbumsBlobs():
         s._metaCache = {}
         s._metaResult = {}
         s._metaGen = 0
+        # 21.2: at most IMAGE_THREADS image generations at once: a phone
+        # asks for a whole screen of thumbnails at a time and Pillow is
+        # CPU-heavy on a small server
+        s._imageSem = threading.BoundedSemaphore(AlbumsBlobs.IMAGE_THREADS)
+        s._imageTool = None
 
     def name(s):
         return s._name
@@ -161,14 +194,41 @@ class AlbumsBlobs():
         return "%s/%s.json" % (s.dirPath(kind or 'photo'), hash)
 
     def thumbPath(s, hash):
-        """Returns the thumb path.
+        """The cache file of the tile thumbnail of a photo.
 
         Args:
             hash (str): the sha256 hash of the blob content (64 hex digits)
         Returns:
-            str: the thumb path
+            str: "<storage>/.cache/thumbs-<thumbSize>/<hash>.jpg".
         """
         return "%s/%s.jpg" % (s.thumbsDirPath(), hash)
+
+    def previewPath(s, hash):
+        """The cache file of the viewer preview of a photo.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            str: "<storage>/.cache/previews-<previewSize>/<hash>.jpg".
+        """
+        return "%s/%s.jpg" % (s.previewsDirPath(), hash)
+
+    def previewsDirPath(s):
+        """The directory of the viewer previews of the current size.
+
+        Returns:
+            str: "<storage>/.cache/previews-<previewSize>".
+        """
+        return s.albums.previewsDirPath()
+
+    def placeholderJpeg(s):
+        """The tiny JPEG given for a ?size= request that is not ready yet.
+
+        Returns:
+            bytes: a 16x16 dark JPEG of about 630 bytes (todo5 1.4): the
+                size of a tile answer must never be the original photo.
+        """
+        return base64.b64decode(AlbumsBlobs.PLACEHOLDER_B64)
 
     def posterPath(s, hash):
         """Returns the poster path.
@@ -1812,7 +1872,7 @@ class AlbumsBlobs():
                         continue
                     paths = [s.blobPath(name, kind=kind),
                              s.metaPath(hash, kind), s.thumbPath(hash),
-                             s.posterPath(hash)]
+                             s.previewPath(hash), s.posterPath(hash)]
                     for path in paths:
                         try:
                             if os.path.isfile(path):
@@ -2113,7 +2173,7 @@ class AlbumsBlobs():
             else:
                 name = s.blobNameByHash(hash, kind=kind)
             paths = [s.metaPath(hash, kind), s.thumbPath(hash),
-                     s.posterPath(hash)]
+                     s.previewPath(hash), s.posterPath(hash)]
             if name:
                 paths.insert(0, s.blobPath(name, kind=kind))
             for path in paths:
@@ -2188,7 +2248,7 @@ class AlbumsBlobs():
                     return None
             s.physicalFor(kind).pop(hash, None)
             for extra in (s.metaPath(hash, kind), s.thumbPath(hash),
-                          s.posterPath(hash)):
+                          s.previewPath(hash), s.posterPath(hash)):
                 try:
                     if os.path.isfile(extra):
                         os.remove(extra)
@@ -2197,47 +2257,232 @@ class AlbumsBlobs():
             s.metaCacheClear()
         return dest
 
-    # ----- photo thumbnails and sizes -----
+    # ----- photo thumbnails, previews and sizes -----
+
+    def imageTool(s):
+        """Which tool makes thumbnails on this machine (21.2).
+
+        Returns:
+            str: "pillow" when Pillow is importable, "ffmpeg" when the
+                ffmpeg binary is in PATH, an empty string when neither is
+                available (no thumbnails then: ?size= answers with the
+                placeholder). The answer is remembered: the check runs
+                once per process.
+        """
+        if s._imageTool is None:
+            try:
+                from PIL import Image, ImageOps
+                s._imageTool = 'pillow'
+            except Exception:
+                s._imageTool = 'ffmpeg' if shutil.which('ffmpeg') else ''
+        return s._imageTool
+
+    def imageSettings(s, kind):
+        """The side and the JPEG quality of a thumbnail kind.
+
+        Args:
+            kind (str): "thumb" for a tile or "preview" for the viewer.
+        Returns:
+            tuple: (int side in pixels, int quality).
+        """
+        if kind == 'preview':
+            return s.albums.previewSize(), AlbumsBlobs.PREVIEW_QUALITY
+        return s.albums.thumbSize(), AlbumsBlobs.THUMB_QUALITY
+
+    def imagePath(s, hash, kind):
+        """The cache file of a thumbnail kind.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): "thumb" for a tile or "preview" for the viewer.
+        Returns:
+            str: the path inside .cache/thumbs-<size>/ or previews-<size>/.
+        """
+        if kind == 'preview':
+            return s.previewPath(hash)
+        return s.thumbPath(hash)
 
     def ensureThumb(s, hash):
-        """Ensures the thumb.
+        """Makes the tile thumbnail of a photo when it is missing (21.2).
+
+        The thumbnail is made on the request itself and only once: the
+        file stays in the cache (the directory is named after the size),
+        an existing file is never rebuilt (actualization does not touch
+        thumbnails).
 
         Args:
             hash (str): the sha256 hash of the blob content (64 hex digits)
         Returns:
-            bool: True or False: the answer of the check "ensure thumb"
+            bool: True when the thumbnail file is there after the call,
+                False when it could not be made (no tool, busy, broken
+                file): the caller answers with the placeholder.
         """
-        thumbPath = s.thumbPath(hash)
-        if os.path.isfile(thumbPath):
+        return s.ensureImage(hash, 'thumb')
+
+    def ensurePreview(s, hash):
+        """Makes the viewer preview (1280 px) of a photo (21.2).
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+        Returns:
+            bool: True when the preview file is there after the call.
+        """
+        return s.ensureImage(hash, 'preview')
+
+    def ensureImage(s, hash, kind='thumb'):
+        """Makes a thumbnail of the given kind when it is missing (21.2).
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex digits)
+            kind (str): "thumb" (tile) or "preview" (viewer).
+        Returns:
+            bool: True when the file is in the cache after the call.
+        """
+        path = s.imagePath(hash, kind)
+        if os.path.isfile(path):
             return True
+        tool = s.imageTool()
+        if not tool:
+            return False
         blobPath = s.blobPathByHash(hash, kind='photo')
-        if not blobPath:
+        if not blobPath or not os.path.isfile(blobPath):
+            return False
+        if not s._imageSem.acquire(timeout=AlbumsBlobs.IMAGE_WAIT):
             return False
         try:
-            with open(blobPath, 'rb') as f:
-                body = f.read()
-        except OSError as e:
-            s.log.err("can't read blob %s: %s" % (blobPath, e))
-            return False
+            if os.path.isfile(path):
+                return True
+            size, quality = s.imageSettings(kind)
+            if tool == 'pillow':
+                return s.makeImagePillow(blobPath, path, size, quality)
+            return s.makeImageFfmpeg(blobPath, path, size, quality)
+        finally:
+            s._imageSem.release()
+
+    def makeImagePillow(s, blobPath, outPath, size, quality):
+        """Writes a JPEG thumbnail with Pillow (21.2).
+
+        The JPEG is decoded at the smallest scale that still covers the
+        wanted side (Image.draft), so a 12 Mp photo costs a fraction of a
+        full decode.
+
+        Args:
+            blobPath (str): the full path of the blob file.
+            outPath (str): the cache file to write.
+            size (int): the largest side in pixels.
+            quality (int): the JPEG quality (1..95).
+        Returns:
+            bool: True when the file is written.
+        """
+        tmpName = "%s.tmp.%d_%d" % (outPath, os.getpid(),
+                                    threading.get_ident())
         try:
             from PIL import Image, ImageOps
-        except Exception:
-            return False
-        try:
-            thumbSize = confInt(s.conf.photoalbum, 'thumbSize', 480)
-            img = Image.open(io.BytesIO(body))
-            img = ImageOps.exif_transpose(img)
-            if img.mode not in ('RGB', 'L'):
-                img = img.convert('RGB')
-            img.thumbnail((thumbSize, thumbSize))
-            os.makedirs(s.thumbsDirPath(), exist_ok=True)
-            tmpName = "%s.tmp.%d" % (thumbPath, os.getpid())
-            img.save(tmpName, 'JPEG', quality=82)
-            os.replace(tmpName, thumbPath)
+            os.makedirs(os.path.dirname(outPath), exist_ok=True)
+            with Image.open(blobPath) as src:
+                try:
+                    src.draft('RGB', (size, size))
+                except Exception:
+                    pass
+                img = ImageOps.exif_transpose(src)
+                if img.mode not in ('RGB', 'L'):
+                    img = img.convert('RGB')
+                img.thumbnail((size, size))
+                # 21.2: the thumbnail is drawn on a clean canvas: EXIF,
+                # comments and other blocks of the original are not
+                # copied into it (a phone photo carries kilobytes of them
+                # and the cache file must stay small)
+                clean = Image.new(img.mode, img.size)
+                clean.paste(img)
+                clean.save(tmpName, 'JPEG', quality=quality)
+            os.replace(tmpName, outPath)
             return True
         except Exception as e:
-            s.log.info("can't make thumbnail for %s: %s" % (hash, e))
+            try:
+                if os.path.isfile(tmpName):
+                    os.remove(tmpName)
+            except OSError:
+                pass
+            s.log.info("can't make image %s for %s: %s" % (
+                os.path.basename(outPath), os.path.basename(blobPath), e))
             return False
+
+    def makeImageFfmpeg(s, blobPath, outPath, size, quality):
+        """Writes a JPEG thumbnail with ffmpeg (the fallback, 21.2).
+
+        Args:
+            blobPath (str): the full path of the blob file.
+            outPath (str): the cache file to write.
+            size (int): the largest side in pixels.
+            quality (int): the JPEG quality of the project (mapped to
+                the -q:v scale of ffmpeg).
+        Returns:
+            bool: True when the file is written.
+        """
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            return False
+        tmpName = "%s.tmp.%d_%d.jpg" % (outPath, os.getpid(),
+                                        threading.get_ident())
+        qv = '4' if quality >= 80 else '5'
+        scale = ("scale='min(%d,iw)':'min(%d,ih)':"
+                 "force_original_aspect_ratio=decrease" % (size, size))
+        cmd = [ffmpeg, '-v', 'error', '-y', '-i', blobPath, '-vf', scale,
+               '-frames:v', '1', '-q:v', qv, tmpName]
+        try:
+            os.makedirs(os.path.dirname(outPath), exist_ok=True)
+            res = subprocess.run(cmd, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, timeout=30)
+        except Exception as e:
+            s.log.info("ffmpeg failed for %s: %s" % (blobPath, e))
+            return False
+        try:
+            if res.returncode != 0 or not os.path.isfile(tmpName):
+                if os.path.isfile(tmpName):
+                    os.remove(tmpName)
+                return False
+            os.replace(tmpName, outPath)
+            return True
+        except OSError as e:
+            s.log.info("can't store image %s: %s" % (outPath, e))
+            return False
+
+    def prepareThumbs(s, album=None, kind=None):
+        """Warms up thumbnails and previews of one album from the console.
+
+        Not a background task (todo5 1.3): thumbnails are made on request;
+        this helper only does the same work for a whole album in advance
+        (for example before showing it to guests).
+
+        Args:
+            album (Album or str or None): the album or its slug path; None
+                means every album of the storage.
+            kind (str or None): "thumb", "preview" or None for both.
+        Returns:
+            dict: {"thumbs": made thumbs, "previews": made previews,
+                "failed": how many images could not be made}.
+        """
+        if album is None:
+            albums = list(s.albums.albums.values())
+        elif isinstance(album, str):
+            albums = [s.albums.byName(album)]
+        else:
+            albums = [album]
+        kinds = [kind] if kind else ['thumb', 'preview']
+        result = {'thumbs': 0, 'previews': 0, 'failed': 0}
+        for item in albums:
+            for linkName in sorted(item.links.keys()):
+                blobName = item.links.get(linkName) or ''
+                if s.kindOfBlob(blobName) != 'photo':
+                    continue
+                hash = blobName.split('.')[0]
+                for one in kinds:
+                    if s.ensureImage(hash, one):
+                        result['thumbs' if one == 'thumb' else 'previews'] += 1
+                    else:
+                        result['failed'] += 1
+        return result
 
     def imageSizeFromFile(s, path, maxBytes=262144):
         """Returns the image size from file.
