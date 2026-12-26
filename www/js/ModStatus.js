@@ -45,6 +45,7 @@ export class ModStatus extends ModuleBase {
             tpl.assign('sync_section')
         const result = tpl.result()
         setTimeout(() => {
+            this.fillSyncServers()
             this.refresh()
             this.startPolling()
         }, 0)
@@ -55,6 +56,34 @@ export class ModStatus extends ModuleBase {
     syncIsClient() {
         const cfg = this.ui.config || {}
         return cfg['syncRole'] == 'client'
+    }
+
+    // 13.10: the servers this machine may synchronise with
+    // (config.syncServers from /api/setup)
+    syncServers() {
+        const cfg = this.ui.config || {}
+        return cfg['syncServers'] || []
+    }
+
+    // 13.10: fills the drop-down list of the servers of the toolbar
+    fillSyncServers() {
+        const el = $$('status_sync_server')
+        if (!el)
+            return
+        const cfg = this.ui.config || {}
+        const rows = this.syncServers()
+        const def = cfg['syncDefault'] || ''
+        el.innerHTML = ''
+        for (let row of rows) {
+            const opt = document.createElement('option')
+            opt.value = row['name'] || ''
+            opt.textContent = (row['name'] || '') +
+                (row['configured'] ? '' : ' (не настроен)')
+            opt.selected = !!(row['name'] && row['name'] == def)
+            el.appendChild(opt)
+        }
+        if (rows.length < 2)
+            el.style.display = rows.length ? '' : 'none'
     }
 
     // 21.4: the "Status" page polls /api/status every 3 s in quiet
@@ -233,6 +262,9 @@ export class ModStatus extends ModuleBase {
         const uploaded = sprintf('%d файлов (%s)',
             lastSync['uploadedFiles'] || 0,
             formatSize(lastSync['uploadedBytes'] || 0))
+        if (lastSync['server'])
+            tpl.assign('server',
+                       {'server_name': escapeHtml(lastSync['server'])})
         tpl.assign('sync', {
             'state': escapeHtml(this.stateText(lastSync['state'])),
             'started': escapeHtml(fmtDate(lastSync['started'])),
@@ -561,12 +593,12 @@ export class ModStatus extends ModuleBase {
         return tpl.result()
     }
 
-    async runOperation(url) {
+    async runOperation(url, data={}) {
         if (this.state && this.state['busy'])
             return
         this.errorShow('')
         try {
-            await this.ui.requestPost(url, {})
+            await this.ui.requestPost(url, data)
         } catch (err) {
             if (err instanceof Ui.AuthError)
                 throw err
@@ -579,8 +611,11 @@ export class ModStatus extends ModuleBase {
         return this.runOperation('/api/status/actualize')
     }
 
+    // 13.10: synchronisation with the server chosen in the list
     onRunSync() {
-        return this.runOperation('/api/status/sync')
+        const el = $$('status_sync_server')
+        const server = el ? el.value : ''
+        return this.runOperation('/api/status/sync', {'server': server})
     }
 
     onRunRestore() {

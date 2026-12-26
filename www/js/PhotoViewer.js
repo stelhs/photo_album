@@ -1,5 +1,6 @@
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
          syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
+import { tagsHtml } from './Tags.js'
 
 // 21.5: PhotoSwipe (189 KB + 55 KB lightbox) is loaded on demand: the
 // pages without photos (login, status, users) never download it, and a
@@ -58,6 +59,18 @@ function originalSrc(data) {
 }
 
 
+// 21.2: the states of the "Original" button (HD): grey - the preview is
+// shown, blue - the original is loading, green - the original is shown
+export function syncOriginalButton(pswp, slide) {
+    if (!pswp || !pswp.originalButton)
+        return
+    const shown = !!(slide && slide.pswpOriginalShown)
+    const loading = !!(slide && slide.pswpOriginalLoading)
+    pswp.originalButton.classList.toggle('viewer_hd_loading', loading)
+    pswp.originalButton.classList.toggle('viewer_hd_on', shown)
+}
+
+
 // The <img> of the slide the viewer is showing now
 function slideImage(pswp, slide) {
     if (!slide || !slide.holderElement)
@@ -81,20 +94,28 @@ export function showOriginal(pswp, slide=null) {
     if (slide.pswpOriginalLoading || slide.pswpOriginalShown)
         return
     slide.pswpOriginalLoading = true
+    // the button turns blue at the very click: the user sees that the
+    // download of the original has started
+    if (pswp && pswp.originalButton) {
+        pswp.originalButton.classList.remove('viewer_hd_on')
+        pswp.originalButton.classList.add('viewer_hd_loading')
+    }
     const loader = new Image()
     loader.onload = () => {
         slide.pswpOriginalLoading = false
         if (pswp.currSlide !== slide) {
             slide.pswpOriginalShown = false
+            syncOriginalButton(pswp, pswp.currSlide)
             return
         }
         slide.pswpOriginalShown = true
         img.src = url
-        if (pswp.originalButton)
-            pswp.originalButton.classList.add('viewer_hd_on')
+        // the original is fully loaded: the button turns green
+        syncOriginalButton(pswp, slide)
     }
     loader.onerror = () => {
         slide.pswpOriginalLoading = false
+        syncOriginalButton(pswp, pswp.currSlide)
         notify('Не удалось загрузить оригинал фотографии')
     }
     loader.src = url
@@ -108,10 +129,10 @@ export function showPreview(pswp, slide=null) {
         return
     const img = slideImage(pswp, slide)
     slide.pswpOriginalShown = false
+    slide.pswpOriginalLoading = false
     if (img)
         img.src = slide.data.src
-    if (pswp.originalButton)
-        pswp.originalButton.classList.remove('viewer_hd_on')
+    syncOriginalButton(pswp, slide)
 }
 
 
@@ -293,6 +314,13 @@ function slideFileName(data) {
 }
 
 
+// 15.5: the tags of a slide as a list ("#a #b" -> ["a", "b"])
+function slideTags(data) {
+    const text = data && data.pswpTags ? String(data.pswpTags) : ''
+    return text.split(/\s+/).filter(t => t).map(t => t.replace(/^#+/, ''))
+}
+
+
 // The caption under the photo (description from album.json)
 export function registerCaption(lightbox, pswp, provider) {
     pswp.ui.registerElement({
@@ -322,14 +350,29 @@ export function registerCaption(lightbox, pswp, provider) {
                             'caption_meta': escapeHtml(metaLine)})
                     }
                     if (tags) {
+                        // 15.5: a click on a tag opens the search by it
                         tpl.assign('caption_tags', {
-                            'tags': escapeHtml(tags)})
+                            'tags_html': tagsHtml(slideTags(data))})
                     }
                 }
                 el.innerHTML = tpl.result()
                 el.style.display =
                     (caption || tags || metaLine) ? 'block' : 'none'
             }
+            // 15.5: the tags of the caption are links to the search by
+            // that tag: the viewer is closed and the search page opens
+            el.addEventListener('click', (e) => {
+                const link = e.target && e.target.closest ?
+                    e.target.closest('a.tag') : null
+                if (!link)
+                    return
+                e.preventDefault()
+                e.stopPropagation()
+                const href = link.getAttribute('href') || ''
+                try { pswp.close() } catch (err) {}
+                if (href)
+                    window.location.hash = href
+            })
             pswp.on('change', update)
             update()
         }
@@ -394,9 +437,7 @@ export function registerOriginalButton(lightbox, pswp, provider) {
                 const differs = !!(data && url && url != data.src)
                 el.style.display = differs ? '' : 'none'
                 if (el) {
-                    el.classList.toggle(
-                        'viewer_hd_on',
-                        !!(pswp.currSlide && pswp.currSlide.pswpOriginalShown))
+                    syncOriginalButton(pswp, pswp.currSlide)
                     const bytes = data ? Number(data.photoBytes || 0) : 0
                     el.title = bytes ?
                         'Оригинал (' + formatSize(bytes) + ')' :

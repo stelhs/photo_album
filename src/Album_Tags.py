@@ -28,8 +28,28 @@ class AlbumTags(list):
         return ', '.join(list(s)) or 'tags'
 
     @staticmethod
+    def key(tag):
+        """The comparison key of a tag (15.5).
+
+        Tags are case-insensitive and "ё" is the same letter as "е", so
+        "Лето", "лето" and "ЛЕТО " are one and the same tag: the key is
+        what they are compared by.
+
+        Args:
+            tag (str): the tag as the user wrote it.
+        Returns:
+            str: the tag in lower case with "ё" as "е" and single spaces.
+        """
+        text = str(tag or '').strip().lower().replace('ё', 'е')
+        return ' '.join(text.split())
+
+    @staticmethod
     def normalize(items):
         """Brings any tag value to the storage form.
+
+        The comparison is case-insensitive (AlbumTags.key): a tag that
+        is already there in another spelling is not added twice, the
+        first spelling is kept.
 
         Args:
             items (list, str or None): a string ("a, b c") or a list.
@@ -41,21 +61,31 @@ class AlbumTags(list):
         if isinstance(items, str):
             items = items.replace(',', ' ').split()
         result = []
+        seen = set()
         for item in items:
-            tag = str(item).strip()
-            if tag and tag not in result:
-                result.append(tag)
+            tag = ' '.join(str(item).strip().split())
+            key = AlbumTags.key(tag)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            result.append(tag)
         return result
 
     def contains(s, tag):
-        """Checks whether the tag is in the list.
+        """Checks whether the tag is in the list (case-insensitive).
 
         Args:
             tag (str): the tag to look for.
         Returns:
             bool: True when it is present.
         """
-        return str(tag).strip() in s
+        key = AlbumTags.key(tag)
+        if not key:
+            return False
+        for item in s:
+            if AlbumTags.key(item) == key:
+                return True
+        return False
 
     def toList(s):
         """Returns the tags as a plain list (for JSON and the API).
@@ -73,8 +103,8 @@ class AlbumTags(list):
         Returns:
             AlbumTags: the same object, for chaining.
         """
-        tag = str(tag).strip()
-        if tag and tag not in s:
+        tag = ' '.join(str(tag).strip().split())
+        if tag and not s.contains(tag):
             s.append(tag)
         return s
 

@@ -282,6 +282,40 @@ textarea {
     border-radius: 10px;
     background-color: #3c5872;
     color: #cfe6f7;
+    text-decoration: none;
+}
+/* 15.5: a tag is a link to the search by that tag */
+a.tag:hover {
+    background-color: #4a6c8c;
+    color: #ffffff;
+}
+/* 15.5: the existing tags under a tag field (the choice and the
+   autocompletion of TagsSuggest) */
+.tags_hint {
+    margin-top: 4px;
+    line-height: 1.9;
+}
+.tags_hint .tag {
+    cursor: pointer;
+}
+.tags_hint .tag_on {
+    background-color: #7ddc9a;
+    color: #0d2a17;
+}
+.tags_hint_title {
+    font-size: 12px;
+    color: #9fb6c9;
+}
+/* 13.10: the server list and the "Synchronize" button of the status
+   page */
+.sync_box {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.sync_box select {
+    width: auto;
+    min-width: 140px;
 }
 
 .empty_note {
@@ -312,10 +346,21 @@ textarea {
     line-height: 1;
 }
 
-.viewer_hd_on {
+/* 21.2: the three states of the "Original" button: grey - the preview
+   is shown, blue - the original is loading, green - it is loaded */
+.viewer_hd_loading {
     background-color: #9fd3ff;
     border-color: #9fd3ff;
+}
+.viewer_hd_loading .viewer_hd {
     color: #10202c;
+}
+.viewer_hd_on {
+    background-color: #7ddc9a;
+    border-color: #7ddc9a;
+}
+.viewer_hd_on .viewer_hd {
+    color: #0d2a17;
 }
 
 .load_more {

@@ -2,7 +2,7 @@
      A video tile in the folder edit mode (ModFolder, 9.2.2):
      select, delete, metadata and an info line (duration, size,
      frame size) when they are known.
-     Marks: name, hash, description, tags_text, meta_text.
+     Marks: name, hash, description, tags_text, tags_html, meta_text.
      Blocks:
        poster_img         - the video poster (when present)
        poster_placeholder - a stub with the play icon
@@ -32,6 +32,6 @@
     <!-- END BLOCK: description -->
     <!-- Video tags (when set) -->
     <!-- START BLOCK: tags -->
-        <div class="photo_tags">{tags_text}</div>
+        <div class="photo_tags">{tags_html}</div>
     <!-- END BLOCK: tags -->
 </div>

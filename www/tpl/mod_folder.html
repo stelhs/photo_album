@@ -141,7 +141,7 @@
         <!-- START BLOCK: tags -->
             <div class="tags">
                 <!-- START BLOCK: tag -->
-                    <span class="tag">{title}</span>
+                    <a class="tag" href="{link}">{title}</a>
                 <!-- END BLOCK: tag -->
             </div>
         <!-- END BLOCK: tags -->
@@ -226,6 +226,7 @@
                 <label>Теги (через запятую или пробел)</label>
                 <input type="text" class="input_text" id="edit_folder_tags"
                        value="{tags_text}">
+                <div class="tags_hint" id="edit_folder_tags_hint"></div>
             </div>
             <!-- Privacy select (administrator only) -->
             <!-- START BLOCK: privacy_field -->
@@ -301,6 +302,7 @@
                 <label>Теги (через запятую или пробел)</label>
                 <input type="text" class="input_text" id="photo_meta_tags"
                        value="{tags_text}">
+                <div class="tags_hint" id="photo_meta_tags_hint"></div>
             </div>
             <!-- Privacy select (administrator only) -->
             <!-- START BLOCK: photo_privacy_field -->

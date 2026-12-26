@@ -1,30 +1,44 @@
+import hmac
 import json
 import os
+import secrets
 
-from Task import Task
 from common import now
 
 
 class ExternalChanges():
     # 13.9: storage changes made from the outside (rsync from a client,
-    # files copied into albums/). A client puts an actualize request
-    # file into .cache after sending its files; the server checks it every
-    # INTERVAL milliseconds and starts "Actualize".
-    """The watcher of the changes made outside the program (13.9).
+    # files copied into albums/). There is NO timer: the checks run at
+    # the HTTP requests of the site and by the explicit POST request of
+    # the sync client, so a manual copy is never touched in the middle
+    # of the work.
+    """The gate of the storage changes made outside the program (13.9).
 
-    A periodic task: every couple of seconds it looks for the
-    .cache/actualize.request file (put there by a client after a
-    synchronisation) and starts the actualization when no other task
-    is running, so files copied into albums/ appear by themselves.
-    The same check reads the lock file of a running client
-    synchronization (.cache/sync.lock): while it is fresh the site is
-    closed, and it opens by itself when the file is gone or its moment
-    has passed (17.10).
+    The files that come from outside (a client synchronization, a
+    manual copy into albums/) are picked up only when somebody asks
+    for it - there is no periodic task that scans or actualizes the
+    storage behind the user's back:
+
+      * ``check()`` runs at every HTTP request of the site (the request
+        guard): it applies the lock file of a running client
+        synchronization (.cache/sync.lock, 17.10) and starts
+        "Actualize" when a client left the actualize request
+        (.cache/actualize.request, 13.9);
+      * ``request()`` is the explicit request of the sync client over
+        HTTP (POST /api/actualize/request with the key of the storage,
+        13.9.2): it does the same at once, so the server pulls the
+        changes in right after the synchronization.
+
+    While the lock is fresh the site is closed, and it opens by itself
+    when the file is gone or its moment has passed (17.10): the
+    watchdog needs no timer either.
     """
     REQUEST_NAME = 'actualize.request'
     # 17.10: the heartbeat of a client synchronization
     LOCK_NAME = 'sync.lock'
-    INTERVAL = 2000
+    # 13.9.2: the key and the address the client asks for actualization
+    KEY_NAME = 'actualize.json'
+    HEADER = 'X-Actualize-Key'
 
     def __init__(s, pa):
         """Creates the object.
@@ -36,17 +50,10 @@ class ExternalChanges():
         s._name = 'externalChanges'
         s.pa = pa
         s.log = pa.log
-        s.task = None
+        s.server = {}
 
     def name(s):
         return s._name
-
-    def taskName(s):
-        """Returns the task name.
-        Returns:
-            str: the task name
-        """
-        return 'external_changes'
 
     def requestPath(s):
         """Returns the request path.
@@ -64,6 +71,19 @@ class ExternalChanges():
         """
         return os.path.join(s.pa.albums.cacheDirPath(),
                             ExternalChanges.LOCK_NAME)
+
+    def keyPath(s):
+        """The path of the file with the key of the storage (13.9.2).
+
+        The file keeps what a sync client needs to ask this server for
+        the actualization over HTTP: the key and the address of the
+        site (the client reads it over its SSH channel).
+
+        Returns:
+            str: "<storage>/.cache/actualize.json".
+        """
+        return os.path.join(s.pa.albums.cacheDirPath(),
+                            ExternalChanges.KEY_NAME)
 
     def readLock(s):
         """Reads the lock file of a client synchronization (17.10).
@@ -111,50 +131,29 @@ class ExternalChanges():
                            title=lock.get('title'), host=lock.get('host'))
         return True
 
-    def start(s):
-        """Starts the object.
-        """
-        if s.task is not None:
-            return
-        old = Task.taskByName('periodic_task_%s' % s.taskName())
-        if old is not None:
-            try:
-                old.remove()
-            except Task.Err:
-                pass
-        s.task = Task.setPeriodic(s.taskName(), ExternalChanges.INTERVAL,
-                                  s.tickSafe)
+    def check(s):
+        """Applies the outside changes at an HTTP request (13.9, 17.10).
 
-    def stop(s):
-        """Stops the object.
-        """
-        if s.task is None:
-            return
-        try:
-            s.task.remove()
-        except Task.Err as e:
-            s.log.err("can't stop %s: %s" % (s.taskName(), e))
-        s.task = None
+        Called by the maintenance guard of the site before the handler
+        runs: reading a missing file costs one stat, and the site gets
+        the lock of a client synchronization at once.
 
-    def tickSafe(s):
-        """Returns the tick safe.
-        """
-        try:
-            s.tick()
-        except Exception as e:
-            s.log.err("external changes check error: %s" % e)
-
-    def tick(s):
-        """Returns the tick.
         Returns:
-            bool: True or False: the answer of the check "tick"
+            bool: True when the actualize task was started.
         """
-        # One check step: the lock of a client synchronization is
-        # applied first (17.10), then, when a request file exists and
-        # no other task is running, the request is removed and
-        # "Actualize" is started. Returns True when the actualize task
-        # was started.
         s.checkSyncLock()
+        return s.processRequest()
+
+    def processRequest(s):
+        """Starts "Actualize" when a client left the request (13.9).
+
+        The request file is removed and the actualization begins when
+        the storage is idle: no task is running and no client holds the
+        site lock.
+
+        Returns:
+            bool: True when the actualize task was started.
+        """
         path = s.requestPath()
         if not os.path.isfile(path):
             return False
@@ -167,6 +166,18 @@ class ExternalChanges():
         except OSError as e:
             s.log.err("can't remove %s: %s" % (path, e))
             return False
+        return s.request()
+
+    def request(s):
+        """Starts "Actualize" for the storage changes from outside.
+
+        Returns:
+            bool: True when the task was started, False when the
+                storage is busy or the task cannot be started.
+        """
+        status = getattr(s.pa, 'status', None)
+        if status is None:
+            return False
         s.log.info("external changes: storage changed from outside, "
                    "starting actualize")
         try:
@@ -176,7 +187,86 @@ class ExternalChanges():
             return False
         return True
 
+    # ----- the key and the address for the sync client (13.9.2) -----
 
+    def key(s):
+        """The key a sync client shows to ask for actualization.
+
+        The key is made once for the storage and kept in
+        .cache/actualize.json: only a machine that may read the storage
+        (the client goes there over SSH) knows it.
+
+        Returns:
+            str: the secret key of the storage.
+        """
+        data = s.readKeyFile()
+        key = str(data.get('key') or '')
+        if key:
+            s.server = data
+            return key
+        key = secrets.token_hex(16)
+        s.server = dict(s.server)
+        s.server['key'] = key
+        s.writeKeyFile()
+        return key
+
+    def readKeyFile(s):
+        """Reads .cache/actualize.json without creating it.
+
+        Returns:
+            dict: the stored key and address, empty when there is none.
+        """
+        try:
+            with open(s.keyPath(), 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def writeKeyFile(s):
+        """Writes .cache/actualize.json.
+
+        The file is readable by its owner only: the key opens the
+        actualization of the storage.
+
+        Returns:
+            None: the method writes the file and returns nothing.
+        """
+        try:
+            os.makedirs(s.pa.albums.cacheDirPath(), exist_ok=True)
+            with open(s.keyPath(), 'w', encoding='utf-8') as f:
+                json.dump(s.server, f)
+            os.chmod(s.keyPath(), 0o600)
+        except OSError as e:
+            s.log.err("can't write %s: %s" % (s.keyPath(), e))
+
+    def setServer(s, port, scheme='http'):
+        """Remembers the address of the site and stores the key file.
+
+        Args:
+            port (int): the port the HTTP server listens on.
+            scheme (str): "http" or "https".
+        Returns:
+            None: the method stores the address and returns nothing.
+        """
+        s.key()
+        s.server['port'] = int(port)
+        s.server['scheme'] = str(scheme or 'http')
+        s.writeKeyFile()
+
+    def checkKey(s, value):
+        """Checks the key a request brought (13.9.2).
+
+        Args:
+            value (str): the value of the X-Actualize-Key header.
+        Returns:
+            bool: True when the key is the key of this storage.
+        """
+        expected = s.key()
+        given = str(value or '')
+        if not expected or not given:
+            return False
+        return hmac.compare_digest(expected, given)
 
     def __repr__(s):
         return "%s:%s" % (type(s).__name__, s.name())

@@ -5,7 +5,11 @@ import select
 import shlex
 import shutil
 import socket
+import ssl
 import subprocess
+import time
+import urllib.error
+import urllib.request
 from Exceptions import *
 from common import *
 from Task import Task
@@ -14,11 +18,13 @@ from ExternalChanges import ExternalChanges
 
 class Sync():
     # 13.7, 13.8: storage synchronisation with rsync over SSH.
-    # The role is set in configs/photoalbum.conf, section "sync":
-    #   "role": "server" (default) - server: nothing to sync with,
-    #           there is no "Synchronize" button;
-    #   "role": "client" - client: takes the storage from the server
-    #           and sends up what the server does not have yet.
+    # The servers are set in configs/sync.conf, section "sync": a map
+    # "name of the server" -> settings (7.2, 13.10):
+    #   "role": "server" (default) - this machine is the server for
+    #           that name: nothing to sync with, no "Synchronize";
+    #   "role": "client" - this machine may synchronise with that
+    #           server: the client takes the storage from it and sends
+    #           up what the server does not have yet.
     # The server is the source of truth: on pull local files get the
     # server content, on push only the files the server has no such
     # file for are sent. Nothing is deleted locally just because the
@@ -35,6 +41,10 @@ class Sync():
     task can be stopped while rsync is silent.
     """
     ROLES = ('server', 'client')
+    # 7.2, 13.10: the keys of an old flat "sync" section (one server at
+    # the top level); a section with them is read as one server named
+    # 'default'
+    FLAT_KEYS = set(['role', 'host', 'storagePath', 'user', 'localPath'])
     # Not synchronised: local derived and service files
     # (video posters live in .cache/posters, 4.7)
     COMMON_EXCLUDES = ['.cache', '.tmp', 'archives', 'audit.log',
@@ -53,41 +63,120 @@ class Sync():
         s.log = pa.log
         s.albums = pa.albums
         s.files = Sync.Files(s)
+        # 17.9: the progress of the running task (the ssh commands of
+        # the sync stop at once when the user presses "Stop")
+        s.progress = None
 
     def name(s):
         return s._name
 
     def syncConf(s):
-        """Synchronizes the conf.
+        """The servers of the "sync" section of the configuration (7.2).
+
+        The section is a map "name of the server" -> settings; an old
+        flat section (the settings of one server at the top level, as
+        it was in photoalbum.conf) is read as one server named
+        'default', so an old configuration keeps working.
+
         Returns:
-            dict: the sync conf
+            dict: the map "name of the server" -> its settings.
         """
         conf = s.conf.photoalbum.get('sync', {})
         if not isinstance(conf, dict):
             conf = {}
-        return conf
+        if Sync.FLAT_KEYS & set(conf.keys()):
+            return {'default': conf}
+        return dict([(str(name), item) for name, item in conf.items()
+                     if isinstance(item, dict)])
 
     def role(s, conf=None):
-        """Returns the role.
+        """The role of this machine for one server of the section.
 
         Args:
-            conf (dict): the "photoalbum" section of the configuration file
+            conf (dict): the settings of one server of the "sync"
+                section; the default server is taken when None
         Returns:
-            str: the role
+            str: "client" when this machine may synchronise with that
+                server, "server" otherwise.
         """
         if conf is None:
-            conf = s.syncConf()
+            conf = s.syncConf().get(s.defaultServer(), {})
         role = str(conf.get('role', 'server') or 'server').strip().lower()
         if role not in Sync.ROLES:
             return 'server'
         return role
 
-    def isClient(s):
-        """Answers whether the object is client.
+    def serverNames(s):
+        """The servers this machine may synchronise with (7.2, 13.10).
+
         Returns:
-            bool: True when the object is client
+            list: the names of the entries of the "sync" section with
+                the client role, in the order of the configuration.
         """
-        return s.role() == 'client'
+        names = []
+        for name, conf in s.syncConf().items():
+            if s.role(conf) == 'client':
+                names.append(name)
+        return names
+
+    def defaultServer(s):
+        """The name of the server the sync goes to by default.
+
+        Returns:
+            str: the first client entry of the "sync" section, '' when
+                this machine has no server to synchronise with.
+        """
+        names = s.serverNames()
+        return names[0] if names else ''
+
+    def resolveServer(s, server=None):
+        """The name of the server of a run or of a request (13.10).
+
+        Args:
+            server (str): the name given by the user or None.
+        Returns:
+            str: the name of the entry of the "sync" section.
+        Raises:
+            SyncError: there is no such server in the configuration.
+        """
+        servers = s.syncConf()
+        if server is None or str(server) == '':
+            name = s.defaultServer()
+            if not name:
+                return ''
+            return name
+        if str(server) not in servers:
+            raise SyncError(
+                "there is no server \"%s\" in the \"sync\" section of "
+                "configs/sync.conf" % server)
+        return str(server)
+
+    def serverConf(s, server=None):
+        """The settings of one server of the "sync" section.
+
+        Args:
+            server (str): the name of the server (the key of the
+                section); the default server is taken when None.
+        Returns:
+            dict: the settings of that server.
+        Raises:
+            SyncError: there is no such server in the configuration.
+        """
+        servers = s.syncConf()
+        name = s.resolveServer(server)
+        conf = servers.get(name)
+        if not isinstance(conf, dict):
+            raise SyncError(
+                "there is no server \"%s\" in the \"sync\" section of "
+                "configs/sync.conf" % name)
+        return conf
+
+    def isClient(s):
+        """Answers whether this machine can synchronise with a server.
+        Returns:
+            bool: True when the "sync" section has a client entry
+        """
+        return bool(s.serverNames())
 
     def boolValue(s, conf, key, default):
         """Returns the bool value.
@@ -217,15 +306,15 @@ class Sync():
             s.remoteCacheDir(conf)
             cmd = [s.rsyncBinary(), '-a', '-e', ' '.join(s.sshArgs(conf)),
                    localFile, remote]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT,
-                                 text=True, errors='replace')
+            code, out = s.runCommand(cmd, timeout=60)
+        except StatusCancelled:
+            raise
         except Exception as e:
             s.log.err("can't put %s on the server: %s" % (relName, e))
             return False
-        if res.returncode != 0:
+        if code != 0:
             s.log.err("can't put %s on the server: %s" % (
-                relName, (res.stdout or '').strip()[-300:]))
+                relName, out.strip()[-300:]))
             return False
         return True
 
@@ -241,14 +330,13 @@ class Sync():
         cmd = s.sshArgs(conf) + [s.remoteAuthority(conf),
                                  'mkdir -p %s' % shlex.quote(path)]
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, text=True,
-                                 errors='replace', timeout=20)
+            code, out = s.runCommand(cmd, timeout=20)
+        except StatusCancelled:
+            raise
         except Exception as e:
             s.log.err("can't create the remote .cache: %s" % e)
             return False
-        return res.returncode == 0
+        return code == 0
 
     def removeRemoteFile(s, conf, relName):
         """Removes one file from the .cache/ of the server storage.
@@ -264,16 +352,15 @@ class Sync():
         cmd = s.sshArgs(conf) + [s.remoteAuthority(conf),
                                  'rm -f %s' % shlex.quote(path)]
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, text=True,
-                                 errors='replace', timeout=20)
+            code, out = s.runCommand(cmd, timeout=20)
+        except StatusCancelled:
+            raise
         except Exception as e:
             s.log.err("can't remove %s on the server: %s" % (relName, e))
             return False
-        if res.returncode != 0:
+        if code != 0:
             s.log.err("can't remove %s on the server: %s" % (
-                relName, (res.stdout or '').strip()[-300:]))
+                relName, out.strip()[-300:]))
             return False
         return True
 
@@ -433,46 +520,79 @@ class Sync():
             missing.append('sync.storagePath')
         if missing:
             raise SyncError(
-                "sync is not configured: set %s in configs/photoalbum.conf"
+                "sync is not configured: set %s in configs/sync.conf"
                 % ', '.join(missing))
         return conf
 
-    def configured(s):
-        """Returns the configured.
+    def configured(s, server=None):
+        """Whether the synchronisation settings are filled in (13.8).
+
+        Args:
+            server (str): the name of the server of the "sync"
+                section; the default server is taken when None, and
+                then the answer is True when at least one client server
+                is configured.
         Returns:
-            bool: True or False: the answer of the check "configured"
+            bool: True when host and storagePath are set.
         """
         try:
-            s.checkConfig()
+            if server is None or str(server) == '':
+                names = s.serverNames()
+                if not names:
+                    return False
+                return any(s.configured(name) for name in names)
+            s.checkConfig(s.serverConf(server))
             return True
         except SyncError:
             return False
 
-    def statePath(s):
-        """Returns the state path.
-        Returns:
-            str: the state path
-        """
-        return os.path.join(s.albums.cacheDirPath(), 'sync.json')
+    def statePath(s, server=None):
+        """The path of the state file of one server (13.8, 13.10).
 
-    def readState(s):
-        """Reads the state.
+        Every server keeps its own manifest: the files the server had
+        at the last sync differ from server to server. An old flat
+        configuration keeps the file .cache/sync.json.
+
+        Args:
+            server (str): the name of the server of the "sync"
+                section; the default server is taken when None.
         Returns:
-            dict: the read state
+            str: the path of the state file of that server.
+        """
+        name = s.resolveServer(server) if server is None or \
+            str(server) == '' else str(server)
+        if name in ('', 'default'):
+            fileName = 'sync.json'
+        else:
+            safe = re.sub(r'[^A-Za-z0-9_.-]', '_', name)
+            fileName = 'sync.%s.json' % safe
+        return os.path.join(s.albums.cacheDirPath(), fileName)
+
+    def readState(s, server=None):
+        """Reads the state of one server.
+
+        Args:
+            server (str): the name of the server; the default server is
+                taken when None.
+        Returns:
+            dict: the stored state (lastSync, files), empty when there
+                is no state file or it is broken.
         """
         try:
-            with open(s.statePath(), 'r', encoding='utf-8') as f:
+            with open(s.statePath(server), 'r', encoding='utf-8') as f:
                 data = json.load(f)
         except Exception:
             return {}
         return data if isinstance(data, dict) else {}
 
-    def writeState(s, lastSync, files=None):
-        """Writes the state.
+    def writeState(s, lastSync, files=None, server=None):
+        """Writes the state of one server.
 
         Args:
             lastSync (int or None): the unix time of the last synchronization
             files (list): the files of the tree
+            server (str): the name of the server; the default server is
+                taken when None.
         """
         # The state keeps the time of the sync and the manifest: every
         # file the server had at that moment. A later run mirrors only
@@ -483,25 +603,63 @@ class Sync():
             data['files'] = files
         try:
             os.makedirs(s.albums.cacheDirPath(), exist_ok=True)
-            with open(s.statePath(), 'w', encoding='utf-8') as f:
+            with open(s.statePath(server), 'w', encoding='utf-8') as f:
                 json.dump(data, f)
         except OSError as e:
             s.log.err("can't write sync state: %s" % e)
 
 
-    def info(s):
-        """Returns the info.
+    def info(s, server=None):
+        """The synchronisation settings for the status page (13.8, 13.10).
+
+        Args:
+            server (str): the name of the server of the "sync"
+                section; the default server is taken when None.
         Returns:
-            dict: the info
+            dict: role ("client" when this machine has at least one
+                server to synchronise with), configured, the list of the
+                servers, the default server name and the settings of the
+                chosen one.
         """
-        conf = s.syncConf()
-        return {'role': s.role(conf),
-                'configured': s.configured(),
+        servers = s.syncConf()
+        rows = [s.serverRow(name, servers[name]) for name in servers]
+        name = s.resolveServer(server) if server is None or \
+            str(server) == '' else str(server)
+        conf = servers.get(name, {})
+        if not isinstance(conf, dict):
+            conf = {}
+        return {'role': 'client' if s.isClient() else 'server',
+                'configured': (s.configured(name) if name
+                               else s.configured()),
+                'servers': rows,
+                'default': s.defaultServer(),
+                'server': name,
                 'host': str(conf.get('host', '') or '').strip(),
                 'user': str(conf.get('user', '') or '').strip(),
+                'port': s.sshPort(conf),
                 'storagePath': str(conf.get('storagePath', '') or '').strip(),
-                'localPath': s.localPath(conf),
+                'localPath': s.localPath(conf) if conf else '',
                 'allowDownloadVideo': s.allowDownloadVideo(conf)}
+
+    def serverRow(s, name, conf):
+        """One row of the list of the servers for the interface.
+
+        Args:
+            name (str): the name of the server (the key of the "sync"
+                section).
+            conf (dict): the settings of that server.
+        Returns:
+            dict: name, role, configured, host, user, port, storagePath.
+        """
+        role = s.role(conf)
+        return {'name': str(name),
+                'role': role,
+                'configured': (s.configured(str(name)) if role == 'client'
+                               else False),
+                'host': str(conf.get('host', '') or '').strip(),
+                'user': str(conf.get('user', '') or '').strip(),
+                'port': s.sshPort(conf),
+                'storagePath': str(conf.get('storagePath', '') or '').strip()}
 
     def excludes(s, conf, push=False):
         """Returns the excludes.
@@ -607,6 +765,100 @@ class Sync():
             args += ['-i', os.path.expanduser(key)]
         return args
 
+    def runCommand(s, cmd, timeout=20, progress=None, errors='replace'):
+        """Runs a short ssh or rsync command and stops it at once (17.9).
+
+        The command is read while it runs, so the "Stop" button of the
+        task cancels it at the same moment: an ssh to a silent host
+        never keeps the task stopping for the whole connect timeout.
+
+        Args:
+            cmd (list): the command and its arguments.
+            timeout (int): how many seconds to wait for the command.
+            progress (StatusProgress): the progress of the running
+                task; the progress of run() is taken when None.
+            errors (str): how the output bytes are decoded.
+        Returns:
+            tuple: (int: the exit code, str: the output); the code is
+                -1 when the command did not finish in time.
+        """
+        if progress is None:
+            progress = s.progress
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL)
+        except OSError as e:
+            raise SyncError("can't run %s: %s" % (cmd[0], e))
+        fd = proc.stdout.fileno()
+        deadline = time.time() + max(1, int(timeout))
+        chunks = []
+        try:
+            while True:
+                ready = select.select([fd], [], [], 0.2)[0]
+                if ready:
+                    chunk = os.read(fd, 8192)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    continue
+                if progress:
+                    progress.checkCancelled()
+                if proc.poll() is not None:
+                    break
+                if time.time() > deadline:
+                    # the command is silent and late: kill it, the
+                    # caller turns -1 into its own timeout message
+                    s.killProcess(proc)
+                    s.drainOutput(fd, chunks)
+                    return -1, b''.join(chunks).decode('utf-8', errors)
+        except StatusCancelled:
+            # 17.9: the user stopped the task - the process is killed
+            # at once, the caller gets StatusCancelled
+            s.killProcess(proc)
+            raise
+        s.drainOutput(fd, chunks)
+        return proc.wait(), b''.join(chunks).decode('utf-8', errors)
+
+    def killProcess(s, proc):
+        """Kills a child process and waits for it (17.9).
+
+        Args:
+            proc (subprocess.Popen): the running child process.
+        Returns:
+            None: the method kills the process and returns nothing.
+        """
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+
+    def drainOutput(s, fd, chunks):
+        """Reads what is left in the pipe of a finished command.
+
+        Args:
+            fd (int): the file descriptor of the output pipe.
+            chunks (list): the output read so far, appended in place.
+        Returns:
+            None: the method reads the rest of the output and returns
+                nothing.
+        """
+        while True:
+            ready = select.select([fd], [], [], 0.1)[0]
+            if not ready:
+                return
+            try:
+                chunk = os.read(fd, 8192)
+            except OSError:
+                return
+            if not chunk:
+                return
+            chunks.append(chunk)
+
     def checkSsh(s, conf):
         """Checks the ssh.
 
@@ -619,20 +871,21 @@ class Sync():
         cmd = s.sshArgs(conf) + ['-o', 'ServerAliveInterval=5',
                                  s.remoteAuthority(conf), 'echo ok']
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, text=True,
-                                 errors='replace', timeout=20)
-        except subprocess.TimeoutExpired:
+            code, text = s.runCommand(cmd, timeout=20)
+        except StatusCancelled:
+            # 17.9: "Stop" kills the ssh at once instead of waiting up
+            # to the whole connect timeout of the silent host
+            raise
+        except OSError as e:
+            raise SyncError("can't run ssh: %s" % e)
+        if code == -1:
             raise SyncError(
                 "SSH connection to %s timed out: the host does not "
                 "answer as an SSH server - check sync.host and "
                 "sync.port (SSH is usually 22, the web port is not "
                 "SSH)" % s.sshAddress(conf))
-        except OSError as e:
-            raise SyncError("can't run ssh: %s" % e)
-        out = (res.stdout or '').strip()
-        if res.returncode != 0 or 'ok' not in out:
+        out = (text or '').strip()
+        if code != 0 or 'ok' not in out:
             hint = s.sshHint(conf, out)
             message = "SSH check to %s failed: %s" % (
                 s.sshAddress(conf), out[-300:])
@@ -703,22 +956,31 @@ class Sync():
                 pass
         return total
 
-    def run(s, progress=None):
-        """Runs the object.
+    def run(s, progress=None, server=None):
+        """Runs the synchronisation with one server (13.7, 13.8, 13.10).
 
         Args:
             progress (StatusProgress): the progress of the running task: it
                                        reports the steps and stops the task on
                                        cancel
+            server (str): the name of the server of the "sync" section;
+                the default server is taken when None
         Returns:
-            dict: the run
+            dict: the counters of the run, its server name, host,
+                storagePath, localPath, duration and allowDownloadVideo
         """
-        conf = s.syncConf()
+        name = s.resolveServer(server)
+        if not name:
+            raise SyncError(
+                "sync is disabled for the server role: set "
+                "\"role\": \"client\" for a server in the \"sync\" "
+                "section of configs/sync.conf")
+        conf = s.serverConf(name)
         if s.role(conf) != 'client':
             raise SyncError(
                 "sync is disabled for the server role: set "
-                "\"role\": \"client\" in the \"sync\" section of "
-                "configs/photoalbum.conf")
+                "\"role\": \"client\" for \"%s\" in the \"sync\" "
+                "section of configs/sync.conf" % name)
         conf = s.checkConfig(conf)
         local = s.localPath(conf)
         os.makedirs(local, exist_ok=True)
@@ -726,25 +988,31 @@ class Sync():
             progress.reset()
             progress.setMessage("Проверка SSH-соединения: %s" % (
                 s.sshAddress(conf)))
-        s.checkSsh(conf)
-        # 17.10: the server closes its site while the files are moved;
-        # the lock is a heartbeat, so a broken client cannot leave the
-        # site closed and the "finish" message opens it at once
-        startedAt = now()
-        lockTask = s.startLock(conf, startedAt)
+        s.progress = progress
         try:
-            result = s.runWork(conf, progress, startedAt)
+            s.checkSsh(conf)
+            # 17.10: the server closes its site while the files are
+            # moved; the lock is a heartbeat, so a broken client cannot
+            # leave the site closed and the "finish" message opens it
+            # at once
+            startedAt = now()
+            lockTask = s.startLock(conf, startedAt)
+            try:
+                result = s.runWork(conf, progress, startedAt, name)
+            finally:
+                s.stopLock(lockTask, conf)
         finally:
-            s.stopLock(lockTask, conf)
+            s.progress = None
         return result
 
-    def runWork(s, conf, progress, startedAt):
+    def runWork(s, conf, progress, startedAt, server=None):
         """The transfers of one synchronization run (inside the lock).
 
         Args:
-            conf (dict): the "sync" section of the configuration file.
+            conf (dict): the settings of the server to synchronise with.
             progress (StatusProgress): the progress of the running task.
             startedAt (int): unix time when the synchronization started.
+            server (str): the name of the server of the "sync" section.
         Returns:
             dict: what was downloaded, uploaded and deleted.
         """
@@ -752,7 +1020,7 @@ class Sync():
         if progress:
             progress.setMessage("Актуализация перед синхронизацией")
         s.albums.actualize(progress)
-        state = s.readState()
+        state = s.readState(server)
         manifest = state.get('files')
         if not isinstance(manifest, dict):
             # an old state file has no manifest: nothing is deleted
@@ -795,18 +1063,21 @@ class Sync():
                 ".cache/sync_trash" % len(plan['gone']))
         deleted = s.files.deleteLocal(conf, plan['gone'])
         s.writeState(now(), s.files.manifest(conf,
-                                             s.excludes(conf, push=False)))
+                                             s.excludes(conf, push=False)),
+                     server=server)
         if push['files']:
-            # 13.9: new files are picked up by the server itself
+            # 13.9.2: the server is asked to actualize its storage by
+            # an explicit request (no timer on the server)
             if progress:
                 progress.setMessage("Уведомление сервера о новых "
                                     "файлах")
-            s.notifyServer(conf)
+            s.notifyServer(conf, progress)
         if progress:
             progress.reset()
             progress.setMessage("Актуализация после синхронизации")
         s.albums.actualize(progress)
         result = {
+            'server': str(server or ''),
             'downloadedFiles': pull['files'],
             'downloadedBytes': pull['bytes'],
             'uploadedFiles': push['files'],
@@ -833,17 +1104,40 @@ class Sync():
                      ', видео с сервера не скачиваются')))
         return result
 
-    def notifyServer(s, conf):
-        """Notifies the server.
+    def notifyServer(s, conf, progress=None):
+        """Asks the server to actualize its storage after a push (13.9).
+
+        The explicit HTTP request of the client (13.9.2): the key and
+        the address of the site live in .cache/actualize.json of the
+        server storage and are read over the SSH channel. When the site
+        cannot be reached (the web port is closed, no address in the
+        storage data) the request file is left in .cache/ and the
+        server starts the actualization at its next HTTP request. A
+        notification error never breaks the synchronisation.
 
         Args:
-            conf (dict): the "photoalbum" section of the configuration file
+            conf (dict): the settings of the server to synchronise with
+            progress (StatusProgress): the progress of the running task
         Returns:
-            bool: True or False: the answer of the check "notify server"
+            bool: True when the server was asked.
         """
-        # 13.9: tell the server that files changed - put a request file
-        # into its .cache/: the server will run "Actualize" itself.
-        # A notification error never breaks the synchronisation.
+        try:
+            if s.actualizeRequest(conf, progress):
+                return True
+        except StatusCancelled:
+            raise
+        except Exception as e:
+            s.log.err("can't ask the server for actualization: %s" % e)
+        return s.putActualizeFile(conf)
+
+    def putActualizeFile(s, conf):
+        """Leaves the actualize request file in the .cache of the server.
+
+        Args:
+            conf (dict): the settings of the server to synchronise with
+        Returns:
+            bool: True when the file is on the server.
+        """
         try:
             localFile = os.path.join(s.albums.cacheDirPath(),
                                      ExternalChanges.REQUEST_NAME)
@@ -857,9 +1151,84 @@ class Sync():
             except OSError:
                 pass
             return ok
+        except StatusCancelled:
+            raise
         except Exception as e:
-            s.log.err("can't notify server about changes: %s" % e)
+            s.log.err("can't leave the actualize request: %s" % e)
             return False
+
+    def remoteFileText(s, conf, relName, progress=None):
+        """Reads a small file of the .cache of the server storage.
+
+        Args:
+            conf (dict): the settings of the server to synchronise with
+            relName (str): the name of the file inside .cache/.
+            progress (StatusProgress): the progress of the running task
+        Returns:
+            str or None: the content of the file, None when it cannot
+                be read.
+        """
+        path = "%s/.cache/%s" % (
+            str(conf.get('storagePath', '')).rstrip('/'), relName)
+        cmd = s.sshArgs(conf) + [s.remoteAuthority(conf),
+                                 'cat %s' % shlex.quote(path)]
+        code, out = s.runCommand(cmd, timeout=15, progress=progress)
+        if code != 0:
+            return None
+        return out
+
+    def actualizeRequest(s, conf, progress=None):
+        """Asks the server to actualize over HTTP (13.9.2).
+
+        The server keeps the key of its storage and the address of its
+        site in .cache/actualize.json; the client reads the file over
+        its SSH channel and sends POST /api/actualize/request with the
+        X-Actualize-Key header.
+
+        Args:
+            conf (dict): the settings of the server to synchronise with
+            progress (StatusProgress): the progress of the running task
+        Returns:
+            bool: True when the server took the request.
+        """
+        text = s.remoteFileText(conf, ExternalChanges.KEY_NAME,
+                                progress=progress)
+        if not text:
+            return False
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return False
+        if not isinstance(data, dict):
+            return False
+        key = str(data.get('key') or '')
+        port = data.get('port')
+        scheme = str(data.get('scheme') or 'http')
+        host = str(conf.get('host', '') or '').strip()
+        if not key or not port or not host:
+            return False
+        url = "%s://%s:%s/api/actualize/request" % (scheme, host, port)
+        request = urllib.request.Request(
+            url, data=b'{}', method='POST',
+            headers={'Content-Type': 'application/json',
+                     'X-Requested-With': 'XMLHttpRequest',
+                     ExternalChanges.HEADER: key})
+        context = None
+        if scheme == 'https':
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+        if progress:
+            progress.checkCancelled()
+        try:
+            with urllib.request.urlopen(request, timeout=10,
+                                        context=context) as resp:
+                resp.read()
+        except Exception as e:
+            s.log.err("can't ask %s for actualization: %s" % (url, e))
+            return False
+        s.log.info("sync: asked %s for actualization" % url)
+        return True
 
     def runPhase(s, label, conf, push=False, progress=None,
                  filesFrom=None):

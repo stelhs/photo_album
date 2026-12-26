@@ -1,14 +1,12 @@
-SOFTWARE ARCHITECTURE: PHOTO ALBUM
+SOFTWARE DESIGN REQUIREMENTS
 =====================================================================
-Основные концепции, архитектура и правила разработки проекта
-"Фотоальбом" (Photo_album).
+Правила разработки проекта "Фотоальбом" (Photo_album).
 
 Этот файл — требования к дизайну кода (памятка разработчику: человеку и
 агенту). Его нужно перечитывать ПЕРЕД ЛЮБОЙ правкой кода: здесь собрано
 то, что нельзя забывать: на чём писать, как разбивать код на классы, что
 запрещено и почему. Требования к функциям — в technical_specifications.txt,
-как объекты взаимодействуют — в project_architecture.txt, обоснование
-редизайна — в architecture_redesign.md.
+как объекты взаимодействуют — в project_architecture.txt
 
 Новое требование владельца (как docstring'и, __repr__, исключения)
 попадает во ВСЕ документы: AGENTS.md, этот файл, project_architecture.txt
@@ -128,9 +126,10 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   ВСЁ, что делается вокруг конкретного альбома, живёт в Album и его
   частях (Album.Folder, Album.Archive, Album.Presenter, Album.Links) —
   см. раздел 20.
-- Value-объект — неизменяемое значение с правилами: BlobHash, BlobName,
+- Value-объект — неизменяемое значение с правилами: Album.Blob.Hash,
+  Album.Blob.Name (части блоба, см. 20.5),
   Tags, PrivacyLevel, GpsPoint, Meta, Options, FolderScope, Session,
-  AlbumsWarning. У него валидация и операции на себе (BlobName.hash(),
+  AlbumsWarning. У него валидация и операции на себе (Album.Blob.Name.hash(),
   Tags.normalize(), PrivacyLevel.isPrivate(), FolderScope.allows(path)).
 - Коллекция — объект, владеющий набором однотипных объектов:
   Albums, AlbumsBlobs (Albums.Blobs), LinkCollection (Album.Links),
@@ -143,7 +142,8 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   ExternalChanges, Ui.
 - Класс без состояния ради группы функций — это не класс, а модуль
   (функции верхнего уровня). Статический метод в классе допустим только
-  как именованная чистая операция при классе-владельце (BlobHash.parse).
+  как именованная чистая операция при классе-владельце
+  (Album.Blob.Hash.parse).
 - Запрещено: классы-"контейнеры" вроде "все методы про блобы в одном
   god-классе"; если метод про блоб — он в Blob/Photo/Video/Blobs, если
   про ссылку — в Link, если про альбом — он в Album (или в его части
@@ -178,6 +178,8 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   Album_Privacy.py -> class AlbumPrivacy -> Album.Privacy;
   Album_Meta.py -> class AlbumMeta -> Album.Meta;
   Album_Blob.py -> class AlbumBlob -> Album.Blob;
+  AlbumBlob_Hash.py -> class AlbumBlobHash -> Album.Blob.Hash;
+  AlbumBlob_Name.py -> class AlbumBlobName -> Album.Blob.Name;
   Album_Photo.py -> class AlbumPhoto -> Album.Photo;
   Album_Video.py -> class AlbumVideo -> Album.Video;
   Albums_Access.py -> class AlbumsAccess -> Albums.Access;
@@ -188,16 +190,40 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   Albums, Album_*.py — части одного альбома Album, Users_User_*.py —
   части пользователя. Если класс про конкретный альбом — он Album_*, а
   не Albums_*.
-- Наследование — основной инструмент расширения, а не копирование кода:
+- Наследование (подклассы) — основной инструмент расширения, а не
+  копирование кода; классы стараемся делать подклассами более главного
+  класса (общего предка), а не отдельными независимыми классами с
+  похожим кодом:
   AlbumPhoto(AlbumBlob) и AlbumVideo(AlbumBlob) расширяют Album.Blob тем,
   что есть только у фото или только у видео; base-класс держит общее
   (name, hash, path, meta, verify, remove, links). Так же в skynet:
   IoPortBase -> IoPortIn, IoPortOut.
-- Класс, нужный только для работы родительского (часть его устройства),
-  — вложенный класс (подкласс по смыслу) внутри родителя, а не отдельный
-  файл-сосед: HttpServer.Response, HttpServer.FileResponse,
-  IoPortBase.EventSubscriber, IoPortBase.Db. Имя снаружи выглядит как
-  Владелец.Часть — это и есть стиль "Владелец.Часть".
+- ЧАСТЬ КЛАССА — ТОЖЕ КЛАСС, И ОНА ЖИВЁТ В СВОЁМ ФАЙЛЕ (требование
+  владельца, 5.x): если класс нужен только для работы родительского
+  (часть его устройства, подкласс по смыслу), он НЕ пишется вторым
+  `class` в файле родителя. Такой класс получает свой файл
+  Владелец_Часть.py (см. правило имён выше), а внизу файла владельца
+  прикрепляется тонким присваиванием:
+      # AlbumBlob_Hash.py -> class AlbumBlobHash -> Album.Blob.Hash
+      # AlbumBlob_Name.py -> class AlbumBlobName -> Album.Blob.Name
+      # в конце Album_Blob.py
+      from AlbumBlob_Hash import AlbumBlobHash
+      from AlbumBlob_Name import AlbumBlobName
+      AlbumBlob.Hash = AlbumBlobHash
+      AlbumBlob.Name = AlbumBlobName
+  Поэтому в файле класса допустим ровно ОДИН `class` (исключение —
+  Exceptions.py), вложенных `class` внутри других классов в src/ нет:
+  это проверяет тест «every class of src/ lives in its own file»
+  (tests/storage_test.py). В библиотеках lib/ вложенные классы
+  остались со времён их написания (HttpServer.Connection,
+  HttpServer.ReqHandler, Storage.Key, Storage.Error): это
+  проверенный временем код библиотек, его не переписываем, а новый
+  код проекта так не пишется.
+- Части одного владельца не зависят друг от друга циклически: если
+  часть A нужна части B и наоборот (AlbumBlobHash.blobName ->
+  AlbumBlobName и AlbumBlobName.hash -> AlbumBlobHash), модуль,
+  который зависит только от значения, импортируется сверху, а
+  обратный импорт делается внутри метода с комментарием.
 - Прикрепление имени класса-владельца: внизу модуля владельца — тонкие
   присваивания (Album.Folder = AlbumFolder, Albums.Summary = AlbumsSummary,
   Album.Links = AlbumLinks, Album.Photo = AlbumPhoto), чтобы не было
@@ -213,8 +239,8 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
 хранилище), параметры HTTP-запроса и внутренние временные структуры
 одной функции. В домене — объекты.
 
-  hash строкой           -> BlobHash (валидация, .blobName(ext))
-  "<hash>.<ext>"         -> BlobName (.hash(), .ext(), .parse())
+  hash строкой           -> Album.Blob.Hash (валидация, .blobName(ext))
+  "<hash>.<ext>"         -> Album.Blob.Name (.hash(), .ext(), .parse())
   tags: list[str]        -> Tags (normalize, contains, add)
   privacy: str           -> PrivacyLevel (isPublic/isPrivate/isSuperPrivate)
   gps: dict              -> GpsPoint (isValid, lat/lon/alt)
@@ -230,7 +256,7 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   сессия                 -> Session (code, expired, isExpired(now))
   предупреждение         -> AlbumsWarning (str + path)
 
-Совместимость: value-объекты — наследники str/dict/list (BlobHash(str),
+Совместимость: value-объекты — наследники str/dict/list (Album.Blob.Hash(str),
 Meta(dict), Tags(list), LinkCollection(dict), Options(dict)), поэтому
 старый код и тесты, которые работают со строкой/словарём, продолжают
 работать; это осознанный компромисс на время переезда. Новый код обязан
@@ -391,7 +417,8 @@ CSS: www/css/ui.css, классы по смыслу блока, коммента
   понимает место класса без чтения кода.
 - У КАЖДОГО метода — docstring: Args (имя (тип): смысл) и Returns
   (тип: смысл); исключения — Raises, если метод их бросает. Типы пишем
-  словами Python: str, int, float, bool, list, dict, None, BlobHash,
+  словами Python: str, int, float, bool, list, dict, None,
+  Album.Blob.Hash,
   Meta, Album, Link, ... ("str or None" — допустимо).
 - НИКАКИХ СКРАЩЕНИЙ И ЗАГЛУШЕК вместо объяснения (требование владельца):
   строка "pa (any): the pa." или "conn (any): the conn." недопустима —
@@ -457,14 +484,14 @@ status.json, stats.json, audit.log (JSON Lines) — часть контракт�
 15.1. ИСКЛЮЧЕНИЯ ВМЕСТО None, И __repr__ У КАЖДОГО КЛАССА:
 - метод возвращает данные или бросает исключение; возврат None «на
   ошибку» — плохой тон. Для необязательного поиска — явное имя find*
-  (LinkCollection.find, BlobHash.parse), для обязательного — link(),
+  (Album.Links.find, Album.Blob.Hash.parse), для обязательного — link(),
   byHash(), require(), fromString(), которые бросают LinkNotFound,
   BlobNotFound, MetaFieldError, BlobHashError, BlobNameError;
 - новые ошибки — классы в src/Exceptions.py (наследники AppError или
   CodedError с errCode); текст на английском, поведение кодов — контракт
   API (technical_specifications.txt, 23.x);
 - у каждого класса — __repr__ в стиле "ИмяКласса:краткая суть"
-  (например, "Albums:12 folders", "BlobName:<hash>.jpg",
+  (например, "Albums:12 folders", "AlbumBlobName:<hash>.jpg",
   "Link(a.jpg -> <hash>.jpg)"); __repr__ помогает в логах и отладке.
 
 15.2. JAVASCRIPT: та же объектная модель, но без ущерба для работы:
@@ -542,8 +569,8 @@ src/
                            метаданные, квоты, целостность; byName/byHash/all
   Albums_Blobs_Exif.py     EXIF-парсер
   Albums_Blobs_VideoMeta.py видео-парсер (MP4/MKV/AVI)
-  BlobHash.py, BlobName.py, GpsPoint.py
-                           value-объекты блобов
+  GpsPoint.py              GpsPoint: координаты (value-объект);
+                           Album.Blob.Hash и Album.Blob.Name — в Album_Blob.py
   Users.py, Users_User.py  коллекция пользователей и сущность
   Users_User_Scope.py      UsersUser.Scope: доступные пользователю альбомы
   Options.py, Session.py   value-объекты пользователей
@@ -819,6 +846,16 @@ photoalbum.py` — это и есть консоль с объектом `pa` в
   Link(albums, albumAbs, ...)); Album.Links(album) — это album.links.
   Albums._createSymlink(album, ...) / _replaceSymlink(album, ...) —
   тонкие обёртки, альбом берётся из карты или через Albums.albumAtAbs().
+- Хэш и имя блоба — части самого блоба: Album.Blob.Hash (класс
+  AlbumBlobHash) и Album.Blob.Name (класс AlbumBlobName) живут в
+  src/Album_Blob.py и прикреплены к AlbumBlob; отдельных файлов
+  BlobHash.py и BlobName.py нет. У инстанса блоба они берутся методами
+  blob.hash()/blob.blobName()/blob.ext(), правила — статическими методами
+  Album.Blob.Hash.parse/fromString/isValid и Album.Blob.Name.parse/
+  fromString/fromHash: контекст в чужой класс не передаётся.
+- Вывод программы в stdout (шаги старта `photoalbum: ...`, баннер консоли,
+  таблица album.show(), служебные сообщения) — на английском языке;
+  тексты веб-интерфейса и сообщения задач в «Статусе» — на русском.
 - Доступные пользователю альбомы — часть пользователя:
   UsersUser.Scope (src/Users_User_Scope.py, UsersUserScope), а не
   отдельный корневой FolderScope.

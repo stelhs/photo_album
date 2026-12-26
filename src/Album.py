@@ -1225,16 +1225,16 @@ class Album():
             str: the text that was printed.
         """
         row = s.presenter().albumBrief()
-        lines = ['%s  [%s]  папок: %d, фото: %d, видео: %d' % (
+        lines = ['%s  [%s]  folders: %d, photos: %d, videos: %d' % (
             row['name'], row['path'] or '/', row['childCount'],
             row['photoCount'], row['videoCount'])]
         if row['description']:
-            lines.append('  описание: %s' % row['description'])
+            lines.append('  description: %s' % row['description'])
         if row['tags']:
-            lines.append('  теги: %s' % ', '.join(row['tags']))
+            lines.append('  tags: %s' % ', '.join(row['tags']))
         if row['privacy'] != 'public':
-            lines.append('  приватность: %s' % row['privacy'])
-        rows = [('имя', 'вид', 'размер', 'хэш', 'теги')]
+            lines.append('  privacy: %s' % row['privacy'])
+        rows = [('name', 'kind', 'size', 'hash', 'tags')]
         for link in s.links.links():
             blob = link.blob()
             meta = blob.meta()

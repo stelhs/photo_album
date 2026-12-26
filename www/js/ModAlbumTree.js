@@ -5,6 +5,7 @@ import { bindVideoTiles, videoItemsFromRows, videoTileHtml }
     from './PhotoViewer_Video.js'
 import { ArchiveBox, assignArchiveButtons, buildingArchive }
     from './Archives_UI.js'
+import { tagsHtml, tagLink } from './Tags.js'
 
 
 /**
@@ -173,7 +174,8 @@ export class ModAlbumTree extends ModuleBase {
         if (tags.length) {
             tpl.assign('tags')
             for (let tag of tags)
-                tpl.assign('tag', {'title': escapeHtml(tag)})
+                tpl.assign('tag', {'title': escapeHtml(tag),
+                                   'link': escapeHtml(tagLink(tag))})
         }
         return tpl.result()
     }
@@ -193,6 +195,7 @@ export class ModAlbumTree extends ModuleBase {
             'origName': escapeHtml(photo['origName'] || ''),
             'description': escapeHtml(desc),
             'tags_text': escapeHtml(tagsText),
+            'tags_html': tagsHtml(photo['tags'] || []),
             'meta': photo['hasMeta'] ? '1' : '',
             'date': escapeHtml(photo['dateTaken'] || ''),
             'camera': escapeHtml(photo['cameraModel'] ||
@@ -201,7 +204,8 @@ export class ModAlbumTree extends ModuleBase {
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText) {
             tpl.assign('tags',
-                       {'tags_text': escapeHtml(tagsText)})
+                       {'tags_text': escapeHtml(tagsText),
+                        'tags_html': tagsHtml(photo['tags'] || [])})
         }
         return tpl.result()
     }

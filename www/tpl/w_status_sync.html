@@ -3,6 +3,7 @@
      Blocks:
        sync_empty - no synchronisation has run yet
        sync       - the last synchronisation; subblocks:
+         server   - the server of sync.conf the run was with
          finished - finish time
          message  - message
          error    - error
@@ -16,6 +17,9 @@
 
 <!-- Last synchronisation -->
 <!-- START BLOCK: sync -->
+    <!-- START BLOCK: server -->
+        <div class="status_line">Сервер: {server_name}</div>
+    <!-- END BLOCK: server -->
     <div class="status_line">Состояние: {state}</div>
     <div class="status_line">Начало: {started}<!-- START BLOCK: finished -->
              &middot; Завершение: {finished}

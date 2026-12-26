@@ -911,6 +911,46 @@ st, out = admin.json('GET', '/api/search?q=')
 ck.check('empty search returns visible objects',
          st == 200 and out.get('total', 0) >= 1, out)
 
+# 15.5: the existing tags and the search by a tag
+st, out = admin.json('POST', '/api/photo/update',
+                     {'hash': uploads['video'], 'tags': 'Ночь, sky-video'})
+ck.check('photo tags are saved', st == 200, (st, out))
+st, out = admin.json('GET', '/api/tags')
+tagRows = (out or {}).get('tags') or []
+tagNames = [r.get('name') for r in tagRows]
+ck.check('GET /api/tags lists the existing tags with counts',
+         st == 200 and 'sky-video' in tagNames and
+         'Ночь' in tagNames and
+         all(isinstance(r.get('count'), int) and r.get('count') >= 1
+             for r in tagRows) and
+         tagNames == sorted(tagNames, key=lambda t: t.lower()),
+         (st, tagRows))
+st, out = admin.json('GET', '/api/search?tag=' + quote('ночь'))
+ck.check('GET /api/search?tag= finds the objects with that tag '
+         '(case-insensitive)',
+         st == 200 and any(r.get('hash') == uploads['video']
+                           for r in out.get('videos', [])) and
+         out.get('tag') == 'ночь', (st, out))
+st, out = admin.json('GET', '/api/search?q=' + quote('#НОЧЬ'))
+ck.check('a query "#tag" of the search box is a tag search',
+         st == 200 and out.get('tag') == 'НОЧЬ' and
+         any(r.get('hash') == uploads['video']
+             for r in out.get('videos', [])), (st, out))
+st, out = admin.json('GET', '/api/tags')
+beforeTags = len((out or {}).get('tags') or [])
+st, out = admin.json('POST', '/api/photo/update',
+                     {'hash': uploads['video'],
+                      'tags': 'ночь, НОЧЬ, Sky-Video'})
+ck.check('the same tag in another case is not added twice',
+         st == 200 and out.get('photo', {}).get('tags') ==
+         ['ночь', 'Sky-Video'], (st, out))
+st, out = admin.json('GET', '/api/tags')
+ck.check('a differently cased tag does not make a new row',
+         st == 200 and len((out or {}).get('tags') or []) == beforeTags,
+         (beforeTags, out))
+st, out = admin.json('POST', '/api/photo/update',
+                     {'hash': uploads['video'], 'tags': 'sky-video'})
+
 # ===== public share =====
 
 ck.section('public share')
@@ -1140,6 +1180,82 @@ st, out = admin.json('POST', '/api/status/sync')
 ck.check('sync is disabled on the server role',
          out.get('status') == 'error' and
          out.get('errCode') == 'syncDisabled', (st, out))
+
+# 13.10: several servers of sync.conf: the list comes with /api/setup,
+# the request names the server to synchronise with
+st, out = admin.json('GET', '/api/setup?v=current')
+ck.check('setup carries the list of the sync servers',
+         st == 200 and isinstance(
+             ((out or {}).get('config') or {}).get('syncServers'), list) and
+         ((out or {}).get('config') or {}).get('syncRole') == 'server',
+         ((out or {}).get('config') or {}).get('syncServers'))
+savedSyncConf = pa.conf.photoalbum.get('sync')
+pa.conf.photoalbum['sync'] = {
+    'sr90_local': {'role': 'client', 'host': '127.0.0.1', 'user': 'u',
+                   'port': '22', 'storagePath': '/storage/photo_album',
+                   'localPath': '', 'sshKey': '',
+                   'allowDownloadVideo': False, 'lockTimeout': 60,
+                   'lockInterval': 20, 'excludes': []},
+    'sr90': {'role': 'client', 'host': '192.168.0.3', 'user': 'u',
+             'port': '22', 'storagePath': '', 'localPath': '',
+             'sshKey': '', 'allowDownloadVideo': False,
+             'lockTimeout': 60, 'lockInterval': 20, 'excludes': []}}
+st, out = admin.json('GET', '/api/setup?v=current')
+cfgServers = ((out or {}).get('config') or {}).get('syncServers') or []
+ck.check('a client config lists its servers in the setup',
+         st == 200 and
+         (out.get('config') or {}).get('syncRole') == 'client' and
+         [r.get('name') for r in cfgServers] == ['sr90_local', 'sr90'] and
+         cfgServers[0].get('configured') is True and
+         cfgServers[1].get('configured') is False and
+         (out.get('config') or {}).get('syncDefault') == 'sr90_local',
+         cfgServers)
+st, out = admin.json('POST', '/api/status/sync', {'server': 'nope'})
+ck.check('sync with an unknown server name is rejected',
+         out.get('status') == 'error' and
+         out.get('errCode') in ('syncNotConfigured', 'syncDisabled') and
+         'nope' in str(out.get('reason') or ''), (st, out))
+st, out = admin.json('POST', '/api/status/sync', {'server': 'sr90'})
+ck.check('sync with an unconfigured server is refused',
+         out.get('status') == 'error' and
+         out.get('errCode') == 'syncNotConfigured', (st, out))
+pa.conf.photoalbum['sync'] = savedSyncConf
+st, out = admin.json('POST', '/api/status/sync', {'server': 'nope'})
+ck.check('sync on the server role reports the disabled sync',
+         out.get('errCode') == 'syncDisabled', (st, out))
+
+# 13.9: the sync client asks for the actualization over HTTP
+st, out = admin.json('POST', '/api/actualize/request', {})
+ck.check('the actualize request needs the key of the storage',
+         st == 403 and out.get('errCode') == 'accessDenied', (st, out))
+st, out = admin.json('POST', '/api/actualize/request', {},
+                     headers={'X-Actualize-Key': 'wrong-key'})
+ck.check('a wrong actualize key is rejected',
+         st == 403 and out.get('errCode') == 'accessDenied', (st, out))
+from ExternalChanges import ExternalChanges
+keyFile = pa.externalChanges.keyPath()
+keyData = read_json(keyFile)
+ck.check('the storage keeps the actualize key and the site address',
+         os.path.isfile(keyFile) and len(keyData.get('key') or '') == 32
+         and keyData.get('port') == PORT and
+         keyData.get('scheme') in ('http', 'https') and
+         (os.stat(keyFile).st_mode & 0o077) == 0, keyData)
+keyClient = Client(PORT)
+st, out = keyClient.json('POST', '/api/actualize/request', {},
+                         headers={'X-Actualize-Key': keyData['key']})
+ck.check('the right key starts the actualization',
+         st == 200 and (out.get('task') or {}).get('name') == 'actualize',
+         (st, out))
+wait_idle(admin, 60)
+# 13.9: the request file is taken at the next HTTP request, no timer
+reqFile = pa.externalChanges.requestPath()
+with open(reqFile, 'w', encoding='utf-8') as f:
+    f.write('1')
+st, out = anon.json('GET', '/api/task')
+ck.check('an HTTP request picks up the actualize request file',
+         st == 200 and not os.path.isfile(reqFile) and
+         out.get('maintenance') is True, (st, out, os.path.isfile(reqFile)))
+wait_idle(admin, 60)
 st, out = alice.json('POST', '/api/status/sync')
 ck.check('non-admin cannot start sync', st == 403, (st, out))
 # restore a deliberately removed link from tree.json

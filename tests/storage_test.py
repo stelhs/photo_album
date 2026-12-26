@@ -1406,10 +1406,10 @@ ck.check('activeBuilding has no archives when nothing is being built',
 # ===== 27.x: value objects, blob entities, links, exceptions =====
 
 ck.section('value objects and entities')
-from BlobHash import BlobHash
-from BlobName import BlobName
 from GpsPoint import GpsPoint
 from Album import Album
+from AlbumBlob_Hash import AlbumBlobHash
+from AlbumBlob_Name import AlbumBlobName
 from Options import Options
 from Users_User import UsersUser
 from Session import Session
@@ -1424,6 +1424,9 @@ Blob = Album.Blob
 Photo = Album.Photo
 Video = Album.Video
 FolderScope = UsersUser.Scope
+# 27.x: the hash and the name of a blob are parts of the blob itself
+BlobHash = Album.Blob.Hash
+BlobName = Album.Blob.Name
 
 goodHash = 'a' * 64
 ck.check('BlobHash parses, validates and builds a blob name',
@@ -1768,10 +1771,17 @@ ck.check('pa.integrity checks the blobs',
          isinstance(pa.integrity(), dict))
 steps = []
 paSteps = Application(startUi=False, progress=steps.append)
-ck.check('Application reports its start-up steps',
-         len(steps) >= 5 and any('хранилище' in row for row in steps)
-         and any('альбомов' in row for row in steps) and
-         steps[-1] == 'готово', steps)
+ck.check('Application reports its start-up steps in English',
+         len(steps) >= 5 and any('storage' in row for row in steps)
+         and any('albums' in row for row in steps) and
+         any('loading the users' in row for row in steps) and
+         steps[0] == 'starting the photo album' and
+         steps[-1] == 'ready' and
+         not re.search('[а-яА-ЯёЁ]', ' '.join(steps)), steps)
+ck.check('the console table of album.show is in English',
+         'folders:' in showText and 'name' in showText and
+         'kind' in showText and 'size' in showText,
+         showText.split('\n')[:4])
 paSteps.destroy()
 appPath = appAlbum.path()
 appAlbum.delete()
@@ -2055,6 +2065,16 @@ ck.check('Album owns the parts of its media and its values',
          Album.Video.__name__ == 'AlbumVideo',
          [Album.Link, Album.Links, Album.Tags, Album.Privacy, Album.Meta,
           Album.Blob, Album.Photo, Album.Video])
+ck.check('the hash and the name are parts of the blob itself',
+         Album.Blob.Hash is AlbumBlobHash and
+         Album.Blob.Name is AlbumBlobName and
+         AlbumBlobHash.__module__ == 'AlbumBlob_Hash' and
+         AlbumBlobName.__module__ == 'AlbumBlob_Name' and
+         Album.Blob.Hash('a' * 64).blobName('jpg') ==
+         '%s.jpg' % ('a' * 64) and
+         Album.Blob.Name('%s.PNG' % ('b' * 64)).hash() == 'b' * 64 and
+         Album.Blob.Name('%s.PNG' % ('b' * 64)).ext() == 'png',
+         (Album.Blob.Hash, Album.Blob.Name))
 ck.check('Album.Photo and Album.Video keep the media values',
          issubclass(Album.Photo, Album.Blob) and
          issubclass(Album.Video, Album.Blob) and
@@ -2064,12 +2084,33 @@ ck.check('Album.Photo and Album.Video keep the media values',
          Album.Video.Meta is Album.Meta and
          Album.Photo.Privacy is Album.Privacy and
          Album.Video.Privacy is Album.Privacy)
+# 5.x: every class lives in its own file: the parts of a class are
+# separate Владелец_Часть.py modules, not a second class in one file
+srcDir = os.path.join(HERE, '..', 'src')
+multiClasses = []
+nestedClasses = []
+for modName in sorted(os.listdir(srcDir)):
+    if not modName.endswith('.py') or modName == 'Exceptions.py' or \
+            modName == '__init__.py':
+        continue
+    with open(os.path.join(srcDir, modName), 'r', encoding='utf-8') as f:
+        text = f.read()
+    top = re.findall(r'^class\s+(\w+)', text, re.M)
+    nested = re.findall(r'^[ \t]+class\s+(\w+)', text, re.M)
+    if len(top) > 1:
+        multiClasses.append((modName, top))
+    if nested:
+        nestedClasses.append((modName, nested))
+ck.check('every class of src/ lives in its own file',
+         not multiClasses and not nestedClasses,
+         (multiClasses, nestedClasses))
 ck.check('the old standalone modules are gone',
          not any(os.path.isfile(os.path.join(HERE, '..', 'src', name))
                  for name in ('Link.py', 'LinkCollection.py', 'Tags.py',
                               'PrivacyLevel.py', 'Meta.py', 'Blob.py',
                               'Photo.py', 'Video.py', 'FolderScope.py',
-                              'PhotoAlbum.py')))
+                              'PhotoAlbum.py', 'BlobHash.py',
+                              'BlobName.py')))
 partAlbum = albums.createAlbum('', 'Части альбома', tags='тег1, тег1 тег2',
                                createdBy=1)
 partUpload = albums.uploadPhoto(partAlbum.path(), 'part.png', PNG + b'part',
@@ -2216,6 +2257,117 @@ ck.check('a change wakes the long-poll at once (the sync lock)',
 pa.status.clearSyncLock()
 ck.check('the wait is cut to TASK_WAIT_MAX',
          pa.status.TASK_WAIT_MAX == 25 and pa.status.TASK_WAITERS >= 8)
+
+# ===== 15.5: tags are case-insensitive, the tag index and search =====
+
+ck.section('tags: case-insensitive, the index and the search by a tag')
+ck.check('tag keys make the case and "ё" the same letter',
+         Tags.key('Лето') == 'лето' and Tags.key(' ЛЕТО ') == 'лето' and
+         Tags.key('всё') == 'все' and Tags.key('') == '' and
+         Tags(['Лето', 'лето', 'ЛЕТО ', 'Летний']) == ['Лето', 'Летний'] and
+         Tags('лето, Лето  лето').toList() == ['лето'] and
+         Tags(['Лето']).contains('ЛЕТО') and
+         Tags(['лето']).add('Лето').toList() == ['лето'])
+tagAlbum = albums.createAlbum('', 'Теги и поиск', tags='Лето, гранит')
+tagPhoto = albums.uploadPhoto(tagAlbum.path(), 'tag-photo.png',
+                              PNG + b'tagphoto', 'image/png',
+                              createdBy=1)
+tagHash = str(tagAlbum.links.get('tag-photo.png')).split('.')[0]
+albums.updatePhotoMeta(tagHash, tags='Лето, ночь')
+tagIndex = albums.tagIndex()
+tagNames = dict([(row['name'], row['count']) for row in tagIndex])
+tagKeys = [row['key'] for row in tagIndex]
+ck.check('tagIndex lists the existing tags with their counts',
+         tagNames.get('Лето') == 2 and tagNames.get('гранит', 0) >= 1 and
+         tagNames.get('ночь') == 1 and tagKeys == sorted(tagKeys),
+         tagIndex)
+ck.check('tagIndex keeps one row for "Лето" and "лето"',
+         len([k for k in tagKeys if k == 'лето']) == 1, tagKeys)
+tagFound = albums.search(tag='лето')
+ck.check('search by a tag finds the albums and the media with it',
+         any(row.get('name') == 'Теги и поиск'
+             for row in tagFound.get('folders', [])) and
+         any(row.get('name') == 'tag-photo.png'
+             for row in tagFound.get('photos', [])) and
+         tagFound.get('tag') == 'лето', tagFound.get('folders'))
+tagHashFound = albums.search(query='#ГРАНИТ')
+ck.check('a query that starts with "#" is a tag search',
+         tagHashFound.get('tag') == 'ГРАНИТ' and
+         tagHashFound.get('query') == '' and
+         any(row.get('name') == 'Теги и поиск'
+             for row in tagHashFound.get('folders', [])),
+         tagHashFound.get('folders'))
+tagMissed = albums.search(tag='нет-такого-тега')
+ck.check('a tag nobody has finds nothing',
+         tagMissed.get('total') == 0, tagMissed.get('total'))
+ck.check('pa.tags() and pa.search(tag=...) answer from the console',
+         any(row.get('name') == 'Лето' for row in pa.tags()) and
+         pa.search('', tag='лето').get('total', 0) >= 2 and
+         pa.search('#лето').get('tag') == 'лето',
+         (pa.tags()[:3], pa.search('', tag='лето').get('total')))
+
+# ===== 7.2: the configuration is split over several files =====
+
+ck.section('configuration: four files of configs/')
+from ConfPhotoAlbum import ConfPhotoAlbum
+from ConfParser import ConfParser
+
+repoConfDir = os.path.join(HERE, '..', 'configs')
+repoConf = ConfParser()
+repoConf.confDirectory = repoConfDir
+repoFiles = {}
+for confName in ('photoalbum.conf', 'http_server.conf', 'users.conf',
+                 'sync.conf'):
+    repoFiles[confName] = repoConf.loadConfig(confName)
+ck.check('the four configuration files exist and are valid JSON',
+         ConfPhotoAlbum.FILES == ('photoalbum.conf', 'http_server.conf',
+                                  'users.conf', 'sync.conf') and
+         'storageDir' in repoFiles['photoalbum.conf'] and
+         'web_port' in repoFiles['http_server.conf'] and
+         'defaultUser' in repoFiles['users.conf'] and
+         'sync' in repoFiles['sync.conf'], list(repoFiles))
+ck.check('every setting lives in its own file only',
+         'web_port' not in repoFiles['photoalbum.conf'] and
+         'storageDir' not in repoFiles['http_server.conf'] and
+         'defaultUser' not in repoFiles['photoalbum.conf'] and
+         'sync' not in repoFiles['photoalbum.conf'] and
+         'web_host' not in repoFiles['users.conf'],
+         (sorted(repoFiles['photoalbum.conf'].keys()),
+          sorted(repoFiles['http_server.conf'].keys())))
+ck.check('the sync.conf section is a map "name of the server"',
+         isinstance(repoFiles['sync.conf']['sync'], dict) and
+         all(isinstance(row, dict)
+             for row in repoFiles['sync.conf']['sync'].values()) and
+         'role' not in repoFiles['sync.conf']['sync'],
+         repoFiles['sync.conf']['sync'])
+loadedConf = ConfPhotoAlbum()
+ck.check('ConfPhotoAlbum merges the four files into conf.photoalbum',
+         isinstance(loadedConf.photoalbum, dict) and
+         'storageDir' in loadedConf.photoalbum and
+         'web_port' in loadedConf.photoalbum and
+         'defaultUser' in loadedConf.photoalbum and
+         'sync' in loadedConf.photoalbum and
+         'web_port' not in repoFiles['photoalbum.conf'],
+         sorted(loadedConf.photoalbum.keys()))
+legacyDir = os.path.join(WORK, 'legacy_work')
+os.makedirs(os.path.join(legacyDir, 'configs'), exist_ok=True)
+with open(os.path.join(legacyDir, 'configs', 'photoalbum.conf'), 'w',
+          encoding='utf-8') as f:
+    f.write('{"storageDir": "storage", "web_port": 9999}')
+legacyCwd = os.getcwd()
+os.chdir(legacyDir)
+try:
+    legacyConf = ConfPhotoAlbum()
+finally:
+    os.chdir(legacyCwd)
+ck.check('an old single photoalbum.conf is still read',
+         legacyConf.photoalbum.get('web_port') == 9999 and
+         legacyConf.photoalbum.get('storageDir') == 'storage' and
+         sorted(legacyConf.photoalbum.keys()) ==
+         ['storageDir', 'web_port'], legacyConf.photoalbum)
+ck.check('ConfParser.hasConfig tells whether a file is there',
+         repoConf.hasConfig('photoalbum.conf') and
+         not repoConf.hasConfig('no-such-file.conf'))
 
 # ===== final: summary after all operations =====
 

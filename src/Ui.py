@@ -31,6 +31,13 @@ class Ui():
                                   serverKeyFile=conf.get('web_key_file'),
                                   maxBodySize=conf.get('maxUploadSize'))
 
+        # 13.9.2: the address of the site and the key of the storage
+        # for the sync client (it reads them over its SSH channel and
+        # asks for actualization with POST /api/actualize/request)
+        scheme = 'https' if (conf.get('web_cert_file') and
+                             conf.get('web_key_file')) else 'http'
+        s.pa.externalChanges.setServer(conf['web_port'], scheme)
+
         s.httpHandlers = Ui.HttpHandlers(s)
         s.shareHandlers = Ui.ShareHandlers(s)
         # 17.9: while a blocking task runs, every other request is

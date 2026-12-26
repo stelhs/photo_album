@@ -41,19 +41,19 @@ class Application():
         """
         s._name = 'application'
         s._progress = progress
-        s.step('запуск photo album')
+        s.step('starting the photo album')
         s.log = Syslog("Application")
-        s.step('читаю конфигурацию')
+        s.step('loading the configuration')
         s.conf = ConfPhotoAlbum()
         storageDir = s.conf.photoalbum['storageDir']
         try:
             os.makedirs(storageDir, exist_ok=True)
         except OSError as e:
             s.log.err("can't create storage dir %s: %s" % (storageDir, e))
-        s.step('хранилище: %s' % storageDir)
-        s.step('загружаю пользователей')
+        s.step('storage: %s' % storageDir)
+        s.step('loading the users')
         s.users = Users(s)
-        s.step('актуализирую альбомы: %s' % s.albumsDirHint(storageDir))
+        s.step('actualizing the albums: %s' % s.albumsDirHint(storageDir))
         s.albums = Albums(s)
         s.audit = Audit(s)
         # 4.5.4: the blob directory migration is written to the log and
@@ -66,24 +66,27 @@ class Application():
                         str(migration.get('to', '')),
                         details=migration)
             s.log.info("storage migrated: %s" % migration)
-        s.step('альбомов: %d, фото: %d, видео: %d' % (
+        s.step('albums: %d, photos: %d, videos: %d' % (
             len(s.albums.albums), len(s.albums.blobs.physical),
             len(s.albums.blobs.physicalVideo)))
         s.status = Status(s)
         # 13.9: the server picks up changes made from the outside
         # (for example, after a client synchronisation)
+        # 13.9: the changes made from the outside (a client
+        # synchronization) are picked up at the explicit request, not
+        # by a timer (see ExternalChanges)
         s.externalChanges = ExternalChanges(s)
-        s.externalChanges.start()
+        s.externalChanges.key()
         # 8.7: blobs without exif/video metadata are filled in
         # the background at start (the task is not started when there is
         # nothing to read)
         s.status.startMetaFillIfNeeded()
         if startUi:
-            s.step('запускаю HTTP-сервер')
+            s.step('starting the HTTP server')
         s.ui = Ui(s) if startUi else None
         if s.ui:
-            s.step('сервер: %s' % s.ui.httpServer.addr())
-        s.step('готово')
+            s.step('server: %s' % s.ui.httpServer.addr())
+        s.step('ready')
 
     def step(s, text):
         """Tells the console about the next start-up step.
@@ -216,16 +219,29 @@ class Application():
         s.status.stopBackground(timeout=timeout)
         return s.status.state()
 
-    def search(s, query, limit=50):
-        """Finds albums and media of the whole storage by a text.
+    def search(s, query, limit=50, tag=None):
+        """Finds albums and media of the whole storage by a text or a tag.
 
         Args:
-            query (str): what to look for (a name, a tag, a description).
+            query (str): what to look for (a name, a tag, a description);
+                a query that starts with "#" is a tag search (15.5.1).
             limit (int): how many rows of each kind to return.
+            tag (str): show only the objects with that tag; None means
+                no tag filter.
         Returns:
             dict: folders, photos, videos and their totals.
         """
-        return s.albums.search(query, limit=limit)
+        return s.albums.search(query, limit=limit, tag=tag)
+
+    def tags(s):
+        """The existing tags of the storage with how often they are used.
+
+        Returns:
+            list: rows {'name': the tag as it is stored, 'key': the
+                comparison text, 'count': how many albums and media
+                carry it}, sorted by the key (Albums.tagIndex, 15.5).
+        """
+        return s.albums.tagIndex()
 
     def warnings(s):
         """The warnings of the last actualization (bad files and links).
@@ -262,7 +278,5 @@ class Application():
     def destroy(s):
         """Stops the background tasks and the HTTP server of the app.
         """
-        if getattr(s, 'externalChanges', None):
-            s.externalChanges.stop()
         if s.ui:
             s.ui.httpServer.destroy()

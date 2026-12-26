@@ -3,12 +3,14 @@ import re
 from Exceptions import *
 
 
-class BlobHash(str):
+class AlbumBlobHash(str):
     """The identity of a blob: the sha256 hash of its content.
 
-    A ``str`` subclass, so a hash goes wherever a hash string went
-    before, but it knows the rules of a hash: validation of the text
-    and the name of the blob file that carries it.
+    Album.Blob.Hash (27.x) is a value object of the blob: a ``str``
+    subclass, so a hash goes wherever a hash string went before, but it
+    knows the rules of a hash — the validation of the text and the name
+    of the blob file that carries it. It is a part of the blob:
+    AlbumBlob_Hash.py -> AlbumBlobHash -> Album.Blob.Hash.
     """
 
     HASH_RE = re.compile(r'^[0-9a-f]{64}$')
@@ -19,13 +21,12 @@ class BlobHash(str):
         Args:
             value (str): 64 hex digits.
         Returns:
-            BlobHash: the new value object.
+            AlbumBlobHash: the new value object.
         """
 
         item = str.__new__(cls, str(value))
         item._name = str(value)
         return item
-
 
     def name(s):
         """The hash text of the blob.
@@ -34,6 +35,7 @@ class BlobHash(str):
             str: the name of the object.
         """
         return str(s)
+
     @staticmethod
     def parse(value):
         """Reads a hash out of a text, without raising.
@@ -42,12 +44,12 @@ class BlobHash(str):
             value (str): a candidate hash (a file name tail, a query
                 parameter, a metadata field).
         Returns:
-            BlobHash or None: None when the text is not a blob hash.
+            AlbumBlobHash or None: None when the text is not a blob hash.
         """
         text = str(value or '').strip()
-        if not BlobHash.HASH_RE.match(text):
+        if not AlbumBlobHash.HASH_RE.match(text):
             return None
-        return BlobHash(text)
+        return AlbumBlobHash(text)
 
     @staticmethod
     def fromString(value):
@@ -56,11 +58,11 @@ class BlobHash(str):
         Args:
             value (str): the text with the hash.
         Returns:
-            BlobHash: the parsed hash.
+            AlbumBlobHash: the parsed hash.
         Raises:
             BlobHashError: the text is not 64 lower case hex digits.
         """
-        parsed = BlobHash.parse(value)
+        parsed = AlbumBlobHash.parse(value)
         if parsed is None:
             raise BlobHashError("not a blob hash: %r" % (value,))
         return parsed
@@ -74,7 +76,7 @@ class BlobHash(str):
         Returns:
             bool: True when it is 64 lower case hex digits.
         """
-        return BlobHash.HASH_RE.match(str(value or '')) is not None
+        return AlbumBlobHash.HASH_RE.match(str(value or '')) is not None
 
     def blobName(s, ext):
         """Builds the blob file name for an extension.
@@ -82,14 +84,12 @@ class BlobHash(str):
         Args:
             ext (str): file extension, with or without the leading dot.
         Returns:
-            BlobName: the file name "<hash>.<ext>" of this blob.
+            AlbumBlobName: the file name "<hash>.<ext>" of this blob.
         """
-        return BlobName("%s.%s" % (str(s), str(ext).lstrip('.')))
-
-
-
+        # Local import: the name keeps the hash, so AlbumBlob_Name
+        # imports this module at the top and no cycle appears
+        from AlbumBlob_Name import AlbumBlobName
+        return AlbumBlobName("%s.%s" % (str(s), str(ext).lstrip('.')))
 
     def __repr__(s):
         return "%s:%s" % (type(s).__name__, s.name())
-
-from BlobName import BlobName

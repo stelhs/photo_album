@@ -1,6 +1,6 @@
 from Exceptions import *
 from Album_Link import AlbumLink
-from BlobName import BlobName
+from Album_Blob import AlbumBlobName
 
 
 class AlbumLinks(dict):
@@ -105,7 +105,7 @@ class AlbumLinks(dict):
 
         Args:
             name (str): the name of the link.
-            blobName (BlobName or str): the blob file name.
+            blobName (AlbumBlobName or str): the blob file name.
         Returns:
             AlbumLink or None: the new link object.
         """
@@ -142,9 +142,9 @@ class AlbumLinks(dict):
         """The hashes of all blobs the album links to.
 
         Returns:
-            list: BlobHash values, one per link.
+            list: AlbumBlobHash values, one per link.
         """
-        return [BlobName(name).hash() for name in s.values()]
+        return [AlbumBlobName(name).hash() for name in s.values()]
 
     def blobNames(s):
         """The blob file names of all links.
@@ -159,14 +159,14 @@ class AlbumLinks(dict):
         than once, 6.4).
 
         Args:
-            hash (BlobHash or str): the hash of the blob.
+            hash (AlbumBlobHash or str): the hash of the blob.
         Returns:
             list: AlbumLink objects of that blob.
         """
         hash = str(hash)
         rows = []
         for name, blobName in s.items():
-            if BlobName(blobName).hash() == hash:
+            if AlbumBlobName(blobName).hash() == hash:
                 rows.append(s.find(name))
         return rows
 

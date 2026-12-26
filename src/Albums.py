@@ -9,8 +9,6 @@ import threading
 import urllib.parse
 from Exceptions import *
 from common import *
-from BlobHash import BlobHash
-from BlobName import BlobName
 from Albums_Warning import AlbumsWarning
 
 
@@ -2107,7 +2105,7 @@ class Albums():
         rows = []
         for folder in list(s.albums.values()):
             for linkName, blobName in folder.links.items():
-                if BlobName(blobName).hash() == hash:
+                if Album.Blob.Name(blobName).hash() == hash:
                     rows.append({'path': folder.path(),
                                  'linkName': linkName})
         rows.sort(key=lambda row: (row['path'], row['linkName']))
@@ -2278,7 +2276,54 @@ class Albums():
             s._briefCache[key] = (moment, rows)
         return list(rows)
 
-    def search(s, query='', limit=200, offset=0, access=None):
+    def tagIndex(s, access=None):
+        """The existing tags with how often they are used (15.5, 11.3).
+
+        The list is built from the tags of the albums (metadata.json)
+        and of the media (the metadata of the blobs): it is what the
+        interface offers for the choice and the autocompletion, so a
+        new tag is typed in the same words as the existing ones.
+
+        Args:
+            access (AlbumsAccess): the visibility and permission rules
+                of the user; None means full access.
+        Returns:
+            list: rows {'name': the tag as it is stored (the first
+                spelling), 'key': the comparison text, 'count': how
+                many albums and media carry it}, sorted by the key.
+        """
+        access = s.accessFor(access)
+        rows = {}
+
+        def addTag(tag):
+            key = Album.Tags.key(tag)
+            if not key:
+                return
+            row = rows.get(key)
+            if row is None:
+                rows[key] = {'name': str(tag).strip(), 'key': key,
+                             'count': 1}
+            else:
+                row['count'] += 1
+
+        with s.lock:
+            folders = list(s.albums.values())
+        for folder in folders:
+            if access.visible(folder):
+                for tag in folder.tags():
+                    addTag(tag)
+            if not access.folderVisible(folder):
+                continue
+            for linkName, blobName in list(folder.links.items()):
+                if not access.photoVisible(folder, linkName):
+                    continue
+                kind = s.blobs.kindOfBlob(blobName)
+                hash = str(blobName).split('.')[0]
+                for tag in (s.blobs.meta(hash, kind=kind).get('tags') or []):
+                    addTag(tag)
+        return sorted(rows.values(), key=lambda r: r['key'])
+
+    def search(s, query='', limit=200, offset=0, access=None, tag=None):
         """Searches the object.
 
         Args:
@@ -2287,13 +2332,22 @@ class Albums():
             offset (int): how many rows to skip from the start
             access (AlbumsAccess): the visibility and permission rules of the
                                    user
+            tag (str): show only the objects with that tag (15.5); a
+                       query that starts with "#" is the same thing
         Returns:
             dict: the rows of the found albums and media with the totals
         """
         # 11.1: simple case-insensitive substring search over the whole
         # query, without splitting into words; hidden objects are excluded.
+        # 15.5: a tag narrows the result to the objects that carry it
+        # (case-insensitive, "ё" is "е"); the query "#тег" is a tag too.
         access = s.accessFor(access)
         query = str(query or '').strip()
+        tag = str(tag or '').strip()
+        if not tag and query.startswith('#'):
+            tag = query[1:].strip()
+            query = ''
+        tagKey = Album.Tags.key(tag)
         needle = query.lower()
 
         def matches(words):
@@ -2301,6 +2355,14 @@ class Albums():
                 return True
             for word in words:
                 if needle in str(word).lower():
+                    return True
+            return False
+
+        def hasTag(tags):
+            if not tagKey:
+                return True
+            for item in (tags or []):
+                if Album.Tags.key(item) == tagKey:
                     return True
             return False
 
@@ -2314,7 +2376,7 @@ class Albums():
             words = [folder.title(), folder.description()]
             words.extend(folder.tags())
             words.extend(s.displayPath(folder.path()).split('/'))
-            if matches(words):
+            if matches(words) and hasTag(folder.tags()):
                 folderRows.append(s.albumBrief(folder, access))
         folderRows.sort(key=lambda r: r['displayPath'].lower())
         foldersTotal = len(folderRows)
@@ -2332,7 +2394,7 @@ class Albums():
                     words = [linkName, row.get('origName', ''),
                              row.get('description', '')]
                     words.extend(row.get('tags', []))
-                    if not matches(words):
+                    if not matches(words) or not hasTag(row.get('tags', [])):
                         continue
                     row['folderPath'] = folder.path()
                     row['folderName'] = folder.title()
@@ -2357,6 +2419,7 @@ class Albums():
                 'photosTotal': photosTotal,
                 'videosTotal': videosTotal,
                 'total': foldersTotal + photosTotal + videosTotal,
+                'tag': tag,
                 'query': query}
 
     def shareEnable(s, path, subfolders=True, userId=None):
@@ -3040,7 +3103,7 @@ class Albums():
             hash (str): the sha256 hash of the blob content (64 hex digits)
             kind (str): the kind of media: "photo", "video" or None for both
         Returns:
-            BlobHash: the delete media hash
+            Album.Blob.Hash: the delete media hash
         """
         # Full deletion: links first, then metadata and the blob (22.4.3)
         hash = str(hash)

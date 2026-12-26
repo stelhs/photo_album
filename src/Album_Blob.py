@@ -1,9 +1,7 @@
 import os
 
-from Exceptions import *
-from BlobName import BlobName
-from BlobHash import BlobHash
-from Album_Meta import AlbumMeta
+from AlbumBlob_Hash import AlbumBlobHash
+from AlbumBlob_Name import AlbumBlobName
 
 
 class AlbumBlob():
@@ -11,10 +9,11 @@ class AlbumBlob():
 
     Album.Blob (27.x) is the base entity of the media of the photo
     album: a file of blob_photo/ or blob_video/ named by the sha256 of
-    its content (4.2, 6.2). It knows its name, its metadata (Album.Meta)
-    and what can be done with the file itself: check, quarantine,
-    remove. The kind of media is added by the subclasses —
-    Album.Photo and Album.Video.
+    its content (4.2, 6.2). It knows its name and its hash as value
+    objects of the blob itself — Album.Blob.Name and Album.Blob.Hash
+    (Album_Blob.py) — its metadata (Album.Meta) and what can be done
+    with the file itself: check, quarantine, remove. The kind of media
+    is added by the subclasses — Album.Photo and Album.Video.
     A blob knows nothing about album folders: the reverse links are
     asked from the albums collection through links().
     """
@@ -24,14 +23,14 @@ class AlbumBlob():
 
         Args:
             blobs (AlbumsBlobs): the collection that owns the blob.
-            blobName (BlobName or str): "<hash>.<ext>".
+            blobName (AlbumBlobName or str): "<hash>.<ext>".
         Returns:
             AlbumBlob: the new entity.
         """
         s.blobs = blobs
         s.albums = blobs.albums
         s.log = blobs.log
-        name = BlobName.parse(blobName) or BlobName(blobName)
+        name = AlbumBlobName.parse(blobName) or AlbumBlobName(blobName)
         s._name = name
 
     def name(s):
@@ -41,7 +40,7 @@ class AlbumBlob():
         """The file name of the blob.
 
         Returns:
-            BlobName: "<hash>.<ext>".
+            AlbumBlobName: "<hash>.<ext>".
         """
         return s._name
 
@@ -49,9 +48,9 @@ class AlbumBlob():
         """The identity of the blob.
 
         Returns:
-            BlobHash: sha256 of the content.
+            AlbumBlobHash: sha256 of the content.
         """
-        return BlobHash(s._name.hash())
+        return AlbumBlobHash(s._name.hash())
 
     def ext(s):
         """The file extension of the blob.
@@ -178,3 +177,10 @@ class AlbumBlob():
 
     def __repr__(s):
         return "%s:%s" % (type(s).__name__, s.name())
+
+
+# 27.x: the hash and the name are parts of the blob itself, each one in
+# its own file (5.x): the code and the console read them as
+# Album.Blob.Hash and Album.Blob.Name
+AlbumBlob.Hash = AlbumBlobHash
+AlbumBlob.Name = AlbumBlobName

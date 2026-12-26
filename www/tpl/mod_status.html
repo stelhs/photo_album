@@ -11,8 +11,9 @@
        admin_btns    - the operation buttons: administrators only
                        (17.9); a background task (8.7) does not
                        disable them, #status_bg_task tells about it
-       sync_btn      - the "Synchronize" button: only for the
-                       client role (in the "sync" config section)
+       sync_btn      - the list of the sync servers (sync.conf, 13.10)
+                       and the "Synchronize" button: only for the
+                       client role
        sync_section  - the "Last synchronisation" block: only for
                        the client role
      Embedded into: body.html (module_html block).
@@ -24,12 +25,17 @@
         <div class="toolbar">
             <a class="btn" id="status_actualize"
                onclick="ui.pushUiEvent('runActualize')">Актуализировать</a>
-            <!-- The synchronize button: client only (there is something
-                 to synchronize with) -->
+            <!-- The servers and the synchronize button: client only
+                 (13.10: the list of the servers of sync.conf and the
+                 button that synchronises with the chosen one) -->
             <!-- START BLOCK: sync_btn -->
-                <a class="btn" id="status_sync"
-                   onclick="ui.pushUiEvent('runSync')">
-                    Синхронизировать</a>
+                <span class="sync_box">
+                    <select class="input_text" id="status_sync_server"
+                            aria-label="Сервер синхронизации"></select>
+                    <a class="btn" id="status_sync"
+                       onclick="ui.pushUiEvent('runSync')">
+                        Синхронизировать</a>
+                </span>
             <!-- END BLOCK: sync_btn -->
             <a class="btn btn_small btn_gray" id="status_restore"
                onclick="ui.pushUiEvent('runRestore')">

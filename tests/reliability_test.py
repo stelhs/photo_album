@@ -327,7 +327,7 @@ check('broken symlink warning names the folder',
       warningsText[:400])
 os.unlink(ghostLink)
 
-# ----- 13.9: outside changes are picked up by a request file -----
+# ----- 13.9: outside changes are picked up by an explicit request -----
 extDir = os.path.join(pa.albums.dirPath(), 'external_new')
 os.makedirs(extDir, exist_ok=True)
 with open(os.path.join(extDir, 'ext.png'), 'wb') as f:
@@ -335,7 +335,7 @@ with open(os.path.join(extDir, 'ext.png'), 'wb') as f:
 flagPath = pa.externalChanges.requestPath()
 with open(flagPath, 'w', encoding='utf-8') as f:
     f.write('1')
-started = pa.externalChanges.tick()
+started = pa.externalChanges.check()
 seen = False
 deadline = time.time() + 15
 while time.time() < deadline:
@@ -346,22 +346,28 @@ while time.time() < deadline:
 check('external request flag triggers actualize',
       started and seen and not os.path.isfile(flagPath),
       (started, seen, os.path.isfile(flagPath), pa.albums.warnings))
-# the watcher can be stopped and started again (Application.destroy);
-# the actualize started above has to finish first, otherwise tick()
-# sees a running task and does nothing
-pa.externalChanges.stop()
-stopped = pa.externalChanges.task is None
-pa.externalChanges.stop()
-pa.externalChanges.start()
-restarted = pa.externalChanges.task is not None
+# 13.9: there is no timer any more: nothing actualizes the storage by
+# itself, the request is taken at an HTTP request of the site
+from Task import Task as TaskLib
+check('external changes have no periodic task',
+      TaskLib.taskByName('periodic_task_external_changes') is None)
 pa.status.wait(60)
+os.makedirs(extDir, exist_ok=True)
+with open(os.path.join(extDir, 'ext2.png'), 'wb') as f:
+    f.write(PNG)
+before = time.time()
+time.sleep(3.0)
+check('a copied file stays untouched without a request (no timer)',
+      not os.path.exists(os.path.join(extDir, '.ext2.png')) and
+      not os.path.islink(os.path.join(extDir, 'ext2.png')) and
+      os.path.isfile(os.path.join(extDir, 'ext2.png')) and
+      time.time() - before >= 3.0)
 with open(flagPath, 'w', encoding='utf-8') as f:
     f.write('1')
-tickStarted = pa.externalChanges.tick()
-check('external changes watcher can be stopped and started again',
-      stopped and restarted and tickStarted and
-      not os.path.isfile(flagPath),
-      (stopped, restarted, tickStarted, os.path.isfile(flagPath)))
+httpStarted = pa.externalChanges.check()
+check('the next HTTP request picks up the request file',
+      httpStarted and not os.path.isfile(flagPath),
+      (httpStarted, os.path.isfile(flagPath)))
 pa.status.wait(60)
 
 # ----- 9.x: a browser session survives a server restart -----

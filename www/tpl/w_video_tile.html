@@ -4,7 +4,7 @@
      A click on the tile opens the video viewer (PhotoViewer_Video.js
      handles clicks on .video_tile by data attributes).
      Marks: hash, url, poster, poster_url, duration, duration_text,
-            name, size_text, description, tags_text.
+            name, size_text, description, tags_text, tags_html.
      Blocks:
        poster_img         - the video poster (when present)
        poster_placeholder - a stub with the play icon (no poster)
@@ -38,6 +38,6 @@
     <!-- END BLOCK: description -->
     <!-- Video tags (when set) -->
     <!-- START BLOCK: tags -->
-        <div class="photo_tags">{tags_text}</div>
+        <div class="photo_tags">{tags_html}</div>
     <!-- END BLOCK: tags -->
 </div>

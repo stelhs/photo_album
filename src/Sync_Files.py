@@ -1,7 +1,6 @@
 import os
 import time
 import shutil
-import subprocess
 from Exceptions import *
 from common import *
 
@@ -114,21 +113,22 @@ class SyncFiles():
         cmd.append(remote)
         s.log.info("sync list: %s" % ' '.join(cmd))
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, timeout=180)
-        except subprocess.TimeoutExpired:
+            code, text = s.sync.runCommand(cmd, timeout=180,
+                                           errors='surrogateescape')
+        except StatusCancelled:
+            # 17.9: "Stop" kills the listing at once
+            raise
+        except OSError as e:
+            raise SyncError("can't run rsync: %s" % e)
+        if code == -1:
             raise SyncError(
                 "can't read the file list of the server %s: timeout" % (
                     s.sync.sshAddress(conf)))
-        except OSError as e:
-            raise SyncError("can't run rsync: %s" % e)
-        text = (res.stdout or b'').decode('utf-8', 'surrogateescape')
-        if res.returncode != 0:
+        if code != 0:
             tail = '; '.join(text.strip().split('\n')[-3:])
             hint = s.sync.sshHint(conf, text)
             message = "rsync (Список файлов на сервере) exited with " \
-                      "code %d: %s" % (res.returncode, tail)
+                      "code %d: %s" % (code, tail)
             if hint:
                 message += ". " + hint
             raise SyncError(message)

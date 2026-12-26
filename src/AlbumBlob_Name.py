@@ -1,14 +1,17 @@
 import re
 
 from Exceptions import *
+from AlbumBlob_Hash import AlbumBlobHash
 
 
-class BlobName(str):
+class AlbumBlobName(str):
     """The file name of a blob: "<sha256>.<ext>".
 
-    The storage names every physical media file by the hash of its
-    content and the extension of its type; a BlobName keeps those two
-    parts apart and validates the shape (5.x, 6.2).
+    Album.Blob.Name (27.x) is a value object of the blob: the storage
+    names every physical media file by the hash of its content and the
+    extension of its type; the name keeps those two parts apart and
+    validates the shape (5.x, 6.2). It is a part of the blob:
+    AlbumBlob_Name.py -> AlbumBlobName -> Album.Blob.Name.
     """
 
     BLOB_RE = re.compile(r'^([0-9a-f]{64})\.([a-z0-9]{1,5})$')
@@ -19,13 +22,12 @@ class BlobName(str):
         Args:
             value (str): the file name of a blob.
         Returns:
-            BlobName: the new value object.
+            AlbumBlobName: the new value object.
         """
 
         item = str.__new__(cls, str(value))
         item._name = str(value)
         return item
-
 
     def name(s):
         """The file name of the blob with its extension.
@@ -34,6 +36,7 @@ class BlobName(str):
             str: the name of the object.
         """
         return str(s)
+
     @staticmethod
     def parse(value):
         """Reads a blob name out of a text, without raising.
@@ -41,12 +44,12 @@ class BlobName(str):
         Args:
             value (str): a candidate file name.
         Returns:
-            BlobName or None: None when the text is not a blob name.
+            AlbumBlobName or None: None when the text is not a blob name.
         """
         text = str(value or '')
-        if not BlobName.BLOB_RE.match(text):
+        if not AlbumBlobName.BLOB_RE.match(text):
             return None
-        return BlobName(text)
+        return AlbumBlobName(text)
 
     @staticmethod
     def fromString(value):
@@ -55,11 +58,11 @@ class BlobName(str):
         Args:
             value (str): the file name of a blob.
         Returns:
-            BlobName: the parsed name.
+            AlbumBlobName: the parsed name.
         Raises:
             BlobNameError: the text is not "<hash>.<ext>".
         """
-        parsed = BlobName.parse(value)
+        parsed = AlbumBlobName.parse(value)
         if parsed is None:
             raise BlobNameError("not a blob name: %r" % (value,))
         return parsed
@@ -69,20 +72,20 @@ class BlobName(str):
         """Builds a blob name from a hash and an extension.
 
         Args:
-            hash (BlobHash or str): the blob hash.
+            hash (AlbumBlobHash or str): the blob hash.
             ext (str): the file extension without the dot.
         Returns:
-            BlobName: "<hash>.<ext>".
+            AlbumBlobName: "<hash>.<ext>".
         """
-        return BlobName("%s.%s" % (str(hash), str(ext).lstrip('.')))
+        return AlbumBlobName("%s.%s" % (str(hash), str(ext).lstrip('.')))
 
     def hash(s):
         """The hash part of the name.
 
         Returns:
-            BlobHash: sha256 of the blob content.
+            AlbumBlobHash: sha256 of the blob content.
         """
-        return BlobHash(str(s).split('.', 1)[0])
+        return AlbumBlobHash(str(s).split('.', 1)[0])
 
     def ext(s):
         """The extension part of the name.
@@ -92,10 +95,5 @@ class BlobName(str):
         """
         return str(s).rsplit('.', 1)[-1].lower() if '.' in s else ''
 
-
-
-
     def __repr__(s):
         return "%s:%s" % (type(s).__name__, s.name())
-
-from BlobHash import BlobHash

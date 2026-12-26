@@ -106,7 +106,7 @@ def fakeCheckSsh(s, conf):
     return True
 
 
-def fakeNotifyServer(s, conf):
+def fakeNotifyServer(s, conf, progress=None):
     notified.append(1)
     return True
 
@@ -149,10 +149,12 @@ class Progress():
 
 # ===== configuration and state file =====
 
-ck.section('sync: configuration and state')
-conf = sync.syncConf()
-ck.check('client role is recognised',
+ck.section('sync: configuration and state (13.10: several servers)')
+conf = sync.serverConf()
+ck.check('a client entry is recognised',
          sync.role() == 'client' and sync.isClient() and
+         sync.serverNames() == ['server'] and
+         sync.defaultServer() == 'server' and
          sync.role({'role': 'server'}) == 'server' and
          sync.role({'role': 'unknown'}) == 'server')
 ck.check('configured client passes checkConfig',
@@ -169,7 +171,11 @@ ck.check('info describes the client configuration',
          info.get('user') == 'syncuser' and
          info.get('storagePath') == REMOTE and
          info.get('localPath') == os.path.abspath(LOCAL) and
-         info.get('allowDownloadVideo') is False, info)
+         info.get('allowDownloadVideo') is False and
+         info.get('default') == 'server' and
+         len(info.get('servers') or []) == 1 and
+         info['servers'][0].get('name') == 'server' and
+         info['servers'][0].get('configured') is True, info)
 for bad, expected in (({}, 'sync.host'),
                       ({'host': 'h'}, 'sync.storagePath')):
     try:
@@ -181,20 +187,80 @@ for bad, expected in (({}, 'sync.host'),
              expected in missingErr and 'not configured' in missingErr,
              missingErr)
 serverRoleErr = ''
-savedRole = sync.conf.photoalbum['sync']['role']
-sync.conf.photoalbum['sync']['role'] = 'server'
+savedSync = sync.conf.photoalbum['sync']
+sync.conf.photoalbum['sync'] = dict(savedSync)
+sync.conf.photoalbum['sync']['server'] = dict(
+    savedSync['server'], role='server')
 try:
     sync.run(Progress())
     serverRoleErr = ''
 except SyncError as e:
     serverRoleErr = str(e)
 finally:
-    sync.conf.photoalbum['sync']['role'] = savedRole
+    sync.conf.photoalbum['sync'] = savedSync
 ck.check('run() refuses the server role',
          'disabled for the server role' in serverRoleErr, serverRoleErr)
-ck.check('statePath points to .cache/sync.json',
+
+# 13.10: several servers in one "sync" section: the client chooses the
+# server in the "Status" page, every server keeps its own manifest
+savedSync = sync.conf.photoalbum['sync']
+sync.conf.photoalbum['sync'] = {
+    'sr90_local': dict(savedSync['server'], host='127.0.0.1'),
+    'sr90': dict(savedSync['server'], host='192.168.0.3',
+                 storagePath=REMOTE),
+    'boss': dict(savedSync['server'], role='server', host='10.0.0.9',
+                 storagePath='')}
+ck.check('serverNames lists the client entries in the config order',
+         sync.serverNames() == ['sr90_local', 'sr90'] and
+         sync.defaultServer() == 'sr90_local' and
+         sync.isClient() and sync.role() == 'client',
+         (sync.serverNames(), sync.defaultServer()))
+ck.check('serverConf gives the settings of the chosen server',
+         sync.serverConf('sr90').get('host') == '192.168.0.3' and
+         sync.serverConf().get('host') == '127.0.0.1' and
+         sync.resolveServer('sr90') == 'sr90' and
+         sync.resolveServer() == 'sr90_local')
+try:
+    sync.serverConf('nope')
+    missingServerErr = ''
+except SyncError as e:
+    missingServerErr = str(e)
+ck.check('an unknown server name is an error',
+         'no server "nope"' in missingServerErr, missingServerErr)
+ck.check('a server role entry is not a server to sync with',
+         sync.configured('boss') is False and
+         sync.configured('sr90') is True and
+         sync.configured() is True)
+multiInfo = sync.info()
+ck.check('info carries the list of the servers for the interface',
+         multiInfo.get('role') == 'client' and
+         multiInfo.get('default') == 'sr90_local' and
+         [r.get('name') for r in multiInfo.get('servers') or []] ==
+         ['sr90_local', 'sr90', 'boss'] and
+         multiInfo['servers'][2].get('role') == 'server' and
+         multiInfo['servers'][2].get('configured') is False and
+         sync.info('sr90').get('host') == '192.168.0.3', multiInfo)
+ck.check('every server keeps its own state file',
          sync.statePath() == os.path.join(pa.albums.cacheDirPath(),
-                                          'sync.json'))
+                                          'sync.sr90_local.json') and
+         sync.statePath('sr90') == os.path.join(
+             pa.albums.cacheDirPath(), 'sync.sr90.json'))
+sync.writeState(1234567890, {'albums/a/photo.jpg': [10, 20]}, 'sr90')
+ck.check('the states of two servers do not mix',
+         sync.readState('sr90').get('lastSync') == 1234567890 and
+         sync.readState('sr90_local') == {}, sync.readState('sr90_local'))
+os.remove(sync.statePath('sr90'))
+# 7.2: an old flat "sync" section (one server at the top level) is read
+# as a single server named 'default'
+sync.conf.photoalbum['sync'] = dict(savedSync['server'])
+ck.check('an old flat "sync" section keeps working',
+         list(sync.syncConf().keys()) == ['default'] and
+         sync.serverNames() == ['default'] and
+         sync.statePath() == os.path.join(pa.albums.cacheDirPath(),
+                                          'sync.json') and
+         sync.info().get('host') == '127.0.0.1', sync.syncConf())
+sync.conf.photoalbum['sync'] = savedSync
+
 ck.check('readState returns an empty dict without a state file',
          sync.readState() == {}, (sync.statePath(),
                                  os.path.isfile(sync.statePath()),
@@ -442,10 +508,10 @@ ranWithLock = []
 origRunWork = Sync.runWork
 
 
-def spyRunWork(s, conf, progress, startedAt):
+def spyRunWork(s, conf, progress, startedAt, server=None):
     row = read_json(lockPath) if os.path.isfile(lockPath) else None
     ranWithLock.append(row)
-    return origRunWork(s, conf, progress, startedAt)
+    return origRunWork(s, conf, progress, startedAt, server)
 
 
 Sync.runWork = spyRunWork
@@ -461,7 +527,7 @@ ck.check('the finish signal removes the lock at once',
 failedRunErr = ''
 
 
-def brokenRunWork(s, conf, progress, startedAt):
+def brokenRunWork(s, conf, progress, startedAt, server=None):
     raise SyncError('sync broke in the middle')
 
 
@@ -475,6 +541,61 @@ finally:
 ck.check('a broken sync still releases the lock (the finish signal)',
          'sync broke' in failedRunErr and
          not os.path.exists(lockPath), failedRunErr)
+
+# ===== 17.9: the "Stop" button kills a silent ssh at once =====
+
+ck.section('sync: stopping a silent ssh command at once (17.9)')
+
+
+class CancelProgress(Progress):
+    # the progress of a task the user has just stopped
+    def checkCancelled(s):
+        raise StatusCancelled("the task was stopped by the user")
+
+
+cancelStart = time.time()
+try:
+    sync.runCommand(['sleep', '20'], timeout=30,
+                    progress=CancelProgress())
+    cancelErr = ''
+except StatusCancelled as e:
+    cancelErr = str(e)
+ck.check('a silent ssh/rsync command is killed at once on cancel',
+         'stopped by the user' in cancelErr and
+         time.time() - cancelStart < 5.0,
+         (cancelErr, time.time() - cancelStart))
+code, outText = sync.runCommand(['echo', 'ok'], timeout=10)
+ck.check('runCommand returns the exit code and the output',
+         code == 0 and outText.strip() == 'ok', (code, outText))
+timedCode, timedOut = sync.runCommand(['sleep', '20'], timeout=1)
+ck.check('a command that does not answer in time is killed',
+         timedCode == -1, (timedCode, timedOut))
+
+# 13.9.2: the actualization is asked over HTTP with the key of the storage
+origRemoteText = Sync.remoteFileText
+
+
+def noKeyFile(s, conf, relName, progress=None):
+    return None
+
+
+Sync.remoteFileText = noKeyFile
+try:
+    asked = sync.actualizeRequest(conf)
+finally:
+    Sync.remoteFileText = origRemoteText
+ck.check('without the key file of the storage the HTTP request is not sent',
+         asked is False, asked)
+cacheFile = os.path.join(REMOTE_CACHE, 'actualize.request')
+if os.path.isfile(cacheFile):
+    os.remove(cacheFile)
+putFile = sync.putActualizeFile(conf)
+ck.check('the request file of the fallback is left in .cache of the server',
+         putFile is True and os.path.isfile(cacheFile) and
+         (not os.path.isfile(os.path.join(pa.albums.cacheDirPath(),
+                                          'actualize.request'))),
+         (putFile, os.path.isfile(cacheFile)))
+os.remove(cacheFile)
 
 # ===== the sync task and the status page data =====
 

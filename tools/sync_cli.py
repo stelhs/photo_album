@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-# Sync of the client storage with the server (13.7, 13.8):
-# actualize, push, pull, actualize. Works only with "role":
-# "client" in the "sync" section of the config; progress and result
-# go to storage/.cache/status.json and are shown in "Status".
+# Sync of the client storage with one server of configs/sync.conf (13.7,
+# 13.8, 13.10): actualize, push, pull, actualize. Works only with
+# "role": "client" entries of the "sync" section; the server name is the
+# first argument (the default server is taken when it is absent).
+# Progress and result go to storage/.cache/status.json and are shown in
+# "Status".
 import os
 import sys
 import time
@@ -15,9 +17,10 @@ from Application import Application
 
 
 def main():
+    server = sys.argv[1] if len(sys.argv) > 1 else None
     pa = Application(startUi=False)
     try:
-        pa.status.startSync()
+        pa.status.startSync(server=server)
     except Exception as e:
         print("Can't start sync: %s" % e)
         return 1

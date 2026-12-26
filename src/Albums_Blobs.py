@@ -10,8 +10,6 @@ import threading
 import subprocess
 from Exceptions import *
 from common import *
-from BlobHash import BlobHash
-from BlobName import BlobName
 from Album import Album
 
 
@@ -471,7 +469,7 @@ class AlbumsBlobs():
             str: the by name
         """
         # 27.x: the blob object of a file name ("<hash>.<ext>")
-        name = BlobName.parse(blobName)
+        name = Album.Blob.Name.parse(blobName)
         if name is None:
             raise BlobNameError("not a blob name: %s" % blobName)
         if s.kindOfBlob(str(name)) == 'video':
@@ -485,10 +483,10 @@ class AlbumsBlobs():
             hash (str): the sha256 hash of the blob content (64 hex digits)
             kind (str): the kind of media: "photo", "video" or None for both
         Returns:
-            BlobHash: the by hash
+            Album.Blob.Hash: the by hash
         """
         # 27.x: the blob object of a hash; a photo or a video by its kind
-        value = BlobHash.parse(hash)
+        value = Album.Blob.Hash.parse(hash)
         if value is None:
             raise BlobHashError("not a blob hash: %s" % hash)
         blobName = s.blobNameByHash(hash, kind=kind)
@@ -522,7 +520,7 @@ class AlbumsBlobs():
             hash (str): the sha256 hash of the blob content (64 hex digits)
             kind (str): the kind of media: "photo", "video" or None for both
         Returns:
-            BlobHash: the blob name by hash
+            Album.Blob.Hash: the blob name by hash
         """
         kinds = (kind,) if kind else AlbumsBlobs.KINDS
         for item in kinds:
@@ -548,7 +546,7 @@ class AlbumsBlobs():
             hash (str): the sha256 hash of the blob content (64 hex digits)
             kind (str): the kind of media: "photo", "video" or None for both
         Returns:
-            BlobHash: the blob path by hash
+            Album.Blob.Hash: the blob path by hash
         """
         name = s.blobNameByHash(hash, kind=kind)
         if not name:

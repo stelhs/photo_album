@@ -283,4 +283,72 @@ ck.check('the share page portions its public rows too (21.3)',
          "params.set('limit', PAGE)" in shareJs.replace("'limit': PAGE", "x")
          or "'limit': PAGE" in shareJs)
 
+# ===== 21.2/15.5/13.10: the HD button, the tags and the sync servers =====
+
+ck.section('the HD button, the tags and the sync servers')
+tagsJs = open(os.path.join(JS, 'Tags.js'), encoding='utf-8').read()
+cssJs = open(os.path.join(WWW, 'css', 'ui.css'),
+             encoding='utf-8').read()
+statusTpl = open(os.path.join(TPL, 'mod_status.html'),
+                 encoding='utf-8').read()
+folderTpl = open(os.path.join(TPL, 'mod_folder.html'),
+                 encoding='utf-8').read()
+cardsTpl = open(os.path.join(TPL, 'w_folder_card.html'),
+                encoding='utf-8').read()
+searchJs = open(os.path.join(JS, 'ModSearch.js'), encoding='utf-8').read()
+ck.check('the HD button has three states: grey, blue, green (21.2)',
+         'viewer_hd_loading' in viewerJs and
+         'viewer_hd_on' in viewerJs and
+         'syncOriginalButton' in viewerJs and
+         '.viewer_hd_loading {' in cssJs and
+         '.viewer_hd_on {' in cssJs and
+         'pswp.originalButton.classList.add(\'viewer_hd_loading\')'
+         in viewerJs and
+         'background-color: #9fd3ff' in cssJs and
+         'background-color: #7ddc9a' in cssJs)
+showOrig = viewerJs[viewerJs.index('export function showOriginal'):
+                    viewerJs.index('export function showPreview')]
+ck.check('the HD button turns blue at the click and green when loaded',
+         showOrig.index("classList.add('viewer_hd_loading')") <
+         showOrig.index('loader.src = url') and
+         showOrig.index('slide.pswpOriginalShown = true') <
+         showOrig.index('syncOriginalButton(pswp, slide)') and
+         'loader.onerror' in showOrig and
+         'syncOriginalButton(pswp, pswp.currSlide)' in
+         showOrig[showOrig.index('loader.onerror'):],
+         showOrig[:200])
+ck.check('the tags are links to the search by a tag (15.5)',
+         'export function tagLink' in tagsJs and
+         'export function tagsHtml' in tagsJs and
+         "mklink('search', {'tag'" in tagsJs and
+         '<a class="tag" href="{link}">{title}</a>' in cardsTpl and
+         '<a class="tag" href="{link}">{title}</a>' in folderTpl and
+         'tags_html' in tileTpl and
+         'tags_html' in viewerTpl and
+         'tagsHtml(' in folderJs and 'tagsHtml(' in treeJs and
+         'tagsHtml(' in searchJs and 'tagsHtml(' in viewerJs)
+ck.check('the viewer caption closes and opens the search by a tag (15.5)',
+         'slideTags' in viewerJs and
+         "e.target.closest('a.tag')" in viewerJs and
+         'pswp.close()' in viewerJs and
+         "window.location.hash = href" in viewerJs)
+ck.check('the tag field offers the existing tags (15.5)',
+         'export class TagsSuggest' in tagsJs and
+         "/api/tags" in tagsJs and
+         'new TagsSuggest(this.ui, \'edit_folder_tags\'' in folderJs and
+         "new TagsSuggest(this.ui, 'photo_meta_tags'" in folderJs and
+         'id="edit_folder_tags_hint"' in folderTpl and
+         'id="photo_meta_tags_hint"' in folderTpl and
+         '.tags_hint' in cssJs)
+ck.check('the search page understands a tag search (15.5)',
+         "args['tag']" in searchJs and
+         "params['tag'] = tag" in searchJs and
+         'async search(query, tag=' in searchJs)
+ck.check('the status page offers the list of the sync servers (13.10)',
+         'id="status_sync_server"' in statusTpl and
+         'syncServers' in statusJs and
+         'fillSyncServers' in statusJs and
+         "'server': server" in statusJs and
+         '.sync_box' in cssJs)
+
 ck.finish('client checks')

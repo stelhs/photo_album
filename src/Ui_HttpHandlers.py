@@ -105,6 +105,8 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("POST", "/api/photos/tags", s.photosTags)
 
         s.httpServer.setReqHandler("GET", "/api/search", s.search)
+        # 15.5: the existing tags for the choice and the autocompletion
+        s.httpServer.setReqHandler("GET", "/api/tags", s.tags)
 
         s.httpServer.setReqHandler("GET", "/api/task", s.task)
         s.httpServer.setReqHandler("POST", "/api/task/stop", s.taskStop)
@@ -112,6 +114,10 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("POST", "/api/status/actualize",
                                    s.statusActualize)
         s.httpServer.setReqHandler("POST", "/api/status/sync", s.statusSync)
+        # 13.9.2: the explicit request of the sync client: the storage
+        # changed from outside, start "Actualize"
+        s.httpServer.setReqHandler("POST", "/api/actualize/request",
+                                   s.actualizeRequest)
         s.httpServer.setReqHandler("POST", "/api/status/restore",
                                    s.statusRestore)
         s.httpServer.setReqHandler("POST", "/api/status/integrity",
@@ -210,6 +216,10 @@ class UiHttpHandlers():
         Returns:
             dict: the maintenance guard
         """
+        # 13.9, 17.10: the outside changes are checked here, at the
+        # request itself - there is no timer: a client sync lock closes
+        # the site and a client actualize request starts "Actualize"
+        s.pa.externalChanges.check()
         task = s.pa.status.maintenanceTask()
         if task is None:
             return original(args, conn)
@@ -692,6 +702,15 @@ class UiHttpHandlers():
         setup['config']['syncRole'] = syncInfo.get('role', 'server')
         setup['config']['syncConfigured'] = bool(
             syncInfo.get('configured'))
+        # 13.10: the servers this machine may synchronise with (name,
+        # configured); the "Status" page shows them in a drop-down list
+        setup['config']['syncServers'] = [
+            {'name': row.get('name', ''),
+             'configured': bool(row.get('configured')),
+             'host': row.get('host', '')}
+            for row in (syncInfo.get('servers') or [])
+            if row.get('role') == 'client']
+        setup['config']['syncDefault'] = syncInfo.get('default', '')
         # 21.5: the user comes with the setup (one round trip instead of
         # the separate GET /api/user on the first page load)
         try:
@@ -2057,13 +2076,33 @@ class UiHttpHandlers():
         """
         user, access = s.userAccess(conn)
         query = args.get('q', '')
+        tag = args.get('tag', '')
         try:
             limit = int(args.get('limit', 200))
             offset = int(args.get('offset', 0))
         except ValueError:
             raise HttpHandlerError("limit/offset must be integer")
         limit = max(1, min(limit, 1000))
-        return s.albums.search(query, limit, offset, access=access)
+        return s.albums.search(query, limit, offset, access=access, tag=tag)
+
+    def tags(s, args, conn):
+        """The existing tags with how often they are used (15.5).
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: {'tags': [{'name': the tag as it is stored, 'count':
+                how many albums and media carry it}, ...]} sorted by the
+                tag text.
+        """
+        user, access = s.userAccess(conn)
+        rows = s.albums.tagIndex(access=access)
+        return {'tags': [{'name': row['name'], 'count': row['count']}
+                         for row in rows]}
 
 
     # ----- status -----
@@ -2164,6 +2203,37 @@ class UiHttpHandlers():
             access=access)}
 
 
+    def actualizeRequest(s, args, conn):
+        """Starts "Actualize" at the explicit request of the sync client.
+
+        The client synchronization sends files into the storage over
+        SSH and then asks the server here (13.9.2): the request carries
+        the key of the storage in the X-Actualize-Key header (the
+        client reads it from .cache/actualize.json over its SSH
+        channel), so no session is needed and no stranger can close
+        the site with an actualization.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the task of the actualization or the running task
+                when the storage is busy already.
+        """
+        if not s.pa.externalChanges.checkKey(
+                conn.headerOr(s.pa.externalChanges.HEADER, '')):
+            raise HttpHandlerError("access denied", "accessDenied")
+        try:
+            task = s.pa.status.startActualize()
+        except StatusBusy:
+            # the storage is being actualized already: nothing to do
+            return {'task': None, 'busy': True}
+        return {'task': task, 'busy': False}
+
+
     def statusSync(s, args, conn):
         """Returns the status sync.
 
@@ -2178,8 +2248,16 @@ class UiHttpHandlers():
         """
         user, access = s.userAccess(conn)
         s.adminOnly(user)
+        # 13.10: the server chosen in the list of the "Status" page
         try:
-            task = s.pa.status.startSync(user=user)
+            data = conn.bodyJson()
+        except Exception:
+            data = {}
+        server = ''
+        if isinstance(data, dict):
+            server = str(data.get('server') or '').strip()
+        try:
+            task = s.pa.status.startSync(user=user, server=server or None)
         except StatusBusy as e:
             raise HttpHandlerError(e, "busy")
         except SyncError as e:

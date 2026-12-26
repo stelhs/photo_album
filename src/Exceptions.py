@@ -93,6 +93,18 @@ class ArchiveError(CodedError):
     """An archive cannot be made or handled: limits, busy, bad kind."""
 class ArchiveNotFound(ArchiveError):
     """The archive with that id does not exist (or is expired)."""
+class ArchiveTooLarge(ArchiveError):
+    """The archive would be bigger than the allowed limit (14.x, 5.x)."""
+
+    def __init__(s, message=''):
+        """Stores the message with the machine code of the error.
+
+        Args:
+            message (str): the English text for the log.
+        Returns:
+            ArchiveTooLarge: the new error object.
+        """
+        super().__init__(message, code='tooLarge')
 
 
 class StorageError(AppError):

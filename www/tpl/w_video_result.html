@@ -1,7 +1,7 @@
 <!-- ============================================================
      A found video tile (ModSearch, 11.2).
      A click opens the folder with this video in the video viewer.
-     Marks: link, name, meta_text, description, tags_text,
+     Marks: link, name, meta_text, description, tags_text, tags_html,
             folder_display, poster.
      Blocks:
        poster_img         - the video poster (when present)
@@ -33,7 +33,7 @@
     <!-- END BLOCK: description -->
     <!-- Video tags (when set) -->
     <!-- START BLOCK: tags -->
-        <div class="photo_tags">{tags_text}</div>
+        <div class="photo_tags">{tags_html}</div>
     <!-- END BLOCK: tags -->
     <div class="photo_result_album">{folder_display}</div>
 </div>

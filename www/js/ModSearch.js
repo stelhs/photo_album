@@ -1,5 +1,6 @@
 import { ModuleBase } from './ModuleBase.js'
 import { fmtDuration } from './PhotoViewer_Video.js'
+import { tagsHtml, tagLink } from './Tags.js'
 
 
 /**
@@ -13,16 +14,18 @@ export class ModSearch extends ModuleBase {
 
     async html(args) {
         const query = (args['q'] || '').trim()
+        // 15.5: a click on a tag opens the search by that tag
+        const tag = (args['tag'] || '').trim()
         const tpl = this.ui.tplOpen('mod_search.html')
         tpl.assign()
 
-        if (!query) {
+        if (!query && !tag) {
             tpl.assign('empty', {'empty_text':
                 'Введите запрос в поле поиска вверху страницы'})
             return tpl.result()
         }
 
-        const resp = await this.search(query)
+        const resp = await this.search(query, tag)
         const folders = resp['folders'] || []
         const photos = resp['photos'] || []
         const videos = resp['videos'] || []
@@ -90,7 +93,8 @@ export class ModSearch extends ModuleBase {
         if (tags.length) {
             tpl.assign('tags')
             for (let tag of tags)
-                tpl.assign('tag', {'title': escapeHtml(tag)})
+                tpl.assign('tag', {'title': escapeHtml(tag),
+                                   'link': escapeHtml(tagLink(tag))})
         }
         return tpl.result()
     }
@@ -107,12 +111,14 @@ export class ModSearch extends ModuleBase {
             'name': escapeHtml(row['name']),
             'description': escapeHtml(desc),
             'tags_text': escapeHtml(tagsText),
+            'tags_html': tagsHtml(row['tags'] || []),
             'folder_display':
                 escapeHtml(row['folderDisplayPath'] || '')})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)
-            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+            tpl.assign('tags', {'tags_text': escapeHtml(tagsText),
+                                'tags_html': tagsHtml(row['tags'] || [])})
         return tpl.result()
     }
 
@@ -146,12 +152,16 @@ export class ModSearch extends ModuleBase {
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)
-            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+            tpl.assign('tags', {'tags_text': escapeHtml(tagsText),
+                                'tags_html': tagsHtml(row['tags'] || [])})
         return tpl.result()
     }
 
-    async search(query) {
-        return await this.ui.requestGet('/api/search', {'q': query})
+    async search(query, tag='') {
+        const params = {'q': query}
+        if (tag)
+            params['tag'] = tag
+        return await this.ui.requestGet('/api/search', params)
     }
 
     uiEventHandler(evType, evData={}) {}

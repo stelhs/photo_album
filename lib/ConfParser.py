@@ -69,6 +69,18 @@ class ConfParser():
             raise ConfParser.Error(msg) from e
 
 
+    def hasConfig(s, fileName):
+        """Answers whether a config file is there (7.2).
+
+        Args:
+            fileName (str): the name of the file inside the configs
+                directory.
+        Returns:
+            bool: True when the file exists.
+        """
+        return os.path.isfile("%s/%s" % (s.confDirectory, fileName))
+
+
     def addConfig(s, var, fileName):
         """Adds the config.
 

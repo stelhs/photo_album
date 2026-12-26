@@ -2,7 +2,7 @@ import os
 import threading
 
 from Exceptions import *
-from BlobName import BlobName
+from Album_Blob import AlbumBlobName
 
 
 class AlbumLink():
@@ -20,7 +20,7 @@ class AlbumLink():
         Args:
             album (Album): the album the link belongs to.
             name (str): the name of the link (the file in the folder).
-            blobName (BlobName or str): the blob file name.
+            blobName (AlbumBlobName or str): the blob file name.
             warnings (list or None): the list to report problems to.
         Returns:
             AlbumLink: the new entity.
@@ -64,9 +64,9 @@ class AlbumLink():
         """The hash of the blob the link points at.
 
         Returns:
-            BlobHash: sha256 of the blob content.
+            AlbumBlobHash: sha256 of the blob content.
         """
-        return BlobName(s.blobName).hash()
+        return AlbumBlobName(s.blobName).hash()
 
     def exists(s):
         """Whether the symlink is present on the disk.

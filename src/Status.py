@@ -627,7 +627,16 @@ class Status():
                 'host': str(host or '')}
         with s.lock:
             first = s._syncLock is None
+            same = (not first and
+                    s._syncLock.get('until') == lock['until'] and
+                    s._syncLock.get('started') == lock['started'] and
+                    s._syncLock.get('title') == lock['title'] and
+                    s._syncLock.get('host') == lock['host'])
             s._syncLock = lock
+        # 13.9: the lock file is read at every HTTP request, so an
+        # unchanged lock must not wake the long-poll waiters again
+        if same:
+            return dict(lock)
         if first:
             s.log.info("sync lock: the site is closed until %d (host %s)"
                        % (lock['until'], lock['host'] or 'unknown'))
@@ -959,27 +968,34 @@ class Status():
                 result.get('checked', 0), problems))
         return result
 
-    def syncInfo(s):
-        """Synchronizes the info.
+    def syncInfo(s, server=None):
+        """The synchronisation settings of one server (13.8, 13.10).
+
+        Args:
+            server (str): the name of the server of the "sync" section;
+                the default server is taken when None.
         Returns:
-            dict: the sync info
+            dict: role (server/client), configured, the list of the
+                servers and the settings of the chosen one.
         """
         # 13.8: role (server/client) and sync settings
         from Sync import Sync
         try:
-            return Sync(s.pa).info()
+            return Sync(s.pa).info(server)
         except Exception as e:
             s.log.err("can't read sync config: %s" % e)
-            return {'role': 'server', 'configured': False}
+            return {'role': 'server', 'configured': False, 'servers': []}
 
 
-    def startSync(s, user=None):
-        """Starts the sync.
+    def startSync(s, user=None, server=None):
+        """Starts the synchronisation with one server (13.8, 13.10).
 
         Args:
             user (UsersUser): the user of the request
+            server (str): the name of the server of the "sync" section;
+                the default server is taken when None
         Returns:
-            dict or None: the start sync
+            dict or None: the task row of the started synchronisation
         """
         from Sync import Sync
         sync = Sync(s.pa)
@@ -987,7 +1003,15 @@ class Status():
             raise SyncError(
                 "sync is disabled for the server role: set "
                 "\"role\": \"client\" in the \"sync\" section of "
-                "configs/photoalbum.conf")
+                "configs/sync.conf")
+        name = sync.resolveServer(server)
+        if not name or sync.role(sync.serverConf(name)) != 'client':
+            raise SyncError(
+                "server \"%s\" is a server role entry: this machine "
+                "cannot synchronise with it" % name)
+        sync.checkConfig(sync.serverConf(name))
+        with s.lock:
+            s.syncServer = name
         return s.startTask('sync', 'Синхронизация', s._taskSync,
                            user=user)
 
@@ -1004,11 +1028,13 @@ class Status():
         from Sync import Sync
         started = now()
         sync = Sync(s.pa)
+        with s.lock:
+            server = getattr(s, 'syncServer', None)
         empty = {'copied': 0, 'deleted': 0, 'downloadedFiles': 0,
                  'downloadedBytes': 0, 'uploadedFiles': 0,
-                 'uploadedBytes': 0, 'conflicts': []}
+                 'uploadedBytes': 0, 'conflicts': [], 'server': server}
         try:
-            result = sync.run(progress)
+            result = sync.run(progress, server)
         except StatusCancelled:
             # 17.9: the user stopped the sync by hand
             with s.lock:
@@ -1033,6 +1059,7 @@ class Status():
                           'finished': now(),
                           'state': 'done',
                           'error': None,
+                          'server': result.get('server', server),
                           'copied': result.get('copied', 0),
                           'deleted': result.get('deleted', 0),
                           'downloadedFiles':

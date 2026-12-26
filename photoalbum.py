@@ -36,13 +36,13 @@ def say(text):
     sys.stdout.flush()
 
 
-say("старт, python %s" % sys.version.split()[0])
+say("starting, python %s" % sys.version.split()[0])
 pa = Application(progress=say)
 
 
 # Exit callback
 def exitCb():
-    say("остановка")
+    say("stopping")
     readline.write_history_file(history_file)
     pa.destroy()
 
@@ -83,8 +83,8 @@ class AppConsole(code.InteractiveConsole):
         banner = "\nPhoto album http server: %s" % pa.ui.httpServer.addr()
         banner += "\nType 'pa' to interact with the Application instance\n"
         banner += "Example: pa.albums.byName('bunkery/granit')\n"
-        banner += "Docs: project_architecture.txt, section 'Работа из "
-        banner += "Python-консоли'\n"
+        banner += "Docs: project_architecture.txt, section 11 "
+        banner += "(the Python console)\n"
 
         sys.ps1 = 'photoalbum >>> '
         sys.ps2 = 'photoalbum ... '
@@ -95,7 +95,7 @@ class AppConsole(code.InteractiveConsole):
 
 
 console = AppConsole(locals())
-say("консоль готова, входите: pa")
+say("console is ready, type pa")
 try:
     console.interact()
 finally:

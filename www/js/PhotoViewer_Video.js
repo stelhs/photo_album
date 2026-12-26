@@ -1,6 +1,7 @@
 import { notify, downloadBlob } from './PhotoViewer.js'
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
          syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
+import { tagsHtml } from './Tags.js'
 
 // The video viewer (section 10 todo3). Photos and videos are two
 // independent streams: only the folder video files get into it.
@@ -42,7 +43,8 @@ export function videoTileHtml(provider, row) {
         'name': escapeHtml(row['name']),
         'size_text': escapeHtml(formatSize(row['size'] || 0)),
         'description': escapeHtml(desc),
-        'tags_text': escapeHtml(tagsText)})
+        'tags_text': escapeHtml(tagsText),
+        'tags_html': tagsHtml(row['tags'] || [])})
     if (row['poster'])
         tpl.assign('poster_img', {'poster_url': escapeHtml(row['poster'])})
     else
@@ -52,7 +54,8 @@ export function videoTileHtml(provider, row) {
     if (desc)
         tpl.assign('description', {'description': escapeHtml(desc)})
     if (tagsText)
-        tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+        tpl.assign('tags', {'tags_text': escapeHtml(tagsText),
+                            'tags_html': tagsHtml(row['tags'] || [])})
     return tpl.result()
 }
 

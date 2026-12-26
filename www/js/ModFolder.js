@@ -6,6 +6,7 @@ import { bindVideoTiles, videoItemsFromRows, videoTileHtml,
          openVideoViewer, fmtDuration } from './PhotoViewer_Video.js'
 import { ArchiveBox, assignArchiveButtons, buildingArchive }
     from './Archives_UI.js'
+import { tagsHtml, tagLink, TagsSuggest } from './Tags.js'
 
 
 /**
@@ -129,7 +130,8 @@ export class ModFolder extends ModuleBase {
         if (tags.length) {
             tpl.assign('tags')
             for (let tag of tags)
-                tpl.assign('tag', {'title': escapeHtml(tag)})
+                tpl.assign('tag', {'title': escapeHtml(tag),
+                                   'link': escapeHtml(tagLink(tag))})
         }
         const privacy = folder['privacy']
         if (privacy && privacy != 'public') {
@@ -241,6 +243,12 @@ export class ModFolder extends ModuleBase {
                 if (boxEl)
                     this.attachArchive(boxEl, inProgress)
             }
+            // 15.5: the existing tags under the tag fields of the edit
+            // forms (the choice and the autocompletion)
+            new TagsSuggest(this.ui, 'edit_folder_tags',
+                            'edit_folder_tags_hint')
+            new TagsSuggest(this.ui, 'photo_meta_tags',
+                            'photo_meta_tags_hint')
         }, 0)
         return result
     }
@@ -296,6 +304,7 @@ export class ModFolder extends ModuleBase {
             'origName': escapeHtml(photo['origName'] || ''),
             'description': escapeHtml(desc),
             'tags_text': escapeHtml(tagsText),
+            'tags_html': tagsHtml(photo['tags'] || []),
             'meta': photo['hasMeta'] ? '1' : '',
             'date': escapeHtml(photo['dateTaken'] || ''),
             'camera': escapeHtml(photo['cameraModel'] ||
@@ -303,7 +312,9 @@ export class ModFolder extends ModuleBase {
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)
-            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+            tpl.assign('tags',
+                       {'tags_text': escapeHtml(tagsText),
+                        'tags_html': tagsHtml(photo['tags'] || [])})
         return tpl.result()
     }
 
@@ -316,11 +327,14 @@ export class ModFolder extends ModuleBase {
             'thumb': escapeHtml(photo['thumb']),
             'hash': escapeHtml(photo['hash']),
             'description': escapeHtml(desc),
-            'tags_text': escapeHtml(tagsText)})
+            'tags_text': escapeHtml(tagsText),
+            'tags_html': tagsHtml(photo['tags'] || [])})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)
-            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+            tpl.assign('tags',
+                       {'tags_text': escapeHtml(tagsText),
+                        'tags_html': tagsHtml(photo['tags'] || [])})
         return tpl.result()
     }
 
@@ -340,7 +354,8 @@ export class ModFolder extends ModuleBase {
             'hash': escapeHtml(video['hash']),
             'meta_text': escapeHtml(meta.join(' \u00b7 ')),
             'description': escapeHtml(desc),
-            'tags_text': escapeHtml(tagsText)})
+            'tags_text': escapeHtml(tagsText),
+            'tags_html': tagsHtml(video['tags'] || [])})
         if (video['poster'])
             tpl.assign('poster_img',
                        {'poster_url': escapeHtml(video['poster'])})
@@ -349,7 +364,9 @@ export class ModFolder extends ModuleBase {
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)
-            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+            tpl.assign('tags',
+                       {'tags_text': escapeHtml(tagsText),
+                        'tags_html': tagsHtml(video['tags'] || [])})
         return tpl.result()
     }
 

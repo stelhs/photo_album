@@ -1,7 +1,8 @@
 <!-- ============================================================
      A found photo tile (ModSearch).
      A click opens the folder with this photo in the viewer.
-     Marks: link, thumb, name, description, tags_text, folder_display.
+     Marks: link, thumb, name, description, tags_text, tags_html,
+            folder_display.
      Blocks: description, tags.
      Embedded into: mod_search.html (photo_row block).
      ============================================================ -->
@@ -14,7 +15,7 @@
     <!-- END BLOCK: description -->
     <!-- Photo tags (when set) -->
     <!-- START BLOCK: tags -->
-        <div class="photo_tags">{tags_text}</div>
+        <div class="photo_tags">{tags_html}</div>
     <!-- END BLOCK: tags -->
     <div class="photo_result_album">{folder_display}</div>
 </div>

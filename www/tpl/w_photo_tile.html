@@ -3,7 +3,8 @@
      (album page, folder page, share page).
      The .photo_link link is used by PhotoSwipe (data-pswp-*).
      Marks: preview, original, thumb, bytes, width, height, name,
-            origName, description, tags_text, meta, date, camera.
+            origName, description, tags_text, tags_html, meta, date,
+            camera.
             preview - the 1280 px image the viewer opens (21.2), the
             original photo is loaded only on demand (button/original
             zoom), original and bytes - its url and size for that;
@@ -34,6 +35,6 @@
     <!-- END BLOCK: description -->
     <!-- Photo tags (when set) -->
     <!-- START BLOCK: tags -->
-        <div class="photo_tags">{tags_text}</div>
+        <div class="photo_tags">{tags_html}</div>
     <!-- END BLOCK: tags -->
 </div>

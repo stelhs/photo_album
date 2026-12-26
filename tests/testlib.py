@@ -57,6 +57,11 @@ def pick_port(default=None, env_name=None):
     return pick_ports(1, default=default, env_name=env_name)[0]
 
 
+# 7.2: the configuration files of the project
+CONF_FILES = ('photoalbum.conf', 'http_server.conf', 'users.conf',
+              'sync.conf')
+
+
 def prepare_work(work, port=None, confHook=None):
     # Working directory for a test server: symlinks to the project code
     # plus a private config and storage. Returns the port actually used.
@@ -77,33 +82,44 @@ def prepare_work(work, port=None, confHook=None):
     if os.path.islink(dst) or os.path.isfile(dst):
         os.remove(dst)
     os.symlink(os.path.join(ROOT, 'photoalbum.py'), dst)
-    with open(os.path.join(ROOT, 'configs', 'photoalbum.conf'),
-              encoding='utf-8') as f:
-        conf = f.read()
-    conf = re.sub(r'"web_host"\s*:\s*"[^"]*"', '"web_host": "127.0.0.1"',
-                  conf, count=1)
-    conf = re.sub(r'"web_port"\s*:\s*\d+', '"web_port": %d' % int(port),
-                  conf, count=1)
-    # 27.x: the storage of a test is always its own directory inside the
-    # work dir. The real config of a server points to an absolute storage
-    # (for example /storage/photo_album): copying it as it is would make
-    # a test change the real photo archive.
-    conf = re.sub(r'"storageDir"\s*:\s*"[^"]*"',
-                  '"storageDir": "storage"', conf, count=1)
-    # 27.x: the reserve of free disk space is a setting of a production
-    # server (1 GB by default); a test must not depend on the free space
-    # of the machine it runs on (a tmpfs /tmp may be smaller). The tests
-    # that need a full disk fake shutil.disk_usage themselves.
-    conf = re.sub(r'"minFreeDiskSpace"\s*:\s*\d+',
-                  '"minFreeDiskSpace": 0', conf, count=1)
-    if confHook is not None:
-        conf = confHook(conf)
-    checkWorkPaths(conf, work)
+    # 7.2: the configuration is spread over several files of configs/;
+    # every one of them is copied into the work dir and patched there
+    parts = {}
+    for name in CONF_FILES:
+        src = os.path.join(ROOT, 'configs', name)
+        if not os.path.isfile(src):
+            continue
+        with open(src, encoding='utf-8') as f:
+            text = f.read()
+        if name == 'http_server.conf':
+            text = re.sub(r'"web_host"\s*:\s*"[^"]*"',
+                          '"web_host": "127.0.0.1"', text, count=1)
+            text = re.sub(r'"web_port"\s*:\s*\d+',
+                          '"web_port": %d' % int(port), text, count=1)
+        if name == 'photoalbum.conf':
+            # 27.x: the storage of a test is always its own directory
+            # inside the work dir. The real config of a server points to
+            # an absolute storage (for example /storage/photo_album):
+            # copying it as it is would make a test change the real
+            # photo archive.
+            text = re.sub(r'"storageDir"\s*:\s*"[^"]*"',
+                          '"storageDir": "storage"', text, count=1)
+            # 27.x: the reserve of free disk space is a setting of a
+            # production server (1 GB by default); a test must not
+            # depend on the free space of the machine it runs on (a
+            # tmpfs /tmp may be smaller). The tests that need a full
+            # disk fake shutil.disk_usage themselves.
+            text = re.sub(r'"minFreeDiskSpace"\s*:\s*\d+',
+                          '"minFreeDiskSpace": 0', text, count=1)
+        if confHook is not None:
+            text = confHook(text)
+        checkWorkPaths(text, work)
+        parts[name] = text
     confDir = os.path.join(work, 'configs')
     os.makedirs(confDir, exist_ok=True)
-    confPath = os.path.join(confDir, 'photoalbum.conf')
-    with open(confPath, 'w', encoding='utf-8') as f:
-        f.write(conf)
+    for name, text in parts.items():
+        with open(os.path.join(confDir, name), 'w', encoding='utf-8') as f:
+            f.write(text)
     with open(os.path.join(work, '.configs_dir'), 'w',
               encoding='utf-8') as f:
         f.write(confDir + os.sep)

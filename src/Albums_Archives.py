@@ -391,7 +391,7 @@ class AlbumsArchives():
                 totalFiles += 1
                 totalBytes += file['size']
         if source == 'share' and totalBytes > s.shareMaxSize():
-            raise AlbumsArchives.TooLarge(
+            raise ArchiveTooLarge(
                 "share archive max size is %s (need %s)" % (
                     humanSize(s.shareMaxSize()), humanSize(totalBytes)))
         blobs = albums.blobs
@@ -500,10 +500,6 @@ class AlbumsArchives():
             raise ArchiveError(
                 "%d archive(s) are already building, wait for them" % (
                     len(building)), code='archiveBusy')
-
-    class TooLarge(ArchiveError):
-        def __init__(s, message=''):
-            super().__init__(message, code='tooLarge')
 
     # ----- building -----
 
