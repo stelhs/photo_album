@@ -101,13 +101,13 @@ export class Ui {
         const [module, args] = this.urlParse()
         if (module && module.name() == 'folder') {
             return {'path': args['path'] || '',
-                    'createDateFolder': false}
+                    'createDateAlbum': false}
         }
         if (module && module.name() == 'album_tree') {
             return {'path': args['path'] || '',
-                    'createDateFolder': true}
+                    'createDateAlbum': true}
         }
-        return {'path': '', 'createDateFolder': true}
+        return {'path': '', 'createDateAlbum': true}
     }
 
     uploadShow() {

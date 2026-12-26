@@ -733,7 +733,8 @@ python-пакетов нет. Опционально используются py
      В режиме редактирования папки есть кнопка «Добавить медиа» (правее
      «Назад»).
 13.2. Загрузка — одним POST-запросом на /api/folder/photo?path=...&name=...
-     (или создать папку даты: createDateFolder=1&parentPath=...), тело —
+     (или создать папку даты: createDateAlbum=1&parentPath=...; старое
+     имя флага createDateFolder=1 сервер тоже принимает), тело —
      сам файл (не multipart), Content-Type — тип файла. Тело читается
      потоково (streamBody=True): лимит maxUploadSize (json/form) на него не
      действует; проверяются maxPhotoSize/maxVideoSize, квота видео и
@@ -1317,7 +1318,7 @@ python-пакетов нет. Опционально используются py
      POST /api/folder/delete         удалить (confirmRequired при скрытом)
      POST /api/folder/date           папка с текущей датой
      POST /api/folder/photo          загрузка файла (тело — файл), ?path=&name=
-                                     или ?createDateFolder=1&parentPath=&name=
+                                     или ?createDateAlbum=1&parentPath=&name=
      POST /api/folder/photo/delete   {path, linkName} удалить ссылку (фото
                                      из папки; блоб — если сирота)
      POST /api/folder/photos/copy    {from, to, names[]} копировать ссылки
@@ -1599,8 +1600,8 @@ python-пакетов нет. Опционально используются py
      статические ссылки index.html/share.html, наличие PhotoSwipe и
      ui.css, UTF-8 шаблонов.
 25.9. Критерии готовности: всё из разделов 8–24 работает; python3
-     tests/run_all.py завершается с failed checks: 0 (918 проверок:
-     http 54, client 50, storage 283, features 273, it 132, reliability 70,
+     tests/run_all.py завершается с failed checks: 0 (920 проверок:
+     http 54, client 51, storage 283, features 274, it 132, reliability 70,
      sync 56);
      на пустом хранилище создаётся пользователь defaultUser и пустое
      дерево; на существующем хранилище миграции идут сами; сервер работает

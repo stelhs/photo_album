@@ -437,6 +437,19 @@ ck.check('the album tree page shows the counters of the opened folder '
          "this.folderMeta(folder)" in treeJs and
          "'meta': escapeHtml(this.folderMeta(folder))" in treeJs and
          'if (this.path) {' in treeJs)
+uploadJs = open(os.path.join(JS, 'Uploader.js'),
+                encoding='utf-8').read()
+ck.check('the page and the server agree on the date album flag (7.4)',
+         "createDateAlbum=1&parentPath=" in uploadJs and
+         "this.target['createDateAlbum']" in uploadJs and
+         "createDateFolder=1" not in uploadJs and
+         "'createDateAlbum': true" in uiJs2 and
+         "args.get('createDateAlbum'," in
+         open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
+              encoding='utf-8').read() and
+         "args.get('createDateFolder')" in
+         open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
+              encoding='utf-8').read())
 ck.check('the shared folders path is clickable breadcrumbs (13.4)',
          'breadcrumbs_html' in shareRowTpl and
          'path_text' not in shareRowTpl and

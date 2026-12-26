@@ -641,6 +641,18 @@ ck.check('upload with createDateAlbum makes a folder and stores the file',
          out.get('kind') == 'photo' and
          re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d',
                   out.get('folder', {}).get('name', '')), (st, out))
+# the pages used to send the flag as createDateFolder: that name must
+# keep working (a page kept in the browser cache keeps sending it)
+st, out = admin.json('POST',
+                     '/api/folder/photo?createDateFolder=1&parentPath=%s'
+                     '&name=date_old.png' % quote(pubPath),
+                     photoBytes('datefileold'),
+                     headers={'Content-Type': 'image/png'})
+ck.check('upload with the old createDateFolder flag still works',
+         st == 200 and out.get('path', '').startswith(pubPath + '/') and
+         out.get('kind') == 'photo' and
+         re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d',
+                  out.get('folder', {}).get('name', '')), (st, out))
 # copy/move via API
 st, out = admin.json('POST', '/api/folder', {'name': 'Источник'})
 srcPath = out.get('path')

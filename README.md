@@ -67,12 +67,12 @@ python3 -i photoalbum.py          # интерактивная консоль ph
 ```
 python3 tests/run_all.py           # все 7 наборов, свои временные папки и порты
 python3 tests/it_test.py           # 132 проверки API
-python3 tests/features_test.py     # 273 проверки API: роли, приватность, папки, поиск, теги, ссылки
+python3 tests/features_test.py     # 274 проверки API: роли, приватность, папки, поиск, теги, ссылки
 python3 tests/storage_test.py      # 283 проверки хранилища, актуализации, консоли
 python3 tests/sync_test.py         # 56 проверок синхронизации (локально, без SSH)
 python3 tests/http_test.py         # 54 проверки встроенного HttpServer
 python3 tests/reliability_test.py  # 70 проверок надёжности хранилища
-python3 tests/client_test.py       # 50 проверок шаблонов и JS-модулей
+python3 tests/client_test.py       # 51 проверка шаблонов и JS-модулей
 ```
 
 Тесты поднимают собственный сервер в изолированной временной папке и рабочий
@@ -660,12 +660,12 @@ Photo_album/
 │   ├── run_all.py           # запуск всех наборов, итог 0 failed
 │   ├── testlib.py           # общий каркас: порты, рабочая папка, Client, check
 │   ├── it_test.py           # 132 проверки API
-│   ├── features_test.py     # 273 проверки API (роли, папки, поиск, теги, ссылки)
+│   ├── features_test.py     # 274 проверки API (роли, папки, поиск, теги, ссылки)
 │   ├── storage_test.py      # 283 проверки хранилища, актуализации, консоли
 │   ├── sync_test.py         # 56 проверок синхронизации (без SSH)
 │   ├── reliability_test.py  # 70 проверок надёжности
 │   ├── http_test.py         # 54 проверки lib/HttpServer.py
-│   ├── client_test.py       # 50 проверок шаблонов и JS
+│   ├── client_test.py       # 51 проверка шаблонов и JS
 │   ├── exif_fixture.py      # сборка тестовых EXIF-блоков для тестов
 │   └── fixtures/            # clip.mp4 (2 c), test.png, test.jpg
 ├── src/
@@ -1078,7 +1078,7 @@ HTTP 404). Ошибки авторизации — `errCode: "authErr"` (HTTP 40
 | DELETE | `/api/archive/{id}` | да | отменить сборку или удалить архив |
 | GET | `/api/shares` | да | включённые публичные ссылки (`path`, `link`, `token`, `shareSubfolders`, `shareExpired`, `shareRemaining`, `canClose`) |
 | POST | `/api/share/close` | да | `{path}` — закрыть шаринг (администратор или автор шаринга) |
-| POST | `/api/folder/photo?path=&name=&createDateFolder=` | да | загрузить фото (тело запроса — файл, Content-Type = mime); при `createDateFolder=1` создаётся папка даты |
+| POST | `/api/folder/photo?path=&name=&createDateAlbum=` | да | загрузить фото (тело запроса — файл, Content-Type = mime); при `createDateAlbum=1` создаётся папка даты (старое имя `createDateFolder=1` тоже принимается) |
 | POST | `/api/folder/photo/delete` | да | удалить фото из папки |
 | POST | `/api/folder/photos/copy` | да | копировать фото в папку |
 | POST | `/api/folder/photos/move` | да | перенести фото в папку |

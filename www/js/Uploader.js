@@ -27,7 +27,7 @@ export class Uploader {
         this.ui = ui
         this.input = null
         this.panel = null
-        this.target = {'path': '', 'createDateFolder': true}
+        this.target = {'path': '', 'createDateAlbum': true}
         this.uploading = false
         this.cancelled = false
         this.current = null
@@ -61,7 +61,7 @@ export class Uploader {
         return this.panel
     }
 
-    // target: {path, createDateFolder}
+    // target: {path, createDateAlbum}
     open(target={}) {
         this.ensureDom()
         if (this.uploading) {
@@ -69,7 +69,7 @@ export class Uploader {
             return
         }
         this.target = {'path': target['path'] || '',
-                       'createDateFolder': !!target['createDateFolder']}
+                       'createDateAlbum': !!target['createDateAlbum']}
         this.input.value = ''
         this.input.click()
     }
@@ -316,8 +316,10 @@ export class Uploader {
     }
 
     fileUrl(file) {
-        if (this.targetPath === null && this.target['createDateFolder']) {
-            return '/api/folder/photo?createDateFolder=1&parentPath=' +
+        if (this.targetPath === null && this.target['createDateAlbum']) {
+            // 7.4: the flag of the date album (the server reads the
+            // same name; the old createDateFolder is still accepted)
+            return '/api/folder/photo?createDateAlbum=1&parentPath=' +
                    encodeURIComponent(this.target['path']) +
                    '&name=' + encodeURIComponent(file.name)
         }

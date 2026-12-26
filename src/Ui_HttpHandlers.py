@@ -1619,7 +1619,11 @@ class UiHttpHandlers():
         name = args.get('name', 'media')
         mime = s.uploadMime(conn)
         contentLength = int(getattr(conn, '_contentLength', 0) or 0)
-        createDate = s.boolValue(args.get('createDateAlbum'))
+        # 7.4: the flag of the upload into a date album; the pages
+        # used to send it as createDateFolder, that name is accepted too
+        # (a page kept in the browser cache keeps sending it)
+        createDate = s.boolValue(args.get('createDateAlbum',
+                                          args.get('createDateFolder')))
         if createDate:
             parentPath = s.parentForCreate(
                 access, args.get('parentPath', args.get('path', '')))
