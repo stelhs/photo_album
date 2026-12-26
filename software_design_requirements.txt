@@ -69,8 +69,13 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
                       (running/paused/stopping/stopped), StopException.
                       ВСЕ фоновые и периодические работы — только через Task.
   lib/Syslog.py       лог (строки "Syslog:" в stdout/журнал сервиса).
-  lib/ConfParser.py   конфиг configs/photoalbum.conf (JSON с #-комментариями,
-                      .configs_dir).
+  lib/ConfParser.py   конфиг из каталога configs/ (JSON с #-комментариями,
+                      .configs_dir); ОБРАЗЦЫ настроек лежат в репозитории в
+                      def_configs/ (photoalbum.conf, http_server.conf,
+                      users.conf, sync.conf), а рабочая конфигурация —
+                      каталог configs/ (в .gitignore, отдельный git
+                      владельца): код читает configs/, тесты берут образцы
+                      из def_configs/ (testlib.prepare_work).
   lib/common.py       fileGetContent/filePutContent/filePutAtomic, humanSize,
                       now/nowMs, wildcardMatch, confInt/confStr, FileError.
   lib/Storage.py      долговременное хранилище значений (Storage).
@@ -178,14 +183,24 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   Album_Privacy.py -> class AlbumPrivacy -> Album.Privacy;
   Album_Meta.py -> class AlbumMeta -> Album.Meta;
   Album_Blob.py -> class AlbumBlob -> Album.Blob;
-  AlbumBlob_Hash.py -> class AlbumBlobHash -> Album.Blob.Hash;
-  AlbumBlob_Name.py -> class AlbumBlobName -> Album.Blob.Name;
+  Album_Blob_Hash.py -> class AlbumBlobHash -> Album.Blob.Hash;
+  Album_Blob_Name.py -> class AlbumBlobName -> Album.Blob.Name;
   Album_Photo.py -> class AlbumPhoto -> Album.Photo;
   Album_Video.py -> class AlbumVideo -> Album.Video;
   Albums_Access.py -> class AlbumsAccess -> Albums.Access;
   Albums_Blobs.py -> class AlbumsBlobs -> Albums.Blobs;
   Albums_Archives.py -> class AlbumsArchives -> Albums.Archives;
   Users_User_Scope.py -> class UsersUserScope -> UsersUser.Scope.
+- ИМЯ ФАЙЛА ПОВТОРЯЕТ ИЕРАРХИЮ КЛАССОВ (требование владельца): каждый
+  уровень пути «Владелец.Часть(.Подчасть)» — это сегмент имени файла,
+  разделённый подчёркиванием, а имя класса — те же сегменты слитно:
+      Album.Blob.Hash  ->  Album_Blob_Hash.py  ->  class AlbumBlobHash
+      Album.Blob.Name  ->  Album_Blob_Name.py  ->  class AlbumBlobName
+      Album.Tags       ->  Album_Tags.py       ->  class AlbumTags
+      UsersUser.Scope  ->  Users_User_Scope.py ->  class UsersUserScope
+  То есть «AlbumBlob_Hash.py» — неправильное имя (по нему не видно, что
+  Hash лежит внутри Blob): подчёркивание ставится на каждой границе
+  уровней, а не только перед последним.
 - Префикс файла показывает владельца: Albums_*.py — части коллекции
   Albums, Album_*.py — части одного альбома Album, Users_User_*.py —
   части пользователя. Если класс про конкретный альбом — он Album_*, а
@@ -204,11 +219,11 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
   `class` в файле родителя. Такой класс получает свой файл
   Владелец_Часть.py (см. правило имён выше), а внизу файла владельца
   прикрепляется тонким присваиванием:
-      # AlbumBlob_Hash.py -> class AlbumBlobHash -> Album.Blob.Hash
-      # AlbumBlob_Name.py -> class AlbumBlobName -> Album.Blob.Name
+      # Album_Blob_Hash.py -> class AlbumBlobHash -> Album.Blob.Hash
+      # Album_Blob_Name.py -> class AlbumBlobName -> Album.Blob.Name
       # в конце Album_Blob.py
-      from AlbumBlob_Hash import AlbumBlobHash
-      from AlbumBlob_Name import AlbumBlobName
+      from Album_Blob_Hash import AlbumBlobHash
+      from Album_Blob_Name import AlbumBlobName
       AlbumBlob.Hash = AlbumBlobHash
       AlbumBlob.Name = AlbumBlobName
   Поэтому в файле класса допустим ровно ОДИН `class` (исключение —

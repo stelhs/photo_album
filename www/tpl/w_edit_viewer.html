@@ -1,0 +1,43 @@
+<!-- ============================================================
+     The big photo of the folder edit mode (ModFolder, 11.7).
+     A click on a photo tile opens the photo larger in this overlay
+     with the same marks as the tile: the checkbox (select), the
+     pencil (edit the metadata) and the cross (delete). A click on
+     the background or the Escape key closes it; the "Original" chip
+     loads the full-size file instead of the 1280 px preview.
+     Blocks:
+       edit_viewer - the overlay; subblocks:
+         original_btn - the "Original" chip (when there is an
+                        original different from the preview)
+     Marks (edit_viewer): name (file name), preview (the 1280 px image
+            to show first), tags_html (the tags as links)
+     Embedded into: ModFolder.js (ModFolder.openEditViewer).
+     ============================================================ -->
+<!-- START BLOCK: edit_viewer -->
+<div class="edit_viewer" id="edit_viewer"
+     onclick="ui.pushUiEvent('editViewerClose')">
+    <div class="edit_viewer_box" onclick="event.stopPropagation()">
+        <img class="edit_viewer_img" id="edit_viewer_img"
+             src="{preview}" alt="{name}">
+        <span class="edit_viewer_check" id="edit_viewer_check"
+              title="Отметить фото"
+              onclick="ui.pushUiEvent('editViewerSelect')"></span>
+        <span class="edit_viewer_edit" id="edit_viewer_edit"
+              title="Изменить описание и теги"
+              onclick="ui.pushUiEvent('editViewerEdit')">&#9998;</span>
+        <span class="edit_viewer_del" id="edit_viewer_del"
+              title="Удалить фото"
+              onclick="ui.pushUiEvent('editViewerDelete')">&times;</span>
+        <div class="edit_viewer_bar">
+            <span class="edit_viewer_name">{name}</span>
+            <!-- The "Original" chip: loads the full-size photo -->
+            <!-- START BLOCK: original_btn -->
+                <span class="edit_viewer_orig" id="edit_viewer_orig"
+                      onclick="ui.pushUiEvent('editViewerOriginal')">
+                    Оригинал</span>
+            <!-- END BLOCK: original_btn -->
+            <span class="edit_viewer_tags">{tags_html}</span>
+        </div>
+    </div>
+</div>
+<!-- END BLOCK: edit_viewer -->

@@ -2,14 +2,14 @@
      A "Shared folders" row of the status page
      (13.4): path, link, expiry, share mode, author and
      the "Close access" button (to the administrator or author).
-     Marks: path_text, link, expired_text, mode_text, created_text,
-            author_text, path.
+     Marks: breadcrumbs_html, link, expired_text, mode_text,
+            created_text, author_text, path.
      Blocks:
        close_btn - the "Close access" button
      Embedded into: w_status_shares.html (share_row block).
      ============================================================ -->
 <div class="share_row">
-    <div class="share_row_path">{path_text}</div>
+    <div class="share_row_path">{breadcrumbs_html}</div>
     <div class="share_row_meta">Ссылка:
         <a href="{link}" target="_blank" rel="noopener">{link}</a></div>
     <div class="share_row_meta">Режим: {mode_text}

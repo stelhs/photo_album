@@ -1,15 +1,22 @@
 <!-- ============================================================
      A photo tile in the folder edit mode (ModFolder).
-     A click on the tile selects the photo, the cross deletes it,
-     the pencil edits its metadata.
-     Marks: name, thumb, hash, description, tags_text, tags_html.
+     A click on the tile opens the photo larger (ModFolder
+     .openEditViewer, w_edit_viewer.html); the checkbox of the tile
+     selects the photo, the cross deletes it, the pencil edits its
+     metadata.
+     Marks: name, thumb, hash, preview, original, description,
+            tags_text, tags_html.
      Blocks: description, tags.
      Embedded into: mod_folder.html (photo_edit_row block).
      ============================================================ -->
 <div class="photo_tile selectable" data-name="{name}"
-     onclick="ui.pushUiEvent('photoSelect', this.dataset)">
-    <img src="{thumb}" loading="lazy" alt="{name}">
-    <span class="photo_check"></span>
+     data-hash="{hash}" data-preview="{preview}"
+     data-original="{original}"
+     onclick="ui.pushUiEvent('photoView', this.dataset)">
+    <img data-thumb="{thumb}" alt="{name}">
+    <span class="photo_check" data-name="{name}"
+          onclick="event.stopPropagation();
+              ui.pushUiEvent('photoSelect', this.dataset)"></span>
     <span class="photo_del" data-name="{name}"
           onclick="event.stopPropagation();
               ui.pushUiEvent('photoDelete', this.dataset)">&times;</span>

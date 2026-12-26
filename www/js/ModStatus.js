@@ -580,8 +580,9 @@ export class ModStatus extends ModuleBase {
         const author = row['shareCreatedByLogin'] || ''
         tpl.assign(null, {
             'path': escapeHtml(row['path']),
-            'path_text': escapeHtml(row['displayPath'] ?
-                '/ ' + row['displayPath'] : '/'),
+            // 13.4: the path is clickable - the same breadcrumbs as
+            // in the album tree (every level opens that album)
+            'breadcrumbs_html': this.sharePathHtml(row),
             'link': escapeHtml(row['link'] || ''),
             'mode_text': escapeHtml(row['shareMode'] ||
                 (row['shareSubfolders'] ? 'с подпапками' : 'только папка')),
@@ -591,6 +592,28 @@ export class ModStatus extends ModuleBase {
         if (row['canClose'])
             tpl.assign('close_btn')
         return tpl.result()
+    }
+
+    // 13.4: the address of a shared album as clickable breadcrumbs:
+    // "Альбомы / Индастриал / Бункеры / Бункер 703"
+    sharePathHtml(row) {
+        const crumbs = (row['breadcrumbs'] || []).slice()
+        let html = this.ui.tplRender('w_breadcrumbs.html', 'crumb_link',
+                                     {'link': escapeHtml(mklink('album_tree')),
+                                      'title': 'Альбомы'})
+        for (let crumb of crumbs) {
+            const name = String((crumb && crumb['name']) || '').trim()
+            if (!name)
+                continue
+            html += this.ui.tplRender('w_breadcrumbs.html', 'crumb_sep')
+            const link = crumb['path'] ?
+                mklink('album_tree', {'path': crumb['path']}) :
+                mklink('album_tree')
+            html += this.ui.tplRender('w_breadcrumbs.html', 'crumb_link',
+                                      {'link': escapeHtml(link),
+                                       'title': escapeHtml(name)})
+        }
+        return html
     }
 
     async runOperation(url, data={}) {

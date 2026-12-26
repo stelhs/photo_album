@@ -98,7 +98,8 @@ Application (src/Application.py) — единственное место, где
   1. Syslog("Application")            — лог;
   2. ConfPhotoAlbum()                — настройки из четырёх файлов configs/
      (photoalbum.conf, http_server.conf, users.conf, sync.conf) в один
-     словарь conf.photoalbum;
+     словарь conf.photoalbum; образцы этих файлов лежат в репозитории в
+     def_configs/ (configs/ — отдельный git владельца, в .gitignore);
   3. Users(pa)                       — читает users.json, создаёт админа;
   4. Albums(pa)                      — читает/сканирует хранилище,
      внутри создаёт AlbumsBlobs (Blobs) и делает actualize() при старте;
@@ -314,9 +315,9 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   блоба: dict + tags(), privacy(), updatedAt(), conflictWinner(),
   require(key), withDefaults()). Отдельных файлов Tags.py, PrivacyLevel.py,
   Meta.py больше нет (27.5).
-  Album.Blob.Hash (src/AlbumBlob_Hash.py, класс AlbumBlobHash) — sha256-
+  Album.Blob.Hash (src/Album_Blob_Hash.py, класс AlbumBlobHash) — sha256-
   идентификатор блоба: parse, fromString (иначе BlobHashError), isValid,
-  blobName(ext). Album.Blob.Name (src/AlbumBlob_Name.py, класс
+  blobName(ext). Album.Blob.Name (src/Album_Blob_Name.py, класс
   AlbumBlobName) — имя файла блоба "<hash>.<ext>": parse, fromString,
   fromHash, hash(), ext(). Оба — части самого блоба, но КАЖДАЯ В СВОЁМ
   ФАЙЛЕ (5.x: один класс — один файл, вложенный класс — тоже отдельный
@@ -325,7 +326,7 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   AlbumBlobName, поэтому в коде и консоли это Album.Blob.Hash и
   Album.Blob.Name (27.5). Файлов BlobHash.py/BlobName.py нет; AlbumBlobHash
   зависит от AlbumBlobName внутри метода blobName (локальный импорт), а
-  AlbumBlobName импортирует AlbumBlob_Hash сверху — цикла нет. У инстанса
+  AlbumBlobName импортирует Album_Blob_Hash сверху — цикла нет. У инстанса
   блоба те же значения берутся методами: blob.hash() -> Album.Blob.Hash,
   blob.blobName() -> Album.Blob.Name, blob.ext().
   GpsPoint — координаты (lat/lon/alt, isValid).
@@ -734,7 +735,10 @@ START BLOCK / END BLOCK).
       (выбор папки), ArchiveBox (архив), PhotoViewer/VideoViewer
       (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
       TaskWindow (окно задачи/экран обслуживания), SharePage (публичная
-      страница).
+      страница), ThumbQueue (очередь миниатюр плиток: только видимые, по
+      2 одновременно; сбрасывается в Ui.render и Share.render, чтобы
+      переход не ждал картинок — 21.3), Tags.js (ссылки-теги и подсказка
+      тегов — 15.5).
   Быстродействие на телефоне (21): состояние задач — long-poll
       /api/task?wait=25 (TaskWindow.js и Share.js; при document.hidden
       запросов нет, при ошибке сети пауза 2/4/8/15 с); «Статус» опрашивает
@@ -748,12 +752,45 @@ START BLOCK / END BLOCK).
       data-photo-bytes; просмотрщик по умолчанию показывает preview, а
       оригинал подгружает по кнопке «Оригинал» (HD, блок original_icon) или
       при приближении больше ORIGINAL_ZOOM=2.5x (PhotoViewer.showOriginal/
-      showPreview, подмена img.pswp__img без сдвига масштаба); «Скачать» и
-      «Поделиться» всегда берут оригинал; PhotoSwipe (244 КБ) грузится
+      showPreview, подмена img.pswp__img без сдвига масштаба); кнопка HD
+      показывает состояние цветом (серая -> синяя viewer_hd_loading ->
+      зелёная viewer_hd_on, syncOriginalButton); внизу подписи — строка
+      разрешения (PhotoViewer.resolutionText, блок caption_resolution):
+      «показано 1280×853 (превью) · загружается 4032×2720 (оригинал)» —
+      размер уже загруженной картинки и отдельно размер той, что грузится
+      сейчас (ожидаемый размер превью считается из размеров оригинала и
+      config.previewSize из /api/setup); перерисовка по событию load/error
+      картинки (ловля на элементе просмотрщика) и по syncOriginalButton;
+      рядом — счётчики папки «12 фото · 3 подпапки» (galleryCountersText
+      читает data-photos-total/data-child-count с элемента галереи, их
+      ставит страница перед lightboxOpen);
+      «Скачать» и «Поделиться» всегда берут оригинал; PhotoSwipe (244 КБ) грузится
       динамическим import() при первом открытии просмотрщика;
       StrontiumTpl кэширует разобранные шаблоны и регулярки блоков
       (blockPairCache, skeletonCache); Ui держит шаблоны в localStorage по
       версии (pa_templates) и берёт пользователя из /api/setup.
+  Режим редактирования папки (11.7): плитка фото (w_photo_edit_tile.html)
+      несёт data-hash/preview/original и по клику шлёт photoView —
+      ModFolder.openEditViewer строит поверх страницы окно w_edit_viewer.html
+      (#edit_viewer) с увеличенным фото (сначала preview, чип «Оригинал»
+      подменяет на оригинал) и теми же ярлычками: чекбокс (editViewerSelect ->
+      onPhotoSelect), карандаш (editViewerEdit -> onPhotoMetaShow, карточка
+      правки фото), крестик (editViewerDelete -> onPhotoDelete); закрытие —
+      клик по фону, Esc, смена адреса (hashchange) или новый рендер папки.
+      Просмотрщик PhotoSwipe в режиме правки не открывается.
+  Миниатюры: в шаблонах плиток и карточек у картинки нет src — адрес в
+      data-thumb (w_photo_tile, w_photo_edit_tile, w_video_tile,
+      w_video_edit_tile, w_photo_result, w_video_result, w_folder_card,
+      w_folder_card_share, w_folder_tile). ThumbQueue.attach(root) ставит
+      видимые картинки в очередь (IntersectionObserver, запас 250 px) и
+      грузит по 2; при догрузке порции строк очередь подключают к новым
+      плиткам (ModFolder/ModAlbumTree/Share), при переходе ThumbQueue
+      .cancel() снимает src у незагруженных и очищает очередь.
+  Раздел «Альбомы» (ModAlbumTree, mod_album_tree.html): для открытой
+      папки (#album_tree?path=...) есть блок folder_header — имя, описание
+      и счётчики «N фото · M видео · K подпапок» (folderMeta; 10.4.1),
+      то есть та же шапка, что на странице папки; на корневом уровне её
+      нет (счётчики — в карточках подпапок).
   Навигация на публичной странице (20.6): та же строка крошек, что и в
   основном проекте (шаблоны w_breadcrumbs_share.html, breadcrumbsHtml в
   Share.js), но корень — название пошаренного альбома (сервер отдаёт
@@ -802,6 +839,12 @@ value-помощники), где это не вредит скорости и �
   Пока задача идёт, сайт закрыт (503 maintenance) для всех, кроме
   инициатора; инициатор видит окно TaskWindow с прогрессом и кнопкой
   «Остановить» (POST /api/task/stop -> Status.cancelTask).
+
+8.3a. Страница «Статус» -> «Расшаренные папки»: строки /api/shares несут
+  breadcrumbs (Album.breadcrumbs()), ModStatus.sharePathHtml рисует путь
+  кликабельными крошками w_breadcrumbs.html: «Альбомы / Индастриал /
+  Бункеры / Бункер 703» — каждый уровень ведёт на #album_tree?path=...
+  этого альбома (как в основном альбоме).
 
 8.4. Страница «Статус».
   GET /api/status -> UiHttpHandlers.status -> Status.state (задачи,
@@ -989,7 +1032,7 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     Album.Photo.Tags is Album.Tags        # True: теги медиа — части Album
     Album.Video.Meta is Album.Meta
     Album.Blob.Hash is AlbumBlobHash      # части блоба, свои файлы (5.x)
-    Album.Blob.Name is AlbumBlobName      # AlbumBlob_Hash.py/.Name.py
+    Album.Blob.Name is AlbumBlobName      # Album_Blob_Hash.py/.Name.py
     Album.Blob.Hash.parse(photo.hash())   # Album.Blob.Hash: <sha256>
     Album.Blob.Name('%s.jpg' % hash).hash()   # -> Album.Blob.Hash
     Album.Blob.Hash(hash).blobName('jpg') # -> Album.Blob.Name: <sha256>.jpg

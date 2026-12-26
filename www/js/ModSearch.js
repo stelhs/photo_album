@@ -66,9 +66,14 @@ export class ModSearch extends ModuleBase {
 
     folderCardHtml(row) {
         const tpl = this.ui.tplOpen('w_folder_card.html')
-        let meta = sprintf('%d фото', row['photoCount'])
+        let meta = sprintf('%d фото', row['photoCount'] || 0)
         if (row['videoCount'])
             meta += sprintf(' \u00b7 %d видео', row['videoCount'])
+        if (row['childCount']) {
+            meta += sprintf(' \u00b7 %d %s', row['childCount'],
+                            pluralRu(row['childCount'], 'подпапка',
+                                     'подпапки', 'подпапок'))
+        }
         tpl.assign(null, {
             'link': escapeHtml(
                 mklink('album_tree', {'path': row['path']})),

@@ -1333,6 +1333,123 @@ a.tag:hover {
     top: 34px;
 }
 
+/* 11.7: the big photo of the folder edit mode: a click on a tile opens
+   the photo larger with the marks of the tile (checkbox, pencil, cross) */
+.edit_viewer {
+    position: fixed;
+    left: 0px;
+    top: 0px;
+    right: 0px;
+    bottom: 0px;
+    z-index: 4000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(0, 0, 0, 0.88);
+}
+
+.edit_viewer_box {
+    position: relative;
+    max-width: 96vw;
+    max-height: 94vh;
+    display: inline-block;
+}
+
+.edit_viewer_img {
+    display: block;
+    max-width: 96vw;
+    max-height: 94vh;
+    width: auto;
+    height: auto;
+    border-radius: 4px;
+}
+
+.edit_viewer_box .edit_viewer_check,
+.edit_viewer_box .edit_viewer_edit,
+.edit_viewer_box .edit_viewer_del {
+    position: absolute;
+    top: 8px;
+    width: 34px;
+    height: 34px;
+    line-height: 32px;
+    text-align: center;
+    border-radius: 50%;
+    background-color: rgba(0, 0, 0, 0.65);
+    color: #fff;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+    z-index: 2;
+}
+
+.edit_viewer_box .edit_viewer_check {
+    left: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    font-size: 17px;
+}
+
+.edit_viewer_box .edit_viewer_check.selected {
+    background-color: #2b7670;
+}
+
+.edit_viewer_box .edit_viewer_edit {
+    left: 50px;
+    font-size: 16px;
+    font-weight: 400;
+}
+
+.edit_viewer_box .edit_viewer_del {
+    right: 8px;
+}
+
+.edit_viewer_bar {
+    position: absolute;
+    left: 0px;
+    right: 0px;
+    bottom: 0px;
+    padding: 8px 10px;
+    box-sizing: border-box;
+    background: linear-gradient(rgba(0, 0, 0, 0),
+                                rgba(0, 0, 0, 0.75));
+    color: #fff;
+    font-size: 14px;
+    border-radius: 0px 0px 4px 4px;
+}
+
+.edit_viewer_name {
+    word-break: break-word;
+}
+
+.edit_viewer_tags {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.edit_viewer_orig {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 6px;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    color: #9fd3ff;
+}
+
+/* 21.2: the resolution line of the viewer caption: the size of the
+   image shown now and of the one loading at this moment */
+.pswp .pswp__resolution,
+.pswp .pswp__folder {
+    display: block;
+    margin-top: 6px;
+    font-size: 12px;
+    opacity: 0.75;
+    letter-spacing: 0.2px;
+}
+
 .pswp .pswp__tags {
     display: block;
     font-size: 13px;

@@ -10,7 +10,7 @@ class AlbumBlobHash(str):
     subclass, so a hash goes wherever a hash string went before, but it
     knows the rules of a hash — the validation of the text and the name
     of the blob file that carries it. It is a part of the blob:
-    AlbumBlob_Hash.py -> AlbumBlobHash -> Album.Blob.Hash.
+    Album_Blob_Hash.py -> AlbumBlobHash -> Album.Blob.Hash.
     """
 
     HASH_RE = re.compile(r'^[0-9a-f]{64}$')
@@ -86,9 +86,9 @@ class AlbumBlobHash(str):
         Returns:
             AlbumBlobName: the file name "<hash>.<ext>" of this blob.
         """
-        # Local import: the name keeps the hash, so AlbumBlob_Name
+        # Local import: the name keeps the hash, so Album_Blob_Name
         # imports this module at the top and no cycle appears
-        from AlbumBlob_Name import AlbumBlobName
+        from Album_Blob_Name import AlbumBlobName
         return AlbumBlobName("%s.%s" % (str(s), str(ext).lstrip('.')))
 
     def __repr__(s):

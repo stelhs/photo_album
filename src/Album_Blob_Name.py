@@ -1,7 +1,7 @@
 import re
 
 from Exceptions import *
-from AlbumBlob_Hash import AlbumBlobHash
+from Album_Blob_Hash import AlbumBlobHash
 
 
 class AlbumBlobName(str):
@@ -11,7 +11,7 @@ class AlbumBlobName(str):
     names every physical media file by the hash of its content and the
     extension of its type; the name keeps those two parts apart and
     validates the shape (5.x, 6.2). It is a part of the blob:
-    AlbumBlob_Name.py -> AlbumBlobName -> Album.Blob.Name.
+    Album_Blob_Name.py -> AlbumBlobName -> Album.Blob.Name.
     """
 
     BLOB_RE = re.compile(r'^([0-9a-f]{64})\.([a-z0-9]{1,5})$')

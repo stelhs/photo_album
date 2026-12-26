@@ -7,6 +7,7 @@ import { ModSearch } from './ModSearch.js'
 import { ModStatus } from './ModStatus.js'
 import { ModUsers } from './ModUsers.js'
 import { Uploader } from './Uploader.js'
+import { ThumbQueue } from './ThumbQueue.js'
 import { startTaskWatch, taskStateNow, taskWindowState }
     from './TaskWindow.js'
 
@@ -140,6 +141,10 @@ export class Ui {
     }
 
     async render(retried=false) {
+        // 21.3: the page is being changed: the thumbnails of the old
+        // one let their connections go, so the request of the new page
+        // does not wait behind the pictures
+        ThumbQueue.cancel()
         const [module, args] = this.urlParse()
         this.currentArgs = args
         const tpl = this.tplOpen('body.html')
@@ -422,6 +427,8 @@ export class Ui {
     contentSet(html) {
         this.divMainContent.innerHTML = html
         this.topbarBind()
+        // 21.3: the thumbnails of the page are loaded by the queue
+        ThumbQueue.attach(this.divMainContent)
     }
 
     topbarBind() {

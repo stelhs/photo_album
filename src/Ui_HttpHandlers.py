@@ -697,7 +697,11 @@ class UiHttpHandlers():
                                            'shareArchiveMaxSize',
                                            1073741824),
             'minFreeDiskSpace': confInt(s.conf.photoalbum,
-                                        'minFreeDiskSpace', 1000000000)}
+                                        'minFreeDiskSpace', 1000000000),
+            # 21.2: the viewer shows the preview size in the caption
+            'thumbSize': confInt(s.conf.photoalbum, 'thumbSize', 320),
+            'previewSize': confInt(s.conf.photoalbum, 'previewSize',
+                                   1280)}
         syncInfo = s.pa.status.syncInfo()
         setup['config']['syncRole'] = syncInfo.get('role', 'server')
         setup['config']['syncConfigured'] = bool(

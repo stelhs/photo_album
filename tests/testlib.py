@@ -82,11 +82,12 @@ def prepare_work(work, port=None, confHook=None):
     if os.path.islink(dst) or os.path.isfile(dst):
         os.remove(dst)
     os.symlink(os.path.join(ROOT, 'photoalbum.py'), dst)
-    # 7.2: the configuration is spread over several files of configs/;
-    # every one of them is copied into the work dir and patched there
+    # 7.2: the samples of the configuration live in def_configs/ (the
+    # real configs/ of the owner is a separate repository); every file
+    # is copied into the work dir and patched there
     parts = {}
     for name in CONF_FILES:
-        src = os.path.join(ROOT, 'configs', name)
+        src = os.path.join(ROOT, 'def_configs', name)
         if not os.path.isfile(src):
             continue
         with open(src, encoding='utf-8') as f:

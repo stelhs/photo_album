@@ -7,6 +7,7 @@ import { bindVideoTiles, videoItemsFromRows, videoTileHtml,
 import { ArchiveBox, assignArchiveButtons, buildingArchive }
     from './Archives_UI.js'
 import { tagsHtml, tagLink, TagsSuggest } from './Tags.js'
+import { ThumbQueue } from './ThumbQueue.js'
 
 
 /**
@@ -40,9 +41,19 @@ export class ModFolder extends ModuleBase {
         this.videosTotal = 0
         this.loadingMore = false
         this.moreObserver = null
+        // 11.7: the big photo of the edit mode (null when it is closed)
+        this.editViewer = null
+        // the overlay is closed when the page is left or Escape is hit
+        window.addEventListener('hashchange', () => this.closeEditViewer())
+        document.addEventListener('keydown', (e) => {
+            if (e.key == 'Escape')
+                this.closeEditViewer()
+        })
     }
 
     async html(args) {
+        // 11.7: a new page of the folder closes the big photo
+        this.closeEditViewer()
         this.path = args['path'] || ''
         if (!this.path) {
             this.stopLightbox()
@@ -86,17 +97,7 @@ export class ModFolder extends ModuleBase {
         const editLink = mklink('folder', {'path': this.path, 'edit': '1'})
         const cancelLink = mklink('folder', {'path': this.path})
 
-        let meta = sprintf('%d фото', folder['photoCount'])
-        if (folder['videoCount'])
-            meta += sprintf(' \u00b7 %d видео', folder['videoCount'])
-        if (folder['childCount']) {
-            meta += sprintf(' \u00b7 %d %s', folder['childCount'],
-                            pluralRu(folder['childCount'],
-                                     'подпапка', 'подпапки', 'подпапок'))
-        }
-        if (folder['videoSize'])
-            meta += sprintf(' \u00b7 видео %s',
-                            formatSize(folder['videoSize']))
+        const meta = this.folderMeta(folder)
 
         tpl.assign(null)
         tpl.assign('page_body', {
@@ -275,13 +276,30 @@ export class ModFolder extends ModuleBase {
             tpl.assign('share_close')
     }
 
+    // 9.1.5: the counters of a folder: "N photos · M videos ·
+    // K subfolders" (the same line in the header and in the tiles)
+    folderMeta(row) {
+        let meta = sprintf('%d фото', row['photoCount'] || 0)
+        if (row['videoCount'])
+            meta += sprintf(' \u00b7 %d видео', row['videoCount'])
+        if (row['childCount']) {
+            meta += sprintf(' \u00b7 %d %s', row['childCount'],
+                            pluralRu(row['childCount'], 'подпапка',
+                                     'подпапки', 'подпапок'))
+        }
+        if (row['videoSize'])
+            meta += sprintf(' \u00b7 видео %s',
+                            formatSize(row['videoSize']))
+        return meta
+    }
+
     folderTileHtml(row) {
         const tpl = this.ui.tplOpen('w_folder_tile.html')
         tpl.assign(null, {
             'link': escapeHtml(
                 mklink('album_tree', {'path': row['path']})),
             'title': escapeHtml(row['name']),
-            'meta': escapeHtml(sprintf('%d фото', row['photoCount']))})
+            'meta': escapeHtml(this.folderMeta(row))})
         if (row['cover'])
             tpl.assign('cover_img', {'cover': escapeHtml(row['cover'])})
         else
@@ -326,6 +344,8 @@ export class ModFolder extends ModuleBase {
             'name': escapeHtml(photo['name']),
             'thumb': escapeHtml(photo['thumb']),
             'hash': escapeHtml(photo['hash']),
+            'preview': escapeHtml(photo['preview'] || photo['url'] || ''),
+            'original': escapeHtml(photo['url'] || ''),
             'description': escapeHtml(desc),
             'tags_text': escapeHtml(tagsText),
             'tags_html': tagsHtml(photo['tags'] || [])})
@@ -442,13 +462,17 @@ export class ModFolder extends ModuleBase {
                 videoHtml.push(videoTileHtml(this.ui, videos[i]))
             }
             const photoGrid = $$('photo_grid')
-            if (photoGrid && photoHtml.length)
+            if (photoGrid && photoHtml.length) {
                 photoGrid.insertAdjacentHTML('beforeend',
                                              photoHtml.join(''))
+                ThumbQueue.attach(photoGrid)
+            }
             const videoGrid = $$('video_grid')
-            if (videoGrid && videoHtml.length)
+            if (videoGrid && videoHtml.length) {
                 videoGrid.insertAdjacentHTML('beforeend',
                                              videoHtml.join(''))
+                ThumbQueue.attach(videoGrid)
+            }
             this.photoOffset = Math.max(
                 this.photoOffset,
                 Math.min(this.photosTotal, offset + photos.length))
@@ -565,6 +589,12 @@ export class ModFolder extends ModuleBase {
         const grid = $$('photo_grid')
         if (!grid)
             return
+        // 11.2: the viewer caption shows the counters of the folder
+        if (this.folder) {
+            grid.dataset.photosTotal = String(
+                this.folder['photosTotal'] || this.photosTotal || 0)
+            grid.dataset.childCount = String(this.folder['childCount'] || 0)
+        }
         const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
         lightboxOpen(grid, (lightbox, pswp) =>
             registerViewerUi(lightbox, pswp, this.ui)).then((lightbox) => {
@@ -594,6 +624,105 @@ export class ModFolder extends ModuleBase {
             if (chk)
                 chk.textContent = on ? '\u2713' : ''
         }
+        // 11.7: the same checkbox in the big photo of the edit mode
+        const boxChk = $$('edit_viewer_check')
+        if (boxChk && this.editViewer) {
+            const on = this.selected.has(this.editViewer['name'])
+            boxChk.textContent = on ? '\u2713' : ''
+            boxChk.classList.toggle('selected', on)
+        }
+    }
+
+    // ----- 11.7: the big photo of the folder edit mode -----
+
+    // A click on a photo tile in edit mode shows the photo larger with
+    // the marks of the tile: checkbox, pencil and cross
+    onPhotoView(evData) {
+        const name = (evData && evData['name']) || ''
+        if (!name)
+            return
+        let photo = null
+        for (let row of (this.folder ? (this.folder['photos'] || []) : [])) {
+            if (row['name'] == name) {
+                photo = row
+                break
+            }
+        }
+        this.openEditViewer({
+            'name': name,
+            'hash': (evData && evData['hash']) || (photo && photo['hash']) ||
+                '',
+            'preview': (evData && evData['preview']) ||
+                (photo && (photo['preview'] || photo['url'])) || '',
+            'original': (evData && evData['original']) ||
+                (photo && photo['url']) || '',
+            'tags': (photo && photo['tags']) || [],
+            'size': (photo && photo['size']) || 0})
+    }
+
+    // Builds the overlay and adds it to the document
+    openEditViewer(data) {
+        this.closeEditViewer()
+        if (!data || !data['name'])
+            return
+        this.editViewer = data
+        const tpl = this.ui.tplOpen('w_edit_viewer.html')
+        tpl.assign(null)
+        tpl.assign('edit_viewer', {
+            'name': escapeHtml(data['name']),
+            'preview': escapeHtml(data['preview']),
+            'tags_html': tagsHtml(data['tags'] || [])})
+        if (data['original'] && data['original'] != data['preview'])
+            tpl.assign('original_btn')
+        const holder = document.createElement('div')
+        holder.innerHTML = tpl.result()
+        const el = holder.firstElementChild
+        if (!el)
+            return
+        document.body.appendChild(el)
+        this.applySelectionDom()
+    }
+
+    closeEditViewer() {
+        this.editViewer = null
+        const el = $$('edit_viewer')
+        if (el && el.parentNode)
+            el.parentNode.removeChild(el)
+    }
+
+    // 11.7: the "Original" chip loads the full-size photo in place
+    onEditViewerOriginal() {
+        const data = this.editViewer
+        if (!data)
+            return
+        const img = $$('edit_viewer_img')
+        if (img && data['original'])
+            img.src = data['original']
+        const chip = $$('edit_viewer_orig')
+        if (chip && chip.parentNode)
+            chip.parentNode.removeChild(chip)
+    }
+
+    onEditViewerSelect() {
+        if (!this.editViewer)
+            return
+        this.onPhotoSelect({'name': this.editViewer['name']})
+    }
+
+    onEditViewerEdit() {
+        const data = this.editViewer
+        if (!data)
+            return
+        this.closeEditViewer()
+        this.onPhotoMetaShow({'hash': data['hash'], 'name': data['name']})
+    }
+
+    async onEditViewerDelete() {
+        const data = this.editViewer
+        if (!data)
+            return
+        this.closeEditViewer()
+        await this.onPhotoDelete({'name': data['name']})
     }
 
     selectionError(msg) {
@@ -1025,6 +1154,18 @@ export class ModFolder extends ModuleBase {
             return this.onDownloadVideos()
         case 'photoSelect':
             return this.onPhotoSelect(evData)
+        case 'photoView':
+            return this.onPhotoView(evData)
+        case 'editViewerClose':
+            return this.closeEditViewer()
+        case 'editViewerSelect':
+            return this.onEditViewerSelect()
+        case 'editViewerEdit':
+            return this.onEditViewerEdit()
+        case 'editViewerDelete':
+            return this.onEditViewerDelete()
+        case 'editViewerOriginal':
+            return this.onEditViewerOriginal()
         case 'selectAll':
             return this.onSelectAll()
         case 'selectNone':

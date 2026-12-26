@@ -3,6 +3,8 @@ import { lightboxOpen, registerViewerUi } from './PhotoViewer.js'
 import { bindVideoTiles, videoItemsFromRows, videoTileHtml }
     from './PhotoViewer_Video.js'
 import { ArchiveBox } from './Archives_UI.js'
+import { tagsHtml } from './Tags.js'
+import { ThumbQueue } from './ThumbQueue.js'
 
 // 21.4: the share page keeps the same long-poll of the task state
 const WAIT_SECONDS = 25
@@ -354,13 +356,17 @@ class SharePage {
                 videoHtml.push(videoTileHtml(this, videos[i]))
             }
             const photoGrid = document.getElementById('photo_grid')
-            if (photoGrid && photoHtml.length)
+            if (photoGrid && photoHtml.length) {
                 photoGrid.insertAdjacentHTML('beforeend',
                                              photoHtml.join(''))
+                ThumbQueue.attach(photoGrid)
+            }
             const videoGrid = document.getElementById('video_grid')
-            if (videoGrid && videoHtml.length)
+            if (videoGrid && videoHtml.length) {
                 videoGrid.insertAdjacentHTML('beforeend',
                                              videoHtml.join(''))
+                ThumbQueue.attach(videoGrid)
+            }
             this.photoOffset = Math.max(
                 this.photoOffset,
                 Math.min(this.photosTotal, offset + photos.length))
@@ -495,17 +501,21 @@ class SharePage {
             'origName': escapeHtml(photo.origName || ''),
             'description': escapeHtml(desc),
             'tags_text': escapeHtml(tagsText),
+            'tags_html': tagsHtml(photo.tags || []),
             'meta': '',
             'date': '',
             'camera': ''})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)
-            tpl.assign('tags', {'tags_text': escapeHtml(tagsText)})
+            tpl.assign('tags', {'tags_text': escapeHtml(tagsText),
+                                'tags_html': tagsHtml(photo.tags || [])})
         return tpl.result()
     }
 
     render() {
+        // 21.3: the previous page lets its thumbnail connections go
+        ThumbQueue.cancel()
         this.stopLightbox()
         const folder = this.folder
         const folders = folder.folders || []
@@ -516,6 +526,12 @@ class SharePage {
         let counts = sprintf('%d фото', this.photosTotal)
         if (this.videosTotal)
             counts += sprintf(' \u00b7 %d видео', this.videosTotal)
+        // 13.4: the number of subfolders of the shared folder
+        const childCount = Number(folder.childCount || folders.length || 0)
+        if (childCount)
+            counts += sprintf(' \u00b7 %d %s', childCount,
+                              pluralRu(childCount, 'подпапка',
+                                       'подпапки', 'подпапок'))
 
         const tpl = this.tplOpen('share_page.html')
         tpl.assign(null)
@@ -563,10 +579,16 @@ class SharePage {
                 this.videoOffset < this.videosTotal)
             tpl.assign('more_btn')
         this.div.innerHTML = tpl.result()
+        // 21.3: the thumbnails of the page are loaded by the queue
+        ThumbQueue.attach(this.div)
 
         // 21.5: the viewer and PhotoSwipe are loaded on demand (async)
         const grid = document.getElementById('photo_grid')
         if (grid) {
+            // 11.2: the viewer caption shows the counters of the folder
+            grid.dataset.photosTotal = String(this.photosTotal || 0)
+            grid.dataset.childCount =
+                String(folder.childCount || folders.length || 0)
             const token = (this._lightboxToken =
                 (this._lightboxToken || 0) + 1)
             lightboxOpen(grid, (lightbox, pswp) =>

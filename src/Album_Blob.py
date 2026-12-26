@@ -1,7 +1,7 @@
 import os
 
-from AlbumBlob_Hash import AlbumBlobHash
-from AlbumBlob_Name import AlbumBlobName
+from Album_Blob_Hash import AlbumBlobHash
+from Album_Blob_Name import AlbumBlobName
 
 
 class AlbumBlob():

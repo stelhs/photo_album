@@ -8,9 +8,13 @@
        info_icon     - the "Info" button icon (exif/video, 11.5)
        original_icon - the "Original" button (HD) of the photo viewer
        caption       - the caption under a photo; subblocks:
-         caption_text - "Name - description" (line breaks kept)
-         caption_tags - photo tags
-         caption_meta - "date - camera" line (11.2)
+         caption_text       - "Name - description" (line breaks kept)
+         caption_tags       - photo tags
+         caption_meta       - "date - camera" line (11.2)
+         caption_resolution - the resolution line: what is shown now
+                              and what is loading at this moment (21.2)
+         caption_folder     - "N фото · K подпапок" of the folder the
+                              photo is from (11.2)
        video_viewer  - the video viewer markup (10.10):
          video      - the <video controls playsinline> element
          error_text - playback error text (10.9)
@@ -74,6 +78,14 @@
     <!-- START BLOCK: caption_tags -->
         <span class="pswp__tags">{tags_html}</span>
     <!-- END BLOCK: caption_tags -->
+    <!-- Resolution of the loaded image and of the one loading now -->
+    <!-- START BLOCK: caption_resolution -->
+        <span class="pswp__resolution">{resolution}</span>
+    <!-- END BLOCK: caption_resolution -->
+    <!-- Counters of the folder the photo is from -->
+    <!-- START BLOCK: caption_folder -->
+        <span class="pswp__folder">{folder}</span>
+    <!-- END BLOCK: caption_folder -->
 <!-- END BLOCK: caption -->
 
 <!-- The video viewer (10.3-10.10): shading, player, caption on the

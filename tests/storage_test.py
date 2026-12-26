@@ -1408,8 +1408,8 @@ ck.check('activeBuilding has no archives when nothing is being built',
 ck.section('value objects and entities')
 from GpsPoint import GpsPoint
 from Album import Album
-from AlbumBlob_Hash import AlbumBlobHash
-from AlbumBlob_Name import AlbumBlobName
+from Album_Blob_Hash import AlbumBlobHash
+from Album_Blob_Name import AlbumBlobName
 from Options import Options
 from Users_User import UsersUser
 from Session import Session
@@ -2068,8 +2068,8 @@ ck.check('Album owns the parts of its media and its values',
 ck.check('the hash and the name are parts of the blob itself',
          Album.Blob.Hash is AlbumBlobHash and
          Album.Blob.Name is AlbumBlobName and
-         AlbumBlobHash.__module__ == 'AlbumBlob_Hash' and
-         AlbumBlobName.__module__ == 'AlbumBlob_Name' and
+         AlbumBlobHash.__module__ == 'Album_Blob_Hash' and
+         AlbumBlobName.__module__ == 'Album_Blob_Name' and
          Album.Blob.Hash('a' * 64).blobName('jpg') ==
          '%s.jpg' % ('a' * 64) and
          Album.Blob.Name('%s.PNG' % ('b' * 64)).hash() == 'b' * 64 and
@@ -2308,11 +2308,11 @@ ck.check('pa.tags() and pa.search(tag=...) answer from the console',
 
 # ===== 7.2: the configuration is split over several files =====
 
-ck.section('configuration: four files of configs/')
+ck.section('configuration: four sample files of def_configs/')
 from ConfPhotoAlbum import ConfPhotoAlbum
 from ConfParser import ConfParser
 
-repoConfDir = os.path.join(HERE, '..', 'configs')
+repoConfDir = os.path.join(HERE, '..', 'def_configs')
 repoConf = ConfParser()
 repoConf.confDirectory = repoConfDir
 repoFiles = {}
@@ -2368,6 +2368,22 @@ ck.check('an old single photoalbum.conf is still read',
 ck.check('ConfParser.hasConfig tells whether a file is there',
          repoConf.hasConfig('photoalbum.conf') and
          not repoConf.hasConfig('no-such-file.conf'))
+emptyWork = os.path.join(WORK, 'empty_work')
+os.makedirs(os.path.join(emptyWork, 'configs'), exist_ok=True)
+cwdSave = os.getcwd()
+os.chdir(emptyWork)
+try:
+    try:
+        ConfPhotoAlbum()
+        missingConfErr = ''
+    except Exception as e:
+        missingConfErr = str(e)
+finally:
+    os.chdir(cwdSave)
+ck.check('without configs/ the error tells to copy def_configs/',
+         'def_configs/' in missingConfErr and
+         'configs/' in missingConfErr and
+         'no configuration file' in missingConfErr, missingConfErr)
 
 # ===== final: summary after all operations =====
 

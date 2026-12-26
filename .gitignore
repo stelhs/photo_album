@@ -1,6 +1,10 @@
 # runtime data of the local instance
 storage/
 
+# 7.2: the real configuration is not in this repository: configs/ is a
+# separate git repository of the owner (the samples are in def_configs/)
+configs/
+
 # python bytecode
 __pycache__/
 *.pyc

@@ -4,6 +4,9 @@
      Order: the address line (breadcrumbs) -> folders, photos, videos ->
      the action buttons and the archives.
      Blocks:
+       folder_header       - the header of the opened folder: name,
+                             description and the counters (10.4.1);
+                             subblocks description, meta
        create_btn          - the "New folder" button (when allowed)
        delete_btn          - the "Delete" button (for nested folders)
        edit_btn            - the "Edit" link
@@ -35,6 +38,19 @@
          finger from a phone -->
     <div class="breadcrumbs" id="breadcrumbs">{breadcrumbs_html}</div>
     <div class="error_msg" id="album_tree_error"></div>
+
+    <!-- Header of the opened folder: name, description and the counters
+         "N фото · M видео · K подпапок" (10.4.1). The root level has no
+         header: the counters are in the cards of its subfolders -->
+    <!-- START BLOCK: folder_header -->
+        <div class="folder_header">
+            <h1>{name}</h1>
+            <!-- START BLOCK: description -->
+                <div class="folder_description">{description}</div>
+            <!-- END BLOCK: description -->
+            <div class="folder_meta">{meta}</div>
+        </div>
+    <!-- END BLOCK: folder_header -->
 
     <!-- Warning: the level has hidden content.
          The number of hidden objects is never shown. -->

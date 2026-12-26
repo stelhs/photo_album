@@ -2481,6 +2481,9 @@ class Albums():
                 'path': folder.path(),
                 'name': folder.title(),
                 'displayPath': s.displayPath(folder.path()),
+                # 13.4: the address of the shared album as clickable
+                # breadcrumbs (the same links as in the album tree)
+                'breadcrumbs': folder.breadcrumbs(),
                 'token': token,
                 'link': '/s/%s' % token,
                 'shareEnabled': True,
@@ -2822,6 +2825,10 @@ class Albums():
         parentRel = None
         if relPath:
             parentRel = relPath.rsplit('/', 1)[0] if '/' in relPath else ''
+        folders = ([s.shareAlbumBrief(root, child)
+                    for child in s.childAlbums(current.path())
+                    if s.shareVisible(root, child)]
+                   if root.shareSubfolders() else [])
         return {'name': current.title(),
                 'description': current.description(),
                 'tags': current.tags(),
@@ -2839,11 +2846,9 @@ class Albums():
                 'limit': limit,
                 'photoCount': len(photoLinks),
                 'videoCount': len(videoLinks),
+                'childCount': len(folders),
                 'shareSubfolders': root.shareSubfolders(),
-                'folders': ([s.shareAlbumBrief(root, child)
-                             for child in s.childAlbums(current.path())
-                             if s.shareVisible(root, child)]
-                            if root.shareSubfolders() else [])}
+                'folders': folders}
 
     # ----- restore links from tree.json -----
 

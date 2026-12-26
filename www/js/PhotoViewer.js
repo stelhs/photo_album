@@ -62,12 +62,100 @@ function originalSrc(data) {
 // 21.2: the states of the "Original" button (HD): grey - the preview is
 // shown, blue - the original is loading, green - the original is shown
 export function syncOriginalButton(pswp, slide) {
-    if (!pswp || !pswp.originalButton)
+    if (!pswp)
         return
-    const shown = !!(slide && slide.pswpOriginalShown)
-    const loading = !!(slide && slide.pswpOriginalLoading)
-    pswp.originalButton.classList.toggle('viewer_hd_loading', loading)
-    pswp.originalButton.classList.toggle('viewer_hd_on', shown)
+    if (pswp.originalButton) {
+        const shown = !!(slide && slide.pswpOriginalShown)
+        const loading = !!(slide && slide.pswpOriginalLoading)
+        pswp.originalButton.classList.toggle('viewer_hd_loading', loading)
+        pswp.originalButton.classList.toggle('viewer_hd_on', shown)
+    }
+    // 21.2: the resolution line of the caption follows the loading
+    if (pswp.captionUpdate)
+        pswp.captionUpdate()
+}
+
+
+// 21.2: "1280x853" - the size of an image in pixels
+function sizeText(width, height) {
+    const w = Number(width || 0)
+    const h = Number(height || 0)
+    return (w && h) ? (w + '\u00d7' + h) : ''
+}
+
+
+// 21.2: the expected size of the preview image: the original scaled down
+// to previewSize with the same proportions (the server keeps them)
+export function previewSizeText(data, previewSize) {
+    const w = Number((data && data.width) || 0)
+    const h = Number((data && data.height) || 0)
+    if (!w || !h)
+        return ''
+    const limit = Number(previewSize || 0) || 1280
+    const scale = Math.min(1, limit / Math.max(w, h))
+    if (scale >= 1)
+        return sizeText(w, h)
+    return sizeText(Math.round(w * scale), Math.round(h * scale))
+}
+
+
+// 11.2: the counters of the folder the photo comes from (the numbers
+// are put on the gallery element by the page: data-photos-total and
+// data-child-count)
+export function galleryCountersText(pswp) {
+    const gallery = pswp ? pswp.galleryElement : null
+    const data = gallery ? (gallery.dataset || {}) : {}
+    const photos = Number(data.photosTotal || 0)
+    if (!photos)
+        return ''
+    const parts = [sprintf('%d фото', photos)]
+    const children = Number(data.childCount || 0)
+    if (children) {
+        parts.push(sprintf('%d %s', children,
+                           pluralRu(children, 'подпапка', 'подпапки',
+                                    'подпапок')))
+    }
+    return parts.join(' \u00b7 ')
+}
+
+
+// 21.2: the resolution line of the viewer: the size of the image that
+// is on the screen now (loaded in full) and, separately, the size of
+// the image that is loading at this moment (preview or original)
+export function resolutionText(pswp, slide, previewSize) {
+    if (!slide || !slide.data)
+        return ''
+    const data = slide.data
+    const img = slideImage(pswp, slide)
+    const originalUrl = data.photoOriginal || ''
+    const src = img ? (img.getAttribute('src') || '') : ''
+    const isOriginalSrc = !!(originalUrl && src && src == originalUrl)
+    const loaded = img && img.naturalWidth ?
+        sizeText(img.naturalWidth, img.naturalHeight) : ''
+    const originalSize = sizeText(data.width, data.height)
+    const previewText = previewSizeText(data, previewSize) || 'превью'
+    let loadingKind = ''
+    let loadingSize = ''
+    if (slide.pswpOriginalLoading) {
+        loadingKind = 'оригинал'
+        loadingSize = originalSize || ''
+    } else if (img && !img.complete) {
+        loadingKind = isOriginalSrc ? 'оригинал' : 'превью'
+        loadingSize = isOriginalSrc ? originalSize : previewText
+    } else if (!loaded) {
+        loadingKind = 'превью'
+        loadingSize = previewText
+    }
+    const parts = []
+    if (loaded) {
+        parts.push('показано ' + loaded +
+                   (isOriginalSrc ? ' (оригинал)' : ' (превью)'))
+    }
+    if (loadingKind) {
+        parts.push('загружается ' + (loadingSize ?
+                   (loadingSize + ' ') : '') + '(' + loadingKind + ')')
+    }
+    return parts.join(' \u00b7 ')
 }
 
 
@@ -94,12 +182,9 @@ export function showOriginal(pswp, slide=null) {
     if (slide.pswpOriginalLoading || slide.pswpOriginalShown)
         return
     slide.pswpOriginalLoading = true
-    // the button turns blue at the very click: the user sees that the
-    // download of the original has started
-    if (pswp && pswp.originalButton) {
-        pswp.originalButton.classList.remove('viewer_hd_on')
-        pswp.originalButton.classList.add('viewer_hd_loading')
-    }
+    // the button turns blue at the very click and the resolution line
+    // says what size is loading now
+    syncOriginalButton(pswp, slide)
     const loader = new Image()
     loader.onload = () => {
         slide.pswpOriginalLoading = false
@@ -213,6 +298,9 @@ export async function lightboxOpen(gallery, onRegister=null) {
         const pswp = lightbox.pswp
         if (!pswp)
             return
+        // 11.2: the caption reads the counters of the folder from the
+        // gallery element (data-photos-total, data-child-count)
+        pswp.galleryElement = gallery
         pswp.on('viewportSize', () => applyViewport(pswp))
         const onViewportChange = () => {
             if (!pswp.isOpen)
@@ -332,14 +420,21 @@ export function registerCaption(lightbox, pswp, provider) {
         onInit: (el, pswp) => {
             el.className = el.className + ' pswp__caption album_photo_caption'
             const update = () => {
-                const data = pswp.currSlide ? pswp.currSlide.data : null
+                const slide = pswp.currSlide || null
+                const data = slide ? slide.data : null
                 const caption = data ? slideCaption(data) : ''
                 const tags = data && data.pswpTags ? data.pswpTags : ''
                 const metaLine = data ?
                     captionMetaText(data.pswpDate, '', data.pswpCamera) : ''
+                const cfg = (provider && provider.config) ?
+                    provider.config : {}
+                const resolution = resolutionText(pswp, slide,
+                                                  cfg['previewSize'])
+                const folderLine = galleryCountersText(pswp)
                 const tpl = provider.tplOpen('photo_viewer.html')
                 tpl.assign(null)
-                if (caption || tags || metaLine) {
+                if (caption || tags || metaLine || resolution ||
+                        folderLine) {
                     tpl.assign('caption')
                     if (caption) {
                         tpl.assign('caption_text', {
@@ -354,11 +449,45 @@ export function registerCaption(lightbox, pswp, provider) {
                         tpl.assign('caption_tags', {
                             'tags_html': tagsHtml(slideTags(data))})
                     }
+                    if (resolution) {
+                        // 21.2: the loaded size and the loading size
+                        tpl.assign('caption_resolution', {
+                            'resolution': escapeHtml(resolution)})
+                    }
+                    if (folderLine) {
+                        // 11.2: how many photos and subfolders the
+                        // folder of the photo has
+                        tpl.assign('caption_folder', {
+                            'folder': escapeHtml(folderLine)})
+                    }
                 }
                 el.innerHTML = tpl.result()
                 el.style.display =
-                    (caption || tags || metaLine) ? 'block' : 'none'
+                    (caption || tags || metaLine || resolution ||
+                     folderLine) ? 'block' : 'none'
             }
+            // 21.2: the resolution line follows the loading of the photo:
+            // load events do not bubble, the capture phase on the viewer
+            // element catches them, and the caption is redrawn
+            pswp.captionUpdate = update
+            const root = pswp.element || document
+            const onLoad = (e) => {
+                const target = e.target
+                if (!target || target.tagName != 'IMG')
+                    return
+                if (pswp.element && target.closest &&
+                        !pswp.element.contains(target))
+                    return
+                update()
+            }
+            root.addEventListener('load', onLoad, true)
+            root.addEventListener('error', onLoad, true)
+            pswp.on('close', () => {
+                root.removeEventListener('load', onLoad, true)
+                root.removeEventListener('error', onLoad, true)
+                if (pswp.captionUpdate === update)
+                    pswp.captionUpdate = null
+            })
             // 15.5: the tags of the caption are links to the search by
             // that tag: the viewer is closed and the search page opens
             el.addEventListener('click', (e) => {

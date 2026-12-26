@@ -240,9 +240,10 @@ ck.check('the status page polls 3 s in quiet times and 1 s while busy',
          'static POLL_MS = 3000' in statusJs and
          'static POLL_BUSY_MS = 1000' in statusJs and
          'document.hidden' in statusJs)
+# 21.3: the thumbnail goes into the queue (data-thumb); the link of the
+# tile still opens the 1280 px preview in the viewer
 ck.check('a tile shows the thumbnail and the viewer the preview (21.2)',
-         'loading="lazy"' in tileTpl and
-         'decoding="async"' in tileTpl and
+         'data-thumb="{thumb}"' in tileTpl and
          'href="{preview}"' in tileTpl and
          'data-photo-original="{original}"' in tileTpl)
 ck.check('the viewer loads the original only on demand (21.2)',
@@ -302,17 +303,18 @@ ck.check('the HD button has three states: grey, blue, green (21.2)',
          'syncOriginalButton' in viewerJs and
          '.viewer_hd_loading {' in cssJs and
          '.viewer_hd_on {' in cssJs and
-         'pswp.originalButton.classList.add(\'viewer_hd_loading\')'
-         in viewerJs and
+         "classList.toggle('viewer_hd_loading', loading)" in viewerJs and
+         "classList.toggle('viewer_hd_on', shown)" in viewerJs and
          'background-color: #9fd3ff' in cssJs and
          'background-color: #7ddc9a' in cssJs)
 showOrig = viewerJs[viewerJs.index('export function showOriginal'):
                     viewerJs.index('export function showPreview')]
+shownAt = showOrig.index('slide.pswpOriginalShown = true')
 ck.check('the HD button turns blue at the click and green when loaded',
-         showOrig.index("classList.add('viewer_hd_loading')") <
+         showOrig.index('syncOriginalButton(pswp, slide)') <
          showOrig.index('loader.src = url') and
-         showOrig.index('slide.pswpOriginalShown = true') <
-         showOrig.index('syncOriginalButton(pswp, slide)') and
+         showOrig.index('syncOriginalButton(pswp, slide)', shownAt) >
+         shownAt and
          'loader.onerror' in showOrig and
          'syncOriginalButton(pswp, pswp.currSlide)' in
          showOrig[showOrig.index('loader.onerror'):],
@@ -350,5 +352,98 @@ ck.check('the status page offers the list of the sync servers (13.10)',
          'fillSyncServers' in statusJs and
          "'server': server" in statusJs and
          '.sync_box' in cssJs)
+
+# ===== 21.2/21.3/11.7/13.4: the resolution line, the thumbnail queue,
+# the big photo of the edit mode and the clickable share path =====
+
+ck.section('resolution line, thumbnail queue, edit photo, share path')
+thumbJs = open(os.path.join(JS, 'ThumbQueue.js'), encoding='utf-8').read()
+shareJs = open(os.path.join(JS, 'Share.js'), encoding='utf-8').read()
+uiJs2 = open(os.path.join(JS, 'Ui.js'), encoding='utf-8').read()
+editTpl = open(os.path.join(TPL, 'w_photo_edit_tile.html'),
+               encoding='utf-8').read()
+viewerTpl2 = open(os.path.join(TPL, 'photo_viewer.html'),
+                  encoding='utf-8').read()
+editViewerTpl = open(os.path.join(TPL, 'w_edit_viewer.html'),
+                     encoding='utf-8').read()
+shareRowTpl = open(os.path.join(TPL, 'w_status_share_row.html'),
+                   encoding='utf-8').read()
+ck.check('the viewer caption shows the loaded and the loading size (21.2)',
+         'caption_resolution' in viewerTpl2 and
+         '{resolution}' in viewerTpl2 and
+         'export function resolutionText' in viewerJs and
+         'export function previewSizeText' in viewerJs and
+         'показано' in viewerJs and 'загружается' in viewerJs and
+         "tpl.assign('caption_resolution'" in viewerJs and
+         'pswp__resolution' in cssJs and
+         "root.addEventListener('load', onLoad, true)" in viewerJs and
+         'pswp.captionUpdate = update' in viewerJs and
+         "'previewSize': confInt(s.conf.photoalbum, 'previewSize'," in
+         open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
+              encoding='utf-8').read())
+ck.check('the viewer caption shows the counters of the folder (11.2)',
+         'caption_folder' in viewerTpl2 and
+         '{folder}' in viewerTpl2 and
+         'galleryCountersText' in viewerJs and
+         'pswp.galleryElement = gallery' in viewerJs and
+         'data.photosTotal' in viewerJs and
+         'data.childCount' in viewerJs and
+         'grid.dataset.photosTotal' in folderJs and
+         'grid.dataset.photosTotal' in treeJs and
+         'grid.dataset.childCount' in shareJs and
+         '.pswp__folder' in cssJs)
+ck.check('thumbnails are loaded by the queue, not all at once (21.3)',
+         'export class ThumbQueue' in thumbJs and
+         'static LIMIT = 2' in thumbJs and
+         'IntersectionObserver' in thumbJs and
+         "img[data-thumb]" in thumbJs and
+         'static cancel()' in thumbJs and
+         'ThumbQueue.cancel()' in uiJs2 and
+         'ThumbQueue.attach(this.divMainContent)' in uiJs2 and
+         'ThumbQueue.attach(photoGrid)' in folderJs and
+         'ThumbQueue.attach(photoGrid)' in treeJs and
+         'ThumbQueue.attach(photoGrid)' in shareJs and
+         'ThumbQueue.attach(this.div)' in shareJs and
+         'data-thumb=' in tileTpl and
+         'src="{thumb}"' not in tileTpl and
+         'loading="lazy"' not in tileTpl and
+         'data-thumb=' in editTpl and
+         'data-thumb="{cover}"' in cardsTpl)
+ck.check('a click on a photo tile in edit mode opens the big photo (11.7)',
+         'photoView' in editTpl and
+         'data-preview=' in editTpl and
+         'data-original=' in editTpl and
+         "ui.pushUiEvent('photoSelect', this.dataset)" in editTpl and
+         'START BLOCK: edit_viewer' in editViewerTpl and
+         'editViewerSelect' in editViewerTpl and
+         'editViewerEdit' in editViewerTpl and
+         'editViewerDelete' in editViewerTpl and
+         'editViewerOriginal' in editViewerTpl and
+         'openEditViewer' in folderJs and
+         'closeEditViewer' in folderJs and
+         'onEditViewerSelect' in folderJs and
+         'onEditViewerEdit' in folderJs and
+         'onEditViewerDelete' in folderJs and
+         "case 'photoView':" in folderJs and
+         '.edit_viewer {' in cssJs and
+         '.edit_viewer_img {' in cssJs)
+treeTpl = open(os.path.join(TPL, 'mod_album_tree.html'),
+               encoding='utf-8').read()
+ck.check('the album tree page shows the counters of the opened folder '
+         '(10.4.1)',
+         'START BLOCK: folder_header' in treeTpl and
+         '<div class="folder_meta">{meta}</div>' in treeTpl and
+         "tpl.assign('folder_header'" in treeJs and
+         "this.folderMeta(folder)" in treeJs and
+         "'meta': escapeHtml(this.folderMeta(folder))" in treeJs and
+         'if (this.path) {' in treeJs)
+ck.check('the shared folders path is clickable breadcrumbs (13.4)',
+         'breadcrumbs_html' in shareRowTpl and
+         'path_text' not in shareRowTpl and
+         'sharePathHtml' in statusJs and
+         "tplRender('w_breadcrumbs.html', 'crumb_link'" in statusJs and
+         "'breadcrumbs': folder.breadcrumbs()" in
+         open(os.path.join(ROOT, 'src', 'Albums.py'),
+              encoding='utf-8').read())
 
 ck.finish('client checks')

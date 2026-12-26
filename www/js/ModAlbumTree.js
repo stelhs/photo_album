@@ -6,6 +6,7 @@ import { bindVideoTiles, videoItemsFromRows, videoTileHtml }
 import { ArchiveBox, assignArchiveButtons, buildingArchive }
     from './Archives_UI.js'
 import { tagsHtml, tagLink } from './Tags.js'
+import { ThumbQueue } from './ThumbQueue.js'
 
 
 /**
@@ -55,6 +56,19 @@ export class ModAlbumTree extends ModuleBase {
         const tpl = this.ui.tplOpen('mod_album_tree.html')
         tpl.assign(null, {'breadcrumbs_html':
             breadcrumbsHtml(this.ui, folder)})
+        // 10.4.1: the header of the opened folder - its name, description
+        // and the counters "N фото · M видео · K подпапок" (the same line
+        // as on the folder page); the root level has no header
+        if (this.path) {
+            tpl.assign('folder_header', {
+                'name': escapeHtml(folder['name']),
+                'description': escapeHtml(folder['description'] || ''),
+                'meta': escapeHtml(this.folderMeta(folder))})
+            if (folder['description']) {
+                tpl.assign('description',
+                           {'description': escapeHtml(folder['description'])})
+            }
+        }
 
         if (folder['canCreate'])
             tpl.assign('create_btn')
@@ -236,6 +250,12 @@ export class ModAlbumTree extends ModuleBase {
         const grid = $$('photo_grid')
         if (!grid)
             return
+        // 11.2: the viewer caption shows the counters of the folder
+        if (this.folder) {
+            grid.dataset.photosTotal = String(
+                this.folder['photosTotal'] || this.photosTotal || 0)
+            grid.dataset.childCount = String(this.folder['childCount'] || 0)
+        }
         const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
         lightboxOpen(grid, (lightbox, pswp) =>
             registerViewerUi(lightbox, pswp, this.ui)).then((lightbox) => {
@@ -307,13 +327,17 @@ export class ModAlbumTree extends ModuleBase {
                 videoHtml.push(videoTileHtml(this.ui, videos[i]))
             }
             const photoGrid = $$('photo_grid')
-            if (photoGrid && photoHtml.length)
+            if (photoGrid && photoHtml.length) {
                 photoGrid.insertAdjacentHTML('beforeend',
                                              photoHtml.join(''))
+                ThumbQueue.attach(photoGrid)
+            }
             const videoGrid = $$('video_grid')
-            if (videoGrid && videoHtml.length)
+            if (videoGrid && videoHtml.length) {
                 videoGrid.insertAdjacentHTML('beforeend',
                                              videoHtml.join(''))
+                ThumbQueue.attach(videoGrid)
+            }
             this.photoOffset = Math.max(
                 this.photoOffset,
                 Math.min(this.photosTotal, offset + photos.length))

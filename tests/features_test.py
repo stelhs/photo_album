@@ -102,6 +102,7 @@ cfg = setup.get('config') or {}
 ck.check('setup returns config and templates',
          st == 200 and 'maxPhotoSize' in cfg and 'maxVideoSize' in cfg and
          cfg.get('syncRole') == 'server' and
+         cfg.get('previewSize') == 1280 and cfg.get('thumbSize') == 320 and
          'mod_folder.html' in templates and 'photo_viewer.html' in templates
          and 'w_info_panel.html' in templates, list(cfg.keys()))
 sample = templates.get('mod_folder.html') or ''
@@ -976,6 +977,13 @@ ck.check('public share navigates into a subfolder',
          st == 200 and 'sub.png' in names(shareChild.get('photos')) and
          shareChild.get('breadcrumbs', [{}])[-1].get('name') ==
          'Подпапка', (st, out))
+# 13.4: the shared folder tells how many subfolders it has (the share
+# page shows "N фото · M видео · K подпапок" in the header)
+ck.check('the public folder JSON carries the number of subfolders',
+         shareRoot.get('childCount') == len(shareRoot.get('folders') or []) and
+         shareRoot.get('childCount', 0) >= 1 and
+         shareChild.get('childCount') == 0,
+         (shareRoot.get('childCount'), shareChild.get('childCount')))
 # 20.x: the cover of a subfolder is a public url of the share token:
 # the share page opens without a session cookie (outside the home
 # network), so a personal /api/media/ url would answer 401
@@ -1088,6 +1096,22 @@ st, out = admin.json('GET', '/api/shares')
 ck.check('shares list has no closed shares',
          not [r for r in out.get('shares', []) if r.get('token') in
               (pubToken, pubToken2)], out)
+# 13.4: the address of a shared folder comes as clickable breadcrumbs
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': pubPath, 'subfolders': True})
+pathToken = out.get('shareToken')
+st, out = admin.json('GET', '/api/shares')
+shareRows = out.get('shares') or []
+ck.check('a shared folder row carries the clickable breadcrumbs (13.4)',
+         any(r.get('path') == pubPath and
+             isinstance(r.get('breadcrumbs'), list) and
+             [c.get('name') for c in r.get('breadcrumbs') or []] and
+             r['breadcrumbs'][-1].get('path') == pubPath and
+             r['breadcrumbs'][-1].get('name') == 'Публичная'
+             for r in shareRows), shareRows)
+st, out = admin.json('POST', '/api/share/close', {'path': pubPath})
+ck.check('the share of the breadcrumbs check is closed again',
+         st == 200 and out.get('closed') is True, (st, out))
 
 # ===== audit =====
 
