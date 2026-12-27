@@ -2018,6 +2018,115 @@ else:
              blobs.placeholderJpeg()[:2] == b'\xff\xd8')
 thAlbum.delete()
 
+# ===== 21.7: the priority lane of the image generations =====
+
+ck.section('21.7: the priority lane of the image generations')
+from Albums_Blobs_ImagePool import AlbumsBlobsImagePool
+import threading as poolThreading
+import time as poolTime
+
+genPool = AlbumsBlobsImagePool(1)
+ck.check('the pool keeps the limit of the generations and its state',
+         genPool.name() == 'images' and genPool.limit() == 1 and
+         repr(genPool) == 'AlbumsBlobsImagePool:0/1' and
+         genPool.busy() == 0 and genPool.waiting() == 0, repr(genPool))
+ck.check('a taken slot is not given twice',
+         genPool.acquire(timeout=0.1) is True and genPool.busy() == 1 and
+         genPool.acquire(timeout=0.05) is False and
+         genPool.waiting() == 0)
+genPool.release()
+ck.check('a released slot is free again',
+         genPool.busy() == 0 and genPool.acquire(timeout=0.1) is True)
+genPool.release()
+ck.check('the blobs own the pool of the image generations',
+         isinstance(blobs.imagePool(), AlbumsBlobsImagePool) and
+         blobs.imagePool().limit() == blobs.IMAGE_THREADS and
+         blobs.IMAGE_WAIT_PRIORITY > blobs.IMAGE_WAIT)
+
+
+def poolWait(pool, count):
+    # waits for the given number of the waiting tickets
+    limit = poolTime.time() + 3.0
+    while pool.waiting() < count and poolTime.time() < limit:
+        poolTime.sleep(0.005)
+    return pool.waiting()
+
+
+genOrder = []
+
+
+def poolTake(pool, priority, label):
+    if pool.acquire(priority=priority, timeout=5.0):
+        genOrder.append(label)
+        poolTime.sleep(0.03)
+        pool.release()
+
+
+genPool.acquire(timeout=0.1)
+normalThread = poolThreading.Thread(target=poolTake,
+                                    args=(genPool, False, 'normal'))
+normalThread.start()
+waitedNormal = poolWait(genPool, 1)
+prioThread = poolThreading.Thread(target=poolTake,
+                                  args=(genPool, True, 'priority'))
+prioThread.start()
+waitedBoth = poolWait(genPool, 2)
+genPool.release()
+normalThread.join(5.0)
+prioThread.join(5.0)
+ck.check('a priority request goes before the ordinary one in the queue',
+         waitedNormal == 1 and waitedBoth == 2 and
+         genOrder == ['priority', 'normal'] and genPool.busy() == 0,
+         (waitedNormal, waitedBoth, genOrder))
+
+if blobs.imageTool():
+    # the preview of the viewer waits for its slot longer than a tile:
+    # all the slots are taken, the ordinary request gets the placeholder,
+    # the priority one waits and gets the image when a slot is free
+    prioAlbum = albums.createAlbum('', 'Приоритет', createdBy=1)
+    prioUp = albums.uploadPhoto(prioAlbum.path(), 'p.jpg', BIG_JPG,
+                                'image/jpeg', createdBy=1)
+    prioHash = prioUp.get('hash')
+    for name in (blobs.thumbPath(prioHash), blobs.previewPath(prioHash)):
+        if os.path.isfile(name):
+            os.remove(name)
+    savedWait = blobs.IMAGE_WAIT
+    savedPrioWait = blobs.IMAGE_WAIT_PRIORITY
+    blobs.IMAGE_WAIT = 0.2
+    blobs.IMAGE_WAIT_PRIORITY = 5.0
+    livePool = blobs.imagePool()
+    held = []
+    for i in range(blobs.IMAGE_THREADS):
+        if livePool.acquire(timeout=0.1):
+            held.append(i)
+    ordinaryOk = blobs.ensurePreview(prioHash)
+    prioResult = {}
+
+
+    def prioLoad():
+        prioResult['ok'] = blobs.ensurePreview(prioHash, priority=True)
+
+
+    prioLoader = poolThreading.Thread(target=prioLoad)
+    prioLoader.start()
+    waitedPrio = poolWait(livePool, 1)
+    if held:
+        livePool.release()
+        held.pop()
+    prioLoader.join(10.0)
+    for i in held:
+        livePool.release()
+    blobs.IMAGE_WAIT = savedWait
+    blobs.IMAGE_WAIT_PRIORITY = savedPrioWait
+    ck.check('a priority preview outwaits the tiles and is made, not '
+             'the placeholder (21.7)',
+             len(held) + 1 == blobs.IMAGE_THREADS and
+             ordinaryOk is False and waitedPrio == 1 and
+             prioResult.get('ok') is True and
+             os.path.isfile(blobs.previewPath(prioHash)),
+             (ordinaryOk, waitedPrio, prioResult))
+    prioAlbum.delete()
+
 # ===== 12.2: one size format for the whole project =====
 
 ck.section('sizes: the single format of the project')

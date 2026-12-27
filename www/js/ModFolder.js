@@ -1,7 +1,8 @@
 import { ModuleBase } from './ModuleBase.js'
 import { Ui } from './Ui.js'
 import { FolderPicker } from './FolderPicker.js'
-import { lightboxOpen, registerViewerUi } from './PhotoViewer.js'
+import { lightboxOpen, priorityUrl, registerViewerUi }
+    from './PhotoViewer.js'
 import { bindVideoTiles, videoItemsFromRows, videoTileHtml,
          openVideoViewer, fmtDuration } from './PhotoViewer_Video.js'
 import { ArchiveBox, assignArchiveButtons, buildingArchive }
@@ -53,7 +54,7 @@ export class ModFolder extends ModuleBase {
 
     async html(args) {
         // 11.7: a new page of the folder closes the big photo
-        this.closeEditViewer()
+        this.closeEditViewer(false)
         this.path = args['path'] || ''
         if (!this.path) {
             this.stopLightbox()
@@ -662,15 +663,17 @@ export class ModFolder extends ModuleBase {
 
     // Builds the overlay and adds it to the document
     openEditViewer(data) {
-        this.closeEditViewer()
+        this.closeEditViewer(false)
         if (!data || !data['name'])
             return
         this.editViewer = data
+        // 21.7: the big photo goes before the thumbnails of the tiles
+        ThumbQueue.pause()
         const tpl = this.ui.tplOpen('w_edit_viewer.html')
         tpl.assign(null)
         tpl.assign('edit_viewer', {
             'name': escapeHtml(data['name']),
-            'preview': escapeHtml(data['preview']),
+            'preview': escapeHtml(priorityUrl(data['preview'])),
             'tags_html': tagsHtml(data['tags'] || [])})
         if (data['original'] && data['original'] != data['preview'])
             tpl.assign('original_btn')
@@ -683,11 +686,16 @@ export class ModFolder extends ModuleBase {
         this.applySelectionDom()
     }
 
-    closeEditViewer() {
+    // 21.7: resume - False when the page is being rebuilt or another
+    // photo is opened at once (the tiles must not start loading)
+    closeEditViewer(resume=true) {
+        const wasOpen = !!this.editViewer
         this.editViewer = null
         const el = $$('edit_viewer')
         if (el && el.parentNode)
             el.parentNode.removeChild(el)
+        if (wasOpen && resume)
+            ThumbQueue.resume()
     }
 
     // 11.7: the "Original" chip loads the full-size photo in place

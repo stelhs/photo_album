@@ -1457,6 +1457,13 @@ ck.check('?size=preview answers the viewer image, also smaller than the '
          0 < len(prevData) < originalBytes and
          'immutable' in (hdrs.get('cache-control') or ''),
          (st, len(prevData), originalBytes))
+st, hdrs, prioData = admin.req(
+    'GET', '/api/media/%s?size=preview&priority=1' % speedHash)
+ck.check('the viewer marks its requests with priority=1 (21.7)',
+         st == 200 and hdrs.get('content-type') == 'image/jpeg' and
+         prioData == prevData and
+         'immutable' in (hdrs.get('cache-control') or ''),
+         (st, len(prioData)))
 st, hdrs, origData = admin.req('GET', '/api/media/%s' % speedHash)
 ck.check('the original photo is still served without ?size (21.2)',
          st == 200 and len(origData) == originalBytes and

@@ -282,8 +282,13 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   Генерация только по запросу (?size=...): сначала проверяется файл, потом
   наличие инструмента (imageTool(): Pillow, иначе ffmpeg), потом уже
   читается блоб; одновременно не больше IMAGE_THREADS=3 генераций
-  (семафор _imageSem), ожидание до IMAGE_WAIT=3 с; не дождались —
-  отдаётся заглушка placeholderJpeg() (16x16 JPEG ~630 Б) с no-store.
+  (пул AlbumsBlobs.ImagePool, Albums_Blobs_ImagePool.py: limit, busy,
+  waiting, acquire/release с приоритетной очередью), ожидание до
+  IMAGE_WAIT=3 с; не дождались — отдаётся заглушка placeholderJpeg()
+  (16x16 JPEG ~630 Б) с no-store. Запросы просмотрщика помечены
+  ?priority=1 (21.7): такая заявка в пуле идёт впереди обычных (миниатюр
+  плиток) и ждёт до IMAGE_WAIT_PRIORITY=20 с — фото на экране лучше
+  получить позже, чем заглушкой.
   Миниатюра сохраняется на чистом холсте (метаданные оригинала в неё не
   копируются). prepareThumbs(album) — консольный прогрев папки (не
   фоновая задача). Без Pillow и ffmpeg миниатюры не делаются, но и
@@ -733,14 +738,16 @@ START BLOCK / END BLOCK).
       ModUsers — наследники ModuleBase.
   Вспомогательные объекты: Uploader (очередь загрузки: строки файлов,
       крестик отмены / зелёный «▶» возобновления, повтор файла при обрыве
-      связи — 13.4.1/13.4.2), FolderPicker
+      связи — 13.4.1/13.4.2), ViewerLoads (порядок загрузки картинок
+      просмотрщика — 21.7), FolderPicker
       (выбор папки), ArchiveBox (архив), PhotoViewer/VideoViewer
       (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
       TaskWindow (окно задачи/экран обслуживания), SharePage (публичная
       страница), ThumbQueue (очередь миниатюр плиток: только видимые, по
       2 одновременно; сбрасывается в Ui.render и Share.render, чтобы
-      переход не ждал картинок — 21.3), Tags.js (ссылки-теги и подсказка
-      тегов — 15.5).
+      переход не ждал картинок — 21.3; pause()/resume() на время
+      просмотрщика и крупного фото в правке — 21.7), Tags.js
+      (ссылки-теги и подсказка тегов — 15.5).
   Быстродействие на телефоне (21): состояние задач — long-poll
       /api/task?wait=25 (TaskWindow.js и Share.js; при document.hidden
       запросов нет, при ошибке сети пауза 2/4/8/15 с); «Статус» опрашивает
@@ -782,6 +789,27 @@ START BLOCK / END BLOCK).
       StrontiumTpl кэширует разобранные шаблоны и регулярки блоков
       (blockPairCache, skeletonCache); Ui держит шаблоны в localStorage по
       версии (pa_templates) и берёт пользователя из /api/setup.
+  Порядок загрузки в просмотрщике (21.7, www/js/ViewerLoads.js): фото на
+      экране идёт первым. PhotoSwipe сам грузит текущий слайд и трёх
+      соседей (ContentLoader.updateLazy, preload [1,2]), поэтому
+      ViewerLoads гасит событие lazyLoad (соседи не создаются; в опциях
+      preload: [0,0]), а запросы соседей перехватывает на
+      contentLoadImage: пока грузится превью текущего фото (currBusy:
+      slide.content.isLoading()) или оригинал (original=true), запрос
+      соседа отменяется (preventDefault) и слайд ждёт в очереди waiting;
+      когда текущее загружено, schedule() пускает ближайшего соседа
+      ОДНОГО за раз (active) с fetchPriority='low', а само фото — с
+      'high'. showOriginal/showPreview зовут originalStarted()/
+      originalFinished(): на HD все запросы соседей рвутся (dropRequest:
+      img.onload/onerror = null, removeAttribute('src')), их соединения
+      уходят оригиналу; после загрузки или ошибки соседи догружаются.
+      Смена слайда (change) — cancelBackground() + startCurrent() (сосед,
+      который ждал, сразу получает запрос). На это время миниатюры плиток
+      стоят (ThumbQueue.pause() в lightboxOpen и
+      ModFolder.openEditViewer, resume() при закрытии/destroy и в
+      Ui.render через cancel()). Запросы просмотрщика идут с ?priority=1
+      (priorityUrl в domItemData) — сервер делает их картинку перед
+      миниатюрами (Albums.Blobs.ImagePool).
   Режим редактирования папки (11.7): плитка фото (w_photo_edit_tile.html)
       несёт data-hash/preview/original и по клику шлёт photoView —
       ModFolder.openEditViewer строит поверх страницы окно w_edit_viewer.html
@@ -1121,7 +1149,14 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     blobs.imageTool()            # 'pillow', 'ffmpeg' или ''
     blobs.ensureThumb(hash)      # собрать миниатюру плитки (по запросу)
     blobs.ensurePreview(hash)    # собрать кадр просмотрщика 1280 px
+    blobs.ensurePreview(hash, priority=True)   # то же с приоритетом
+                                 # просмотрщика (впереди миниатюр, 21.7)
     blobs.thumbPath(hash), blobs.previewPath(hash)
+    pool = blobs.imagePool()     # пул генераций (Albums.Blobs.ImagePool)
+    pool, pool.limit(), pool.busy(), pool.waiting()
+                                 # AlbumsBlobsImagePool:3/3 -> 3 занято
+    pool.acquire(priority=True, timeout=1.0)   # True/False; затем release()
+    pool.release()               # вернуть слот
     blobs.prepareThumbs(pa.album('Бункеры'))  # прогреть папку заранее
                                  # {'thumbs': 20, 'previews': 20,
                                  #  'failed': 0}

@@ -583,6 +583,9 @@ class UiHttpHandlers():
         routes never send the original. Without ?size the original blob
         is streamed (video with Range). Answering the original was the
         reason a phone page loaded gigabytes of photos (todo5 1).
+        ?priority=1 (21.7) marks the requests of the viewer of the
+        photos: their image is generated before the thumbnails of the
+        tiles and the request waits for the generation longer.
 
         Args:
             hash (str): the sha256 hash of the blob content (64 hex digits)
@@ -600,7 +603,10 @@ class UiHttpHandlers():
         kind = s.blobKind(hash)
         size = str(args.get('size') or '')
         if size in ('thumb', 'preview'):
-            return s.mediaSizeResponse(hash, kind, size)
+            # 21.7: the viewer of the photos marks its requests: the
+            # generation of its image goes before the tiles' thumbnails
+            priority = s.boolValue(args.get('priority'))
+            return s.mediaSizeResponse(hash, kind, size, priority)
         path = blobs.blobPathByHash(hash)
         if not path or not os.path.isfile(path):
             raise HttpHandlerError("file is not found", "notFound")
@@ -612,7 +618,7 @@ class UiHttpHandlers():
             cacheControl='private, max-age=31536000, immutable',
             downloadName=downloadName)
 
-    def mediaSizeResponse(s, hash, kind, size):
+    def mediaSizeResponse(s, hash, kind, size, priority=False):
         """The answer of a ?size=thumb or ?size=preview media request.
 
         The file name of every media answer is the sha256 of the content,
@@ -624,6 +630,10 @@ class UiHttpHandlers():
             hash (str): the sha256 hash of the blob content (64 hex digits)
             kind (str): the kind of media: "photo" or "video".
             size (str): "thumb" or "preview".
+            priority (bool): True when the request comes from the viewer
+                of the photos (?priority=1): its image is made before
+                the thumbnails of the tiles and the request waits for
+                the generation longer (21.7).
         Returns:
             HttpServer.FileResponse or HttpServer.Response: the cached
                 image (200) or the placeholder (200, no-store).
@@ -631,8 +641,9 @@ class UiHttpHandlers():
         blobs = s.albums.blobs
         immutable = 'private, max-age=31536000, immutable'
         if kind == 'photo':
-            ready = (blobs.ensureThumb(hash) if size == 'thumb'
-                     else blobs.ensurePreview(hash))
+            ready = (blobs.ensurePreview(hash, priority)
+                     if size == 'preview' else
+                     blobs.ensureThumb(hash, priority))
             if ready:
                 path = blobs.imagePath(hash, size)
                 if os.path.isfile(path):

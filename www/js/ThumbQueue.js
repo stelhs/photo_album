@@ -12,6 +12,10 @@
  *
  * Images carry the real address in the data-thumb attribute: the
  * templates put no src, so the browser does not start them by itself.
+ *
+ * 21.7: while the viewer of the photos is open the queue is paused
+ * (pause/resume): the connection goes to the photo on the screen, not
+ * to the tiles behind it.
  */
 export class ThumbQueue {
     // 21.3: how many thumbnails are loading at the same time
@@ -20,6 +24,8 @@ export class ThumbQueue {
     static active = 0
     static gen = 0
     static observer = null
+    // 21.7: True while the viewer of the photos is open
+    static paused = false
 
     // The observer of the visible images (created once)
     static watch() {
@@ -61,6 +67,11 @@ export class ThumbQueue {
     static push(img) {
         if (!img || img.dataset.thumbQueued || img.dataset.thumbDone)
             return
+        if (ThumbQueue.paused) {
+            // 21.7: not now: the observer looks at it again on resume()
+            img.dataset.thumbSeen = ''
+            return
+        }
         img.dataset.thumbQueued = '1'
         ThumbQueue.queue.push(img)
         ThumbQueue.next()
@@ -68,7 +79,8 @@ export class ThumbQueue {
 
     // Starts the next images while the limit allows
     static next() {
-        while (ThumbQueue.active < ThumbQueue.LIMIT &&
+        while (!ThumbQueue.paused &&
+                ThumbQueue.active < ThumbQueue.LIMIT &&
                 ThumbQueue.queue.length) {
             const img = ThumbQueue.queue.shift()
             const url = img.dataset.thumb || ''
@@ -88,6 +100,9 @@ export class ThumbQueue {
             }
             img.addEventListener('load', done, {'once': true})
             img.addEventListener('error', done, {'once': true})
+            // 21.7: a tile is the background: it never goes before the
+            // photo the user is looking at
+            img.fetchPriority = 'low'
             img.src = url
         }
     }
@@ -97,6 +112,9 @@ export class ThumbQueue {
     // request goes out at once
     static cancel() {
         ThumbQueue.gen++
+        // 21.7: a page that is being changed loads its own tiles: the
+        // pause of a viewer that was opened over the old page is over
+        ThumbQueue.paused = false
         ThumbQueue.queue = []
         ThumbQueue.active = 0
         const images = document.querySelectorAll('img[data-thumb]')
@@ -106,5 +124,26 @@ export class ThumbQueue {
             img.dataset.thumbQueued = ''
             img.removeAttribute('src')
         }
+    }
+
+    // 21.7: the viewer of the photos is opened: the tiles behind it let
+    // their connections go and nothing is loaded until resume()
+    static pause() {
+        ThumbQueue.cancel()
+        ThumbQueue.paused = true
+    }
+
+    // 21.7: the viewer is closed: the tiles that are not loaded yet are
+    // watched again
+    static resume() {
+        if (!ThumbQueue.paused)
+            return
+        ThumbQueue.paused = false
+        const images = document.querySelectorAll('img[data-thumb]')
+        for (let img of images) {
+            if (!img.dataset.thumbDone)
+                img.dataset.thumbSeen = ''
+        }
+        ThumbQueue.attach(document)
     }
 }

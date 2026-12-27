@@ -509,4 +509,60 @@ ck.check('the resolution line reads the photo, not its placeholder '
          'slide.imageUpdate = update' not in viewerJs and
          'pswp.captionUpdate = update' in viewerJs)
 
+# ===== 21.7: the priority of the photo on the screen =====
+
+ck.section('21.7: the photo on the screen goes first')
+loadsJs = open(os.path.join(JS, 'ViewerLoads.js'), encoding='utf-8').read()
+thumbJs2 = open(os.path.join(JS, 'ThumbQueue.js'),
+                encoding='utf-8').read()
+folderJs2 = open(os.path.join(JS, 'ModFolder.js'), encoding='utf-8').read()
+ck.check('the viewer loads the neighbours by itself, one at a time (21.7)',
+         'export class ViewerLoads' in loadsJs and
+         "pswp.on('lazyLoad', (e) => e.preventDefault())" in loadsJs and
+         "pswp.on('contentLoadImage', (e) => this.onLoadImage(e))" in
+         loadsJs and
+         'e.preventDefault()' in loadsJs and
+         'preload: [0, 0]' in viewerJs and
+         'new ViewerLoads(pswp)' in viewerJs and
+         'pswp.loads.init()' in viewerJs and
+         'startBackground(' in loadsJs and
+         'nextWaiting()' in loadsJs and
+         'currBusy()' in loadsJs)
+ck.check('the original (HD) stops every other picture of the viewer '
+         '(21.7)',
+         'originalStarted()' in loadsJs and 'originalFinished()' in loadsJs and
+         'pswp.loads.originalStarted()' in viewerJs and
+         'pswp.loads.originalFinished()' in viewerJs and
+         'cancelBackground()' in loadsJs and
+         "element.removeAttribute('src')" in loadsJs and
+         'pswp.loads.originalStarted()' in
+         viewerJs[viewerJs.index('export function showOriginal'):
+                  viewerJs.index('export function showPreview')])
+ck.check('the viewer marks its requests with priority (21.7)',
+         'export function priorityUrl(url)' in viewerJs and
+         "'priority=1'" in viewerJs and
+         'itemData.src = priorityUrl(itemData.src)' in viewerJs and
+         "priorityUrl(data['preview'])" in folderJs2 and
+         "args.get('priority')" in
+         open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
+              encoding='utf-8').read() and
+         'priority=False' in
+         open(os.path.join(ROOT, 'src', 'Albums_Blobs.py'),
+              encoding='utf-8').read())
+ck.check('the tiles behind the viewer do not load (21.7)',
+         'static paused = false' in thumbJs2 and
+         'static pause()' in thumbJs2 and
+         'static resume()' in thumbJs2 and
+         'ThumbQueue.pause()' in viewerJs and
+         'ThumbQueue.resume()' in viewerJs and
+         'ThumbQueue.pause()' in folderJs2 and
+         'ThumbQueue.resume()' in folderJs2 and
+         '!ThumbQueue.paused' in thumbJs2 and
+         'if (ThumbQueue.paused)' in thumbJs2)
+ck.check('the background images ask for a low priority (21.7)',
+         "img.fetchPriority = 'low'" in thumbJs2 and
+         "element.fetchPriority = 'high'" in loadsJs and
+         "img.fetchPriority = 'high'" in viewerJs and
+         "content.element.fetchPriority = 'high'" in loadsJs)
+
 ck.finish('client checks')

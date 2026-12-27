@@ -71,6 +71,10 @@ class AlbumsBlobs():
     # request waits for its turn before it gets the placeholder
     IMAGE_THREADS = 3
     IMAGE_WAIT = 3.0
+    # 21.7: the viewer of the photos waits for its image longer than the
+    # tiles: a preview of the photo on the screen is better late than the
+    # 16x16 placeholder (AlbumsBlobs.ImagePool)
+    IMAGE_WAIT_PRIORITY = 20.0
     # sizes of the image qualities (JPEG): the tile thumb and the viewer
     # preview (todo5 1.2)
     THUMB_QUALITY = 82
@@ -120,8 +124,9 @@ class AlbumsBlobs():
         s._metaGen = 0
         # 21.2: at most IMAGE_THREADS image generations at once: a phone
         # asks for a whole screen of thumbnails at a time and Pillow is
-        # CPU-heavy on a small server
-        s._imageSem = threading.BoundedSemaphore(AlbumsBlobs.IMAGE_THREADS)
+        # CPU-heavy on a small server; 21.7: the viewer of the photos has
+        # a priority lane in that queue
+        s._imagePool = AlbumsBlobs.ImagePool(AlbumsBlobs.IMAGE_THREADS)
         s._imageTool = None
 
     def name(s):
@@ -2300,7 +2305,16 @@ class AlbumsBlobs():
             return s.previewPath(hash)
         return s.thumbPath(hash)
 
-    def ensureThumb(s, hash):
+    def imagePool(s):
+        """The pool of the image generations of the blobs (21.7).
+
+        Returns:
+            AlbumsBlobsImagePool: the limit of the thumbnails and previews
+                made at once with the priority lane of the viewer.
+        """
+        return s._imagePool
+
+    def ensureThumb(s, hash, priority=False):
         """Makes the tile thumbnail of a photo when it is missing (21.2).
 
         The thumbnail is made on the request itself and only once: the
@@ -2310,29 +2324,38 @@ class AlbumsBlobs():
 
         Args:
             hash (str): the sha256 hash of the blob content (64 hex digits)
+            priority (bool): True for the viewer of the photos: the
+                request goes before the ordinary ones in the queue of
+                the generations and waits for its turn longer (21.7).
         Returns:
             bool: True when the thumbnail file is there after the call,
                 False when it could not be made (no tool, busy, broken
                 file): the caller answers with the placeholder.
         """
-        return s.ensureImage(hash, 'thumb')
+        return s.ensureImage(hash, 'thumb', priority)
 
-    def ensurePreview(s, hash):
+    def ensurePreview(s, hash, priority=False):
         """Makes the viewer preview (1280 px) of a photo (21.2).
 
         Args:
             hash (str): the sha256 hash of the blob content (64 hex digits)
+            priority (bool): True for the viewer of the photos: the
+                request goes before the ordinary ones in the queue of
+                the generations (21.7).
         Returns:
             bool: True when the preview file is there after the call.
         """
-        return s.ensureImage(hash, 'preview')
+        return s.ensureImage(hash, 'preview', priority)
 
-    def ensureImage(s, hash, kind='thumb'):
+    def ensureImage(s, hash, kind='thumb', priority=False):
         """Makes a thumbnail of the given kind when it is missing (21.2).
 
         Args:
             hash (str): the sha256 hash of the blob content (64 hex digits)
             kind (str): "thumb" (tile) or "preview" (viewer).
+            priority (bool): True for the viewer of the photos: such a
+                request is served before the ordinary ones that wait in
+                the queue now and waits for its turn longer (21.7).
         Returns:
             bool: True when the file is in the cache after the call.
         """
@@ -2345,7 +2368,9 @@ class AlbumsBlobs():
         blobPath = s.blobPathByHash(hash, kind='photo')
         if not blobPath or not os.path.isfile(blobPath):
             return False
-        if not s._imageSem.acquire(timeout=AlbumsBlobs.IMAGE_WAIT):
+        wait = (AlbumsBlobs.IMAGE_WAIT_PRIORITY if priority
+                else AlbumsBlobs.IMAGE_WAIT)
+        if not s._imagePool.acquire(priority=priority, timeout=wait):
             return False
         try:
             if os.path.isfile(path):
@@ -2355,7 +2380,7 @@ class AlbumsBlobs():
                 return s.makeImagePillow(blobPath, path, size, quality)
             return s.makeImageFfmpeg(blobPath, path, size, quality)
         finally:
-            s._imageSem.release()
+            s._imagePool.release()
 
     def makeImagePillow(s, blobPath, outPath, size, quality):
         """Writes a JPEG thumbnail with Pillow (21.2).
@@ -2654,3 +2679,7 @@ AlbumsBlobs.Exif = AlbumsBlobsExif
 
 from Albums_Blobs_VideoMeta import AlbumsBlobsVideoMeta
 AlbumsBlobs.VideoMeta = AlbumsBlobsVideoMeta
+
+
+from Albums_Blobs_ImagePool import AlbumsBlobsImagePool
+AlbumsBlobs.ImagePool = AlbumsBlobsImagePool

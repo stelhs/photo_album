@@ -1,6 +1,8 @@
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
          syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
 import { tagsHtml } from './Tags.js'
+import { ThumbQueue } from './ThumbQueue.js'
+import { ViewerLoads } from './ViewerLoads.js'
 
 // 21.5: PhotoSwipe (189 KB + 55 KB lightbox) is loaded on demand: the
 // pages without photos (login, status, users) never download it, and a
@@ -56,6 +58,17 @@ function originalSrc(data) {
     if (!data)
         return ''
     return data.photoOriginal || data.src || ''
+}
+
+
+// 21.7: the requests of the viewer are marked: the server makes the
+// image of the photo on the screen before the tiles' thumbnails
+// (GET /api/media/<hash>?size=preview&priority=1)
+export function priorityUrl(url) {
+    const text = String(url || '')
+    if (!text || /[?&]priority=/.test(text))
+        return text
+    return text + (text.indexOf('?') >= 0 ? '&' : '?') + 'priority=1'
 }
 
 
@@ -223,13 +236,20 @@ export function showOriginal(pswp, slide=null) {
     if (slide.pswpOriginalLoading || slide.pswpOriginalShown)
         return
     slide.pswpOriginalLoading = true
+    // 21.7: the original goes before every other picture of the viewer:
+    // the neighbours stop loading while it is on its way
+    if (pswp.loads)
+        pswp.loads.originalStarted()
     // the circle of the button turns blue at the very click and the
     // resolution line says which size is loading now
     syncOriginalButton(pswp, slide)
+    img.fetchPriority = 'high'
     const handlers = {
         load: () => {
             finishOriginal(slide, img)
             slide.pswpOriginalLoading = false
+            if (pswp.loads)
+                pswp.loads.originalFinished()
             if (img.getAttribute('src') != url) {
                 syncOriginalButton(pswp, pswp.currSlide)
                 return
@@ -242,6 +262,8 @@ export function showOriginal(pswp, slide=null) {
             finishOriginal(slide, img)
             slide.pswpOriginalLoading = false
             slide.pswpOriginalShown = false
+            if (pswp.loads)
+                pswp.loads.originalFinished()
             img.src = data.src
             syncOriginalButton(pswp, pswp.currSlide)
             notify('Не удалось загрузить оригинал фотографии')
@@ -263,6 +285,8 @@ export function showPreview(pswp, slide=null) {
     finishOriginal(slide, img)
     slide.pswpOriginalShown = false
     slide.pswpOriginalLoading = false
+    if (pswp.loads)
+        pswp.loads.originalFinished()
     if (img)
         img.src = slide.data.src
     syncOriginalButton(pswp, slide)
@@ -280,6 +304,9 @@ export async function lightboxOpen(gallery, onRegister=null) {
         gallery: gallery,
         children: 'a.photo_link',
         pswpModule: modules.PhotoSwipe,
+        // 21.7: the neighbours are loaded by ViewerLoads, one at a time
+        // and only after the photo on the screen
+        preload: [0, 0],
         // A tap on the background (where there is no photo) closes the viewer.
         // By default a mobile tap on the background only toggled the
         // control bars. A tap on the photo itself still shows and hides
@@ -339,6 +366,9 @@ export async function lightboxOpen(gallery, onRegister=null) {
                 itemData.src
             itemData.photoBytes = Number(linkEl.dataset.photoBytes || 0)
         }
+        // 21.7: the preview of the viewer is the most important request
+        // of the site: the server makes its image before the thumbnails
+        itemData.src = priorityUrl(itemData.src)
         return itemData
     })
 
@@ -349,6 +379,12 @@ export async function lightboxOpen(gallery, onRegister=null) {
         // 11.2: the caption reads the counters of the folder from the
         // gallery element (data-photos-total, data-child-count)
         pswp.galleryElement = gallery
+        // 21.7: the photo on the screen goes first: the tiles behind the
+        // viewer let their connections go, the neighbours wait for it
+        ThumbQueue.pause()
+        pswp.on('destroy', () => ThumbQueue.resume())
+        pswp.loads = new ViewerLoads(pswp)
+        pswp.loads.init()
         pswp.on('viewportSize', () => applyViewport(pswp))
         const onViewportChange = () => {
             if (!pswp.isOpen)
@@ -381,6 +417,8 @@ export async function lightboxOpen(gallery, onRegister=null) {
         })
         pswp.on('close', () => {
             closeInfoPanel()
+            // 21.7: the viewer is closed: the tiles keep loading
+            ThumbQueue.resume()
             if (vv) {
                 vv.removeEventListener('resize', onViewportChange)
                 vv.removeEventListener('scroll', onViewportChange)
