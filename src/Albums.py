@@ -2144,17 +2144,74 @@ class Albums():
 
     # ----- public dicts, search, share -----
 
-    def photoDict(s, album, linkName, compact=False):
+    def deleteWarningFile(s, path):
+        """Deletes a bad file the actualization warned about (17.10).
+
+        The status page shows the full path of a file the actualization
+        complained about (a file that is not a photo or a video, a broken
+        link, a conflict of metadata.json) with a copy button and a red
+        cross: the cross deletes that file. Only a file inside albums/ is
+        deleted: the blobs, the archives and the cache belong to the
+        program. The warning about the file is dropped from the list at
+        once, so the status page shows the new state without a full
+        actualization.
+
+        Args:
+            path (str): the absolute path of the file, the same string
+                the warning carries.
+        Returns:
+            dict: path (the deleted file), text (the text of its warning)
+                and removed (how many warnings were dropped).
+        Raises:
+            AlbumError: the path is outside the albums directory, it is
+                not a file there or it is the metadata.json of a folder.
+        """
+        root = os.path.realpath(s.dirPath())
+        target = os.path.abspath(str(path or ''))
+        real = os.path.realpath(target)
+        if not target or not real.startswith(root + os.sep):
+            raise AlbumError("файл вне хранилища альбомов: %s" % path)
+        if os.path.basename(target) == 'metadata.json':
+            raise AlbumError("metadata.json папки не удаляется отсюда")
+        if not os.path.lexists(target):
+            raise AlbumError("файла нет: %s" % path)
+        if os.path.isdir(target) and not os.path.islink(target):
+            raise AlbumError("это папка, а не файл: %s" % path)
+        text = ''
+        with s.lock:
+            for warning in list(s.warnings):
+                if (getattr(warning, 'path', '') or '') == target:
+                    text = str(warning)
+                    break
+            try:
+                os.remove(target)
+            except OSError as e:
+                raise AlbumError("не удалось удалить %s: %s" % (path, e))
+            removed = 0
+            left = []
+            for warning in s.warnings:
+                if (getattr(warning, 'path', '') or '') == target:
+                    removed += 1
+                    continue
+                left.append(warning)
+            s.warnings = left
+        s.log.info("warning file deleted: %s" % target)
+        return {'path': target, 'text': text, 'removed': removed}
+
+    def photoDict(s, album, linkName, compact=False, access=None):
         """Returns the photo dict (the row of one media tile).
 
         Args:
             album (Album): the album (one directory of storage/albums)
             linkName (str): the link name.
             compact (bool): True for the short row of a list (todo5 2.2).
+            access (AlbumsAccess or None): the visibility and permission
+                rules of the user; when it is given the row carries
+                canDelete and canEdit.
         Returns:
             dict: the JSON row of one media tile
         """
-        return album.presenter().photoDict(linkName, compact)
+        return album.presenter().photoDict(linkName, compact, access)
 
     def albumVideoSize(s, album, access=None):
         """The total size of the videos of the album and its subalbums.

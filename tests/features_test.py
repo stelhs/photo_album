@@ -1614,6 +1614,60 @@ ck.check('a change on the server wakes the long-poll at once (21.4)',
          st == 200 and out.get('maintenance') is True and wokeMs < 2000,
          wokeMs)
 
+# ===== 11.3.2/17.10.1: the pencil and the bin of the viewer, the
+# warning file of the status page =====
+
+ck.section('11.3.2/17.10.1: the rights of the viewer and the warning file')
+rightsAlbum = pa.albums.createAlbum('', 'Права просмотра', createdBy=1)
+rightsPhoto = pa.albums.uploadPhoto(rightsAlbum.path(), 'mine.png',
+                                    photoBytes('rights'), 'image/png',
+                                    createdBy=1)
+rightsPath = rightsAlbum.path()
+st, admFolder = getFolder(admin, rightsPath)
+admRow = (admFolder.get('photos') or [{}])[0]
+ck.check('the folder rows say what the user may do with a photo (11.3.2)',
+         st == 200 and admRow.get('canDelete') is True and
+         admRow.get('canEdit') is True, admRow.get('canDelete'))
+st, aliceFolder = getFolder(alice, rightsPath)
+aliceRow = (aliceFolder.get('photos') or [{}])[0]
+ck.check('a stranger gets neither the pencil nor the bin of the viewer',
+         st == 200 and aliceRow.get('canDelete') is False and
+         aliceRow.get('canEdit') is False,
+         (aliceRow.get('canDelete'), aliceRow.get('canEdit')))
+warnFile = os.path.join(pa.albums.dirPath(), rightsPath, 'notes.txt')
+with open(warnFile, 'w', encoding='utf-8') as f:
+    f.write('not a photo')
+pa.albums.actualize()
+st, out = admin.json('GET', '/api/status')
+rows = (out.get('summary') or {}).get('warnings') or []
+warnRows = [w for w in rows if w.get('path') == warnFile]
+ck.check('the status page shows the path of the bad file (17.10)',
+         st == 200 and len(warnRows) == 1, warnRows)
+st, out = alice.json('POST', '/api/status/warning/delete',
+                     {'path': warnFile})
+ck.check('a non-admin cannot delete a warning file (17.10.1)',
+         st == 403 and out.get('errCode') == 'accessDenied' and
+         os.path.isfile(warnFile), (st, out))
+st, out = admin.json('POST', '/api/status/warning/delete',
+                     {'path': warnFile})
+ck.check('the admin deletes the file of a warning by its red cross '
+         '(17.10.1)',
+         st == 200 and out.get('path') == warnFile and
+         out.get('removed') == 1 and not os.path.exists(warnFile) and
+         'notes.txt' in (out.get('text') or ''), (st, out))
+st, out = admin.json('GET', '/api/status')
+rows = (out.get('summary') or {}).get('warnings') or []
+ck.check('the warning is gone from the status page after the deletion',
+         st == 200 and not [w for w in rows if w.get('path') == warnFile],
+         rows)
+st, out = admin.json('POST', '/api/status/warning/delete',
+                     {'path': '/etc/hosts'})
+ck.check('a warning file outside the storage is refused (17.10.1)',
+         out.get('status') == 'error' and 'вне хранилища' in
+         (out.get('reason') or '') and os.path.isfile('/etc/hosts'),
+         (st, out))
+rightsAlbum.delete()
+
 # ===== final =====
 
 ck.section('final')

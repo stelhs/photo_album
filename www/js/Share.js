@@ -503,6 +503,8 @@ class SharePage {
             'tags_text': escapeHtml(tagsText),
             'tags_html': tagsHtml(photo.tags || []),
             'meta': '',
+            'canEdit': '',
+            'canDelete': '',
             'date': '',
             'camera': ''})
         if (desc)
@@ -585,10 +587,6 @@ class SharePage {
         // 21.5: the viewer and PhotoSwipe are loaded on demand (async)
         const grid = document.getElementById('photo_grid')
         if (grid) {
-            // 11.2: the viewer caption shows the counters of the folder
-            grid.dataset.photosTotal = String(this.photosTotal || 0)
-            grid.dataset.childCount =
-                String(folder.childCount || folders.length || 0)
             const token = (this._lightboxToken =
                 (this._lightboxToken || 0) + 1)
             lightboxOpen(grid, (lightbox, pswp) =>

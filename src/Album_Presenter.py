@@ -63,7 +63,7 @@ class AlbumPresenter():
                     return cover
         return None
 
-    def photoDict(s, linkName, compact=False):
+    def photoDict(s, linkName, compact=False, access=None):
         """One media row of the album (a photo or a video tile).
 
         Args:
@@ -73,6 +73,10 @@ class AlbumPresenter():
                 fields of the «Сведения» panel (blob, mime, added,
                 updated, createdBy) are left out, they come from
                 GET /api/media/<hash>/info.
+            access (AlbumsAccess or None): the visibility and permission
+                rules of the user; when it is given the row carries
+                canDelete and canEdit (the pencil and the bin of the
+                viewer, 11.3.2), None leaves them out.
         Returns:
             dict: the JSON row of the tile (hash, kind, name, size,
                 urls, tags, description, exif or video summary).
@@ -140,6 +144,13 @@ class AlbumPresenter():
         if compact:
             for name in ('blob', 'mime', 'added', 'updated', 'createdBy'):
                 row.pop(name, None)
+        if access is not None:
+            # 11.3.2: the viewer shows the bin only to the author of the
+            # photo and to the administrator, the pencil to those who may
+            # change its description and tags (6.6)
+            access = s.albums.accessFor(access)
+            row['canDelete'] = access.canDeletePhoto(album, hash)
+            row['canEdit'] = access.canEditPhotoMeta(hash)
         return row
 
     def albumBrief(s, access=None):
@@ -231,10 +242,12 @@ class AlbumPresenter():
             data['mediaTotal'] = len(photoLinks) + len(videoLinks)
             data['offset'] = offset
             data['limit'] = limit
-            data['photos'] = [s.photoDict(name, compact=True)
+            data['photos'] = [s.photoDict(name, compact=True,
+                                          access=access)
                               for name in s.sliceRows(photoLinks, offset,
                                                       limit)]
-            data['videos'] = [s.photoDict(name, compact=True)
+            data['videos'] = [s.photoDict(name, compact=True,
+                                          access=access)
                               for name in s.sliceRows(videoLinks, offset,
                                                       limit)]
         # todo5 3.4: the archive toolbar blocks of the page came from a

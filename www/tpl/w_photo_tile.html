@@ -4,7 +4,8 @@
      The .photo_link link is used by PhotoSwipe (data-pswp-*).
      Marks: preview, original, thumb, bytes, width, height, name,
             origName, description, tags_text, tags_html, meta, date,
-            camera.
+            camera, canEdit, canDelete (the viewer shows the pencil and
+            the bin of the photo only when the server allows it, 11.3.2).
             preview - the 1280 px image the viewer opens (21.2), the
             original photo is loaded only on demand (button/original
             zoom), original and bytes - its url and size for that;
@@ -22,6 +23,8 @@
        data-photo-orig="{origName}"
        data-photo-original="{original}"
        data-photo-bytes="{bytes}"
+       data-photo-can-edit="{canEdit}"
+       data-photo-can-delete="{canDelete}"
        data-pswp-caption="{description}"
        data-pswp-tags="{tags_text}"
        data-pswp-meta="{meta}"

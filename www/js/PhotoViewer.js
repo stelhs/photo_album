@@ -112,26 +112,6 @@ export function previewSizeText(data, previewSize) {
 }
 
 
-// 11.2: the counters of the folder the photo comes from (the numbers
-// are put on the gallery element by the page: data-photos-total and
-// data-child-count)
-export function galleryCountersText(pswp) {
-    const gallery = pswp ? pswp.galleryElement : null
-    const data = gallery ? (gallery.dataset || {}) : {}
-    const photos = Number(data.photosTotal || 0)
-    if (!photos)
-        return ''
-    const parts = [sprintf('%d фото', photos)]
-    const children = Number(data.childCount || 0)
-    if (children) {
-        parts.push(sprintf('%d %s', children,
-                           pluralRu(children, 'подпапка', 'подпапки',
-                                    'подпапок')))
-    }
-    return parts.join(' \u00b7 ')
-}
-
-
 // 21.2: the resolution line of the viewer: the size of the image that
 // is on the screen now and, separately, the size of the image that is
 // loading at this moment (preview or original)
@@ -152,9 +132,20 @@ export function resolutionText(pswp, slide, previewSize) {
         slide.pswpShownSize = natural
         slide.pswpShownKind = isOriginalSrc ? 'оригинал' : 'превью'
     }
-    const shownSize = natural || slide.pswpShownSize || ''
-    const shownKind = slide.pswpShownKind ||
+    let shownSize = natural || slide.pswpShownSize || ''
+    let shownKind = slide.pswpShownKind ||
         (isOriginalSrc ? 'оригинал' : 'превью')
+    // 11.6: until the preview arrives the slide shows the stretched tile:
+    // the line tells its size (320 px, the thumbSize of the storage)
+    const tile = slide.image && slide.image.placeholder ?
+        slide.image.placeholder.element : null
+    const tileSize = (tile && tile.tagName == 'IMG' && tile.complete &&
+                      tile.naturalWidth) ?
+        sizeText(tile.naturalWidth, tile.naturalHeight) : ''
+    if (!shownSize && tileSize) {
+        shownSize = tileSize
+        shownKind = 'миниатюра'
+    }
     const originalSize = sizeText(data.width, data.height)
     const previewText = previewSizeText(data, previewSize) || 'превью'
     let loadingKind = ''
@@ -307,6 +298,9 @@ export async function lightboxOpen(gallery, onRegister=null) {
         // 21.7: the neighbours are loaded by ViewerLoads, one at a time
         // and only after the photo on the screen
         preload: [0, 0],
+        // 11.3.2: the magnifier with the plus is gone from the bar (the
+        // owner does not use it): zooming by pinch and the wheel stays
+        zoom: false,
         // A tap on the background (where there is no photo) closes the viewer.
         // By default a mobile tap on the background only toggled the
         // control bars. A tap on the photo itself still shows and hides
@@ -339,6 +333,14 @@ export async function lightboxOpen(gallery, onRegister=null) {
         }
     })
 
+    // 11.6: every slide shows its stretched tile until its preview
+    // arrives (PhotoSwipe gives the thumbnail placeholder to the first
+    // slide only): no grey screen while the 1280 is on its way
+    lightbox.addFilter('placeholderSrc', (placeholderSrc, content) => {
+        const msrc = content && content.data ? content.data.msrc : ''
+        return msrc || placeholderSrc
+    })
+
     // The description and the photo name come from the link data
     lightbox.addFilter('domItemData', (itemData, element, linkEl) => {
         // When the photo sizes are missing (data-pswp-width/height empty),
@@ -365,6 +367,16 @@ export async function lightboxOpen(gallery, onRegister=null) {
             itemData.photoOriginal = linkEl.dataset.photoOriginal ||
                 itemData.src
             itemData.photoBytes = Number(linkEl.dataset.photoBytes || 0)
+            // 11.3.2: the pencil (the photo card) and the bin (delete)
+            // are shown only to those the server allows it
+            itemData.photoCanEdit = linkEl.dataset.photoCanEdit == '1'
+            itemData.photoCanDelete = linkEl.dataset.photoCanDelete == '1'
+            // 11.6: the tile of this slide is the placeholder of the
+            // viewer when it was not loaded by the queue yet: the photo
+            // that the user swipes to loads its tile at once
+            const thumbImg = linkEl.querySelector('img[data-thumb]')
+            if (!itemData.msrc && thumbImg && thumbImg.dataset.thumb)
+                itemData.msrc = thumbImg.dataset.thumb
         }
         // 21.7: the preview of the viewer is the most important request
         // of the site: the server makes its image before the thumbnails
@@ -516,11 +528,9 @@ export function registerCaption(lightbox, pswp, provider) {
                     provider.config : {}
                 const resolution = resolutionText(pswp, slide,
                                                   cfg['previewSize'])
-                const folderLine = galleryCountersText(pswp)
                 const tpl = provider.tplOpen('photo_viewer.html')
                 tpl.assign(null)
-                if (caption || tags || metaLine || resolution ||
-                        folderLine) {
+                if (caption || tags || metaLine || resolution) {
                     tpl.assign('caption')
                     if (caption) {
                         tpl.assign('caption_text', {
@@ -540,17 +550,11 @@ export function registerCaption(lightbox, pswp, provider) {
                         tpl.assign('caption_resolution', {
                             'resolution': escapeHtml(resolution)})
                     }
-                    if (folderLine) {
-                        // 11.2: how many photos and subfolders the
-                        // folder of the photo has
-                        tpl.assign('caption_folder', {
-                            'folder': escapeHtml(folderLine)})
-                    }
                 }
                 el.innerHTML = tpl.result()
                 el.style.display =
-                    (caption || tags || metaLine || resolution ||
-                     folderLine) ? 'block' : 'none'
+                    (caption || tags || metaLine || resolution) ?
+                    'block' : 'none'
             }
             // 21.2: the resolution line follows the loading of the photo:
             // load events do not bubble, the capture phase on the viewer
@@ -737,14 +741,133 @@ export function registerShareButton(lightbox, pswp, provider) {
 }
 
 
+// 11.3.2: the pencil of the viewer: opens the card of the photo that is
+// on the screen (the option onEdit of the page module); "Отмена" of the
+// card returns to the very same photo
+export function registerEditButton(lightbox, pswp, provider, options) {
+    pswp.ui.registerElement({
+        name: 'edit-button',
+        order: 11,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'edit_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Описание и теги фотографии'
+            el.setAttribute('aria-label', 'Редактировать')
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const slide = pswp.currSlide
+                if (slide && slide.data && options && options.onEdit)
+                    options.onEdit(slideViewData(pswp, slide))
+            })
+            const refresh = () => {
+                const slide = pswp.currSlide
+                const data = slide ? slide.data : null
+                const allowed = !!(data && data.photoCanEdit && options &&
+                                   options.onEdit)
+                el.style.display = allowed ? '' : 'none'
+            }
+            pswp.on('change', refresh)
+            refresh()
+        }
+    })
+}
+
+
+// 11.3.2: the bin of the viewer: deletes the photo (its author and the
+// administrator only, the server says so with canDelete), asks first and
+// the viewer goes on to the next photo
+export function registerDeleteButton(lightbox, pswp, provider, options) {
+    pswp.ui.registerElement({
+        name: 'delete-button',
+        order: 12,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'delete_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Удалить фотографию'
+            el.setAttribute('aria-label', 'Удалить')
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const slide = pswp.currSlide
+                if (slide && slide.data && options && options.onDelete)
+                    options.onDelete(slideViewData(pswp, slide))
+            })
+            const refresh = () => {
+                const slide = pswp.currSlide
+                const data = slide ? slide.data : null
+                const allowed = !!(data && data.photoCanDelete && options &&
+                                   options.onDelete)
+                el.style.display = allowed ? '' : 'none'
+            }
+            pswp.on('change', refresh)
+            refresh()
+        }
+    })
+}
+
+
+// 11.3.2: what the page module knows about the slide of the viewer: the
+// hash of the media, the name of the link, the preview address, the
+// description and the tags
+export function slideViewData(pswp, slide) {
+    const data = slide && slide.data ? slide.data : {}
+    return {
+        'hash': mediaHash(data),
+        'photoName': data.photoName || '',
+        'preview': data.src || '',
+        'caption': data.caption || '',
+        'tags': slideTags(data),
+        'canEdit': !!data.photoCanEdit,
+        'canDelete': !!data.photoCanDelete}
+}
+
+
+// 11.9: the hash of a media address ("/api/media/<hash>?size=preview")
+export function mediaHashOfUrl(url) {
+    const m = /\/api\/media\/([0-9a-f]{64})/.exec(String(url || ''))
+    return m ? m[1] : ''
+}
+
+
+// 11.9: the card of a photo was saved: the caption of the viewer shows
+// the new description and tags at once (the viewer stays where it was)
+export function applyViewerMeta(pswp, hash, info) {
+    if (!pswp)
+        return
+    const holders = pswp.mainScroll ? (pswp.mainScroll.itemHolders || []) : []
+    for (let holder of holders) {
+        const slide = holder ? holder.slide : null
+        if (!slide || !slide.data)
+            continue
+        if (mediaHash(slide.data) != hash)
+            continue
+        slide.data.caption = info['caption'] || ''
+        slide.data.pswpTags = (info['tags'] || []).map(
+            t => '#' + t).join(' ')
+    }
+    if (pswp.captionUpdate)
+        pswp.captionUpdate()
+}
+
+
 // The whole interactive part of the viewer: caption, Info, Share,
-// Download
-export function registerViewerUi(lightbox, pswp, provider) {
+// Download, Original and, when the page module allows it, the pencil
+// (the photo card) and the bin (delete)
+export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerCaption(lightbox, pswp, provider)
     registerInfoButton(lightbox, pswp, provider)
     registerShareButton(lightbox, pswp, provider)
     registerDownloadButton(lightbox, pswp, provider)
     registerOriginalButton(lightbox, pswp, provider)
+    registerEditButton(lightbox, pswp, provider, options)
+    registerDeleteButton(lightbox, pswp, provider, options)
 }
 
 

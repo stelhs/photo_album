@@ -1,8 +1,8 @@
 import { ModuleBase } from './ModuleBase.js'
 import { Ui } from './Ui.js'
 import { FolderPicker } from './FolderPicker.js'
-import { lightboxOpen, priorityUrl, registerViewerUi }
-    from './PhotoViewer.js'
+import { applyViewerMeta, lightboxOpen, mediaHashOfUrl, priorityUrl,
+         registerViewerUi } from './PhotoViewer.js'
 import { bindVideoTiles, videoItemsFromRows, videoTileHtml,
          openVideoViewer, fmtDuration } from './PhotoViewer_Video.js'
 import { ArchiveBox, assignArchiveButtons, buildingArchive }
@@ -33,7 +33,13 @@ export class ModFolder extends ModuleBase {
         this.lightbox = null
         this.videoBinder = null
         this.archiveBox = null
-        this.photoEditHash = ''
+        // 11.8: the page the folder edit was opened from ("album_tree"
+        // for the "Альбомы" section): after saving or cancelling the
+        // user comes back to that very page
+        this.fromAlbumTree = false
+        // 21.7: the slide to open after the page is drawn again (the
+        // viewer after a photo was deleted)
+        this.pendingOpenIndex = null
         this.archives = {'photos': null, 'videos': null}
         // 21.3: how many rows of the folder are in the DOM now
         this.photoOffset = 0
@@ -66,7 +72,7 @@ export class ModFolder extends ModuleBase {
         }
         this.editMode = false
         this.selected = new Set()
-        this.photoEditHash = ''
+        this.fromAlbumTree = args['from'] == 'album_tree'
         this.stopVideos()
         this.stopMore()
 
@@ -81,8 +87,6 @@ export class ModFolder extends ModuleBase {
         this.editMode = wantEdit && !!folder['canModify']
         this.photosTotal = folder['photosTotal'] || 0
         this.videosTotal = folder['videosTotal'] || 0
-        // A separate photo edit section: photo=<hash>
-        this.photoEditHash = this.editMode ? (args['photo'] || '') : ''
         this.pathPick = folder['parentPath'] || ''
         const displayNames = (folder['displayPath'] || '').split(' / ')
         if (!folder['parentPath'])
@@ -92,25 +96,16 @@ export class ModFolder extends ModuleBase {
                 '/' + displayNames.slice(0, -1).join(' / ')
 
         const tpl = this.ui.tplOpen('mod_folder.html')
-        const backLink = folder['parentPath'] ?
-            mklink('album_tree', {'path': folder['parentPath']}) :
-            mklink('album_tree')
         const editLink = mklink('folder', {'path': this.path, 'edit': '1'})
-        const cancelLink = mklink('folder', {'path': this.path})
+        const cancelLink = this.cancelLink(folder['path'] || this.path)
 
         const meta = this.folderMeta(folder)
 
         tpl.assign(null)
         tpl.assign('page_body', {
-            'back_link': escapeHtml(backLink),
             'name': escapeHtml(folder['name']),
             'breadcrumbs_html': breadcrumbsHtml(this.ui, folder),
             'meta': escapeHtml(meta)})
-
-        // The photo card opens as a separate section instead of the tile
-        // grid (like the user card in ModUsers)
-        if (this.photoEditHash && await this.assignPhotoEdit(tpl))
-            return tpl.result()
 
         if (!this.editMode && folder['canModify']) {
             tpl.assign('edit_btn', {'edit_link': escapeHtml(editLink)})
@@ -231,12 +226,14 @@ export class ModFolder extends ModuleBase {
         const result = tpl.result()
         const openPhotoHash = args['photo'] || null
         const openVideoHash = args['video'] || null
+        const openIndex = this.pendingOpenIndex
+        this.pendingOpenIndex = null
         const shareMaxSize =
             (this.ui.config || {})['videoShareMaxSize'] || 0
         const editMode = this.editMode
         setTimeout(() => {
             if (!editMode) {
-                this.initLightbox(openPhotoHash)
+                this.initLightbox(openPhotoHash, openIndex)
                 this.initVideos(videos, openVideoHash, shareMaxSize)
                 this.watchMore()
             }
@@ -245,14 +242,21 @@ export class ModFolder extends ModuleBase {
                 if (boxEl)
                     this.attachArchive(boxEl, inProgress)
             }
-            // 15.5: the existing tags under the tag fields of the edit
-            // forms (the choice and the autocompletion)
+            // 15.5: the existing tags under the tag field of the folder
+            // edit form (the choice and the autocompletion)
             new TagsSuggest(this.ui, 'edit_folder_tags',
                             'edit_folder_tags_hint')
-            new TagsSuggest(this.ui, 'photo_meta_tags',
-                            'photo_meta_tags_hint')
         }, 0)
         return result
+    }
+
+    // 11.8: where "Отмена" and the save go: back to the page the edit
+    // was opened from (the "Альбомы" section or the folder page)
+    cancelLink(path=null) {
+        const slug = path || this.path
+        if (this.fromAlbumTree)
+            return mklink('album_tree', {'path': slug})
+        return mklink('folder', {'path': slug})
     }
 
     assignShareBox(tpl, folder) {
@@ -325,6 +329,8 @@ export class ModFolder extends ModuleBase {
             'tags_text': escapeHtml(tagsText),
             'tags_html': tagsHtml(photo['tags'] || []),
             'meta': photo['hasMeta'] ? '1' : '',
+            'canEdit': photo['canEdit'] ? '1' : '',
+            'canDelete': photo['canDelete'] ? '1' : '',
             'date': escapeHtml(photo['dateTaken'] || ''),
             'camera': escapeHtml(photo['cameraModel'] ||
                                  photo['cameraMake'] || '')})
@@ -585,26 +591,24 @@ export class ModFolder extends ModuleBase {
     }
 
     // 21.5: the viewer and PhotoSwipe are loaded on demand (async)
-    initLightbox(openPhotoHash=null) {
+    initLightbox(openPhotoHash=null, openIndex=null) {
         this.stopLightbox()
         const grid = $$('photo_grid')
         if (!grid)
             return
-        // 11.2: the viewer caption shows the counters of the folder
-        if (this.folder) {
-            grid.dataset.photosTotal = String(
-                this.folder['photosTotal'] || this.photosTotal || 0)
-            grid.dataset.childCount = String(this.folder['childCount'] || 0)
-        }
         const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
         lightboxOpen(grid, (lightbox, pswp) =>
-            registerViewerUi(lightbox, pswp, this.ui)).then((lightbox) => {
+            registerViewerUi(lightbox, pswp, this.ui, this.viewerOptions())
+        ).then((lightbox) => {
             if (token !== this._lightboxToken || !lightbox) {
                 try { if (lightbox) lightbox.destroy() } catch (err) {}
                 return
             }
             this.lightbox = lightbox
-            if (openPhotoHash && this.folder) {
+            if (openIndex !== null && openIndex !== undefined &&
+                    openIndex >= 0)
+                lightbox.loadAndOpen(openIndex)
+            else if (openPhotoHash && this.folder) {
                 const photos = this.folder['photos'] || []
                 const index = photos.findIndex(
                     p => p['hash'] == openPhotoHash)
@@ -717,11 +721,11 @@ export class ModFolder extends ModuleBase {
         this.onPhotoSelect({'name': this.editViewer['name']})
     }
 
+    // 11.9: the card opens above the big photo, "Отмена" returns to it
     onEditViewerEdit() {
         const data = this.editViewer
         if (!data)
             return
-        this.closeEditViewer()
         this.onPhotoMetaShow({'hash': data['hash'], 'name': data['name']})
     }
 
@@ -772,7 +776,9 @@ export class ModFolder extends ModuleBase {
         try {
             const resp = await this.ui.requestPost('/api/folder/update',
                                                    payload)
-            const link = mklink('folder', {'path': resp['path']})
+            // 11.8: back to the page the edit was opened from (the
+            // "Албомы" section or the folder page)
+            const link = this.cancelLink(resp['path'])
             if (window.location.hash == link)
                 await this.ui.render()
             else
@@ -1011,6 +1017,8 @@ export class ModFolder extends ModuleBase {
         const linkName = evData['name']
         if (!linkName)
             return
+        if (!confirm(sprintf('Удалить фотографию «%s»?', linkName)))
+            return
         try {
             await this.ui.requestPost('/api/folder/photo/delete', {
                 'path': this.path, 'linkName': linkName})
@@ -1025,119 +1033,67 @@ export class ModFolder extends ModuleBase {
 
     // The pencil on a tile in edit mode opens the separate photo
     // edit section
+    // 11.9: the pencil of a tile opens the modal card of the photo
     onPhotoMetaShow(evData) {
         const hash = evData['hash'] || ''
         if (!hash)
             return
-        const link = mklink('folder', {'path': this.path, 'edit': '1',
-                                       'photo': hash})
-        if (window.location.hash == link)
-            return this.ui.render()
-        window.location.hash = link
+        const photo = this.photoRowByHash(hash)
+        this.ui.photoCard.open({
+            'hash': hash,
+            'name': (photo && photo['name']) || evData['name'] || '',
+            'preview': ((photo && photo['preview']) || '') ||
+                ('/api/media/' + encodeURIComponent(hash) +
+                 '?size=preview&priority=1'),
+            'description': (photo && photo['description']) || '',
+            'tags': (photo && photo['tags']) || []},
+            (saved) => this.onPhotoCardSaved(saved))
     }
 
-    // Photo card: the form markup instead of the tile grid
-    async assignPhotoEdit(tpl) {
-        const photos = this.folder ? (this.folder['photos'] || []) : []
-        const photo = photos.find(p => p['hash'] == this.photoEditHash)
-        if (!photo) {
-            this.photoEditHash = ''
-            return false
+    // 11.9: the photo card of a tile was saved: the page shows the new
+    // description and tags (the edit mode stays)
+    async onPhotoCardSaved(saved) {
+        this.applyPhotoMeta(saved['hash'], {
+            'caption': saved['description'] || '',
+            'tags': saved['tags'] || []})
+        await this.ui.render()
+    }
+
+    photoRowByHash(hash) {
+        for (let row of (this.folder ? (this.folder['photos'] || []) : [])) {
+            if (row['hash'] == hash)
+                return row
         }
-        const cancelLink = mklink('folder', {'path': this.path,
-                                             'edit': '1'})
-        const foldersHtml = await this.photoFoldersHtml(photo['hash'])
-        tpl.assign('photo_edit_section', {
-            'name': escapeHtml(photo['name']),
-            'description': escapeHtml(photo['description'] || ''),
-            'tags_text': escapeHtml((photo['tags'] || []).join(', ')),
-            'folders_html': foldersHtml,
-            'cancel_link': escapeHtml(cancelLink)})
-        if (this.folder['isAdmin']) {
-            tpl.assign('photo_privacy_field')
-            for (let value of PRIVACY_VALUES) {
-                tpl.assign('photo_privacy_option', {
-                    'value': escapeHtml(value),
-                    'selected': value == (photo['privacy'] || 'public') ?
-                        ' selected' : '',
-                    'title': escapeHtml(privacyLabel(value))})
-            }
-        }
-        return true
+        return null
     }
 
-    // HTML of the list of folders holding the photo
-    async photoFoldersHtml(hash) {
-        const tpl = this.ui.tplOpen('w_photo_folders.html')
-        tpl.assign(null)
-        try {
-            const resp = await this.ui.requestGet('/api/photo/' +
-                                                  encodeURIComponent(hash) +
-                                                  '/folders')
-            const rows = resp['folders'] || []
-            if (!rows.length) {
-                tpl.assign('folders_empty')
-            } else {
-                tpl.assign('folders')
-                for (let row of rows) {
-                    const display = row['displayPath'] ?
-                        '/ ' + row['displayPath'] : '/'
-                    tpl.assign('folder', {'display': escapeHtml(display)})
-                }
-            }
-        } catch (err) {
-            if (err instanceof Ui.AuthError)
-                throw err
-            tpl.assign('folders_error',
-                       {'message': escapeHtml(err.message || err)})
-        }
-        return tpl.result()
-    }
-
-    // Return from the photo card to the tile list
-    photoEditBack() {
-        const link = mklink('folder', {'path': this.path, 'edit': '1'})
-        this.photoEditHash = ''
-        if (window.location.hash == link)
-            return this.ui.render()
-        window.location.hash = link
-    }
-
-    onPhotoMetaHide() {
-        return this.photoEditBack()
-    }
-
-    async onPhotoMetaSave() {
-        if (!this.photoEditHash)
-            return
-        const descEl = $$('photo_meta_description')
-        const tagsEl = $$('photo_meta_tags')
-        const errEl = $$('photo_meta_error')
-        const description = descEl ? descEl.value.trim() : ''
-        const tags = tagsEl ? tagsEl.value.trim() : ''
-        if (errEl) {
-            errEl.className = 'error_msg'
-            errEl.innerHTML = ''
-        }
-        const payload = {'hash': this.photoEditHash,
-                         'description': description,
-                         'tags': tags}
-        const privSel = $$('photo_meta_privacy')
-        if (privSel && this.folder && this.folder['isAdmin'])
-            payload['privacy'] = privSel.value
-        try {
-            await this.ui.requestPost('/api/photo/update', payload)
-        } catch (err) {
-            if (err instanceof Ui.AuthError)
-                throw err
-            if (errEl) {
-                errEl.innerHTML = escapeHtml(err.message || err)
-                errEl.className = 'error_msg visible'
-            }
+    // 11.8: delete the marked photos and videos of the folder (there are
+    // no crosses on the tiles any more)
+    async onDeleteSelected() {
+        if (!this.selected.size) {
+            this.selectionError('Сначала отметьте фотографии')
             return
         }
-        // After saving - back to the photo tile list
-        this.photoEditBack()
+        const names = Array.from(this.selected)
+        let msg = sprintf('Удалить отмеченные файлы: %d?', names.length)
+        if (!confirm(msg))
+            return
+        let failed = 0
+        for (let name of names) {
+            try {
+                await this.ui.requestPost('/api/folder/photo/delete', {
+                    'path': this.path, 'linkName': name})
+                this.selected.delete(name)
+            } catch (err) {
+                if (err instanceof Ui.AuthError)
+                    throw err
+                failed++
+                this.selectionError(err.message || err)
+            }
+        }
+        if (failed)
+            alert(sprintf('Не удалось удалить файлов: %d', failed))
+        await this.ui.render()
     }
 
     uiEventHandler(evType, evData={}) {
@@ -1188,10 +1144,8 @@ export class ModFolder extends ModuleBase {
             return this.onPhotoDelete(evData)
         case 'photoMetaShow':
             return this.onPhotoMetaShow(evData)
-        case 'photoMetaHide':
-            return this.onPhotoMetaHide()
-        case 'photoMetaSave':
-            return this.onPhotoMetaSave()
+        case 'deleteSelected':
+            return this.onDeleteSelected()
         }
     }
 

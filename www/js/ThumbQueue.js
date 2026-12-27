@@ -13,9 +13,11 @@
  * Images carry the real address in the data-thumb attribute: the
  * templates put no src, so the browser does not start them by itself.
  *
- * 21.7: while the viewer of the photos is open the queue is paused
- * (pause/resume): the connection goes to the photo on the screen, not
- * to the tiles behind it.
+ * 21.7: while the photo on the screen and its neighbours are loading
+ * the queue is paused (pause/resume): the connection goes to them, not
+ * to the tiles behind the viewer. When the tiles are done the viewer
+ * hears about it (onIdle) and goes on to the previews of the rest of
+ * the slides.
  */
 export class ThumbQueue {
     // 21.3: how many thumbnails are loading at the same time
@@ -26,6 +28,8 @@ export class ThumbQueue {
     static observer = null
     // 21.7: True while the viewer of the photos is open
     static paused = false
+    // 21.7: called when the queue has loaded everything it was given
+    static idleCb = null
 
     // The observer of the visible images (created once)
     static watch() {
@@ -77,6 +81,22 @@ export class ThumbQueue {
         ThumbQueue.next()
     }
 
+    // 21.7: the queue has nothing to load now
+    static idle() {
+        return !ThumbQueue.queue.length && !ThumbQueue.active
+    }
+
+    // 21.7: the listener of "the tiles are done" (the viewer waits for
+    // the tiles before the previews of the other slides)
+    static onIdle(cb) {
+        ThumbQueue.idleCb = cb || null
+    }
+
+    static checkIdle() {
+        if (ThumbQueue.idleCb && ThumbQueue.idle())
+            ThumbQueue.idleCb()
+    }
+
     // Starts the next images while the limit allows
     static next() {
         while (!ThumbQueue.paused &&
@@ -105,6 +125,8 @@ export class ThumbQueue {
             img.fetchPriority = 'low'
             img.src = url
         }
+        if (!ThumbQueue.queue.length && !ThumbQueue.active)
+            ThumbQueue.checkIdle()
     }
 
     // 21.3: the page is left: the queue is dropped and the images that

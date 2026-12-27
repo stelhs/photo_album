@@ -20,6 +20,10 @@ JS = os.path.join(WWW, 'js')
 
 tplFiles = sorted(n for n in os.listdir(TPL) if n.endswith('.html'))
 jsFiles = sorted(n for n in os.listdir(JS) if n.endswith('.js'))
+# 11.9: the modal card of one photo (PhotoCard.js + w_photo_card.html)
+cardJs = open(os.path.join(JS, 'PhotoCard.js'), encoding='utf-8').read()
+cardTpl = open(os.path.join(TPL, 'w_photo_card.html'),
+               encoding='utf-8').read()
 
 ck.section('templates')
 ck.check('client has templates and JS modules',
@@ -339,9 +343,9 @@ ck.check('the tag field offers the existing tags (15.5)',
          'export class TagsSuggest' in tagsJs and
          "/api/tags" in tagsJs and
          'new TagsSuggest(this.ui, \'edit_folder_tags\'' in folderJs and
-         "new TagsSuggest(this.ui, 'photo_meta_tags'" in folderJs and
+         "new TagsSuggest(this.ui, 'photo_card_tags'" in cardJs and
          'id="edit_folder_tags_hint"' in folderTpl and
-         'id="photo_meta_tags_hint"' in folderTpl and
+         'id="photo_card_tags_hint"' in cardTpl and
          '.tags_hint' in cssJs)
 ck.check('the search page understands a tag search (15.5)',
          "args['tag']" in searchJs and
@@ -382,17 +386,12 @@ ck.check('the viewer caption shows the loaded and the loading size (21.2)',
          "'previewSize': confInt(s.conf.photoalbum, 'previewSize'," in
          open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
               encoding='utf-8').read())
-ck.check('the viewer caption shows the counters of the folder (11.2)',
-         'caption_folder' in viewerTpl2 and
-         '{folder}' in viewerTpl2 and
-         'galleryCountersText' in viewerJs and
-         'pswp.galleryElement = gallery' in viewerJs and
-         'data.photosTotal' in viewerJs and
-         'data.childCount' in viewerJs and
-         'grid.dataset.photosTotal' in folderJs and
-         'grid.dataset.photosTotal' in treeJs and
-         'grid.dataset.childCount' in shareJs and
-         '.pswp__folder' in cssJs)
+ck.check('the viewer caption has no folder counters line (11.8)',
+         'caption_folder' not in viewerTpl2 and
+         'galleryCountersText' not in viewerJs and
+         'grid.dataset.photosTotal' not in folderJs and
+         'grid.dataset.photosTotal' not in treeJs and
+         'grid.dataset.childCount' not in shareJs)
 ck.check('thumbnails are loaded by the queue, not all at once (21.3)',
          'export class ThumbQueue' in thumbJs and
          'static LIMIT = 2' in thumbJs and
@@ -526,7 +525,8 @@ ck.check('the viewer loads the neighbours by itself, one at a time (21.7)',
          'new ViewerLoads(pswp)' in viewerJs and
          'pswp.loads.init()' in viewerJs and
          'startBackground(' in loadsJs and
-         'nextWaiting()' in loadsJs and
+         'startSlide(' in loadsJs and
+         'startRest()' in loadsJs and
          'currBusy()' in loadsJs)
 ck.check('the original (HD) stops every other picture of the viewer '
          '(21.7)',
@@ -549,20 +549,194 @@ ck.check('the viewer marks its requests with priority (21.7)',
          'priority=False' in
          open(os.path.join(ROOT, 'src', 'Albums_Blobs.py'),
               encoding='utf-8').read())
-ck.check('the tiles behind the viewer do not load (21.7)',
+ck.check('the tiles behind the viewer wait for it and go on after it '
+         '(21.7)',
          'static paused = false' in thumbJs2 and
          'static pause()' in thumbJs2 and
          'static resume()' in thumbJs2 and
+         'static idle()' in thumbJs2 and
+         'static onIdle(cb)' in thumbJs2 and
+         'ThumbQueue.onIdle(() => this.schedule())' in loadsJs and
+         'ThumbQueue.pause()' in loadsJs and
+         'ThumbQueue.idle()' in loadsJs and
+         'ThumbQueue.resume()' in loadsJs and
          'ThumbQueue.pause()' in viewerJs and
          'ThumbQueue.resume()' in viewerJs and
          'ThumbQueue.pause()' in folderJs2 and
          'ThumbQueue.resume()' in folderJs2 and
          '!ThumbQueue.paused' in thumbJs2 and
          'if (ThumbQueue.paused)' in thumbJs2)
+ck.check('the viewer order is: the photo, the next, the previous, the '
+         'tiles, the rest (21.7)',
+         loadsJs.index('startSlide(this.pswp.currIndex + 1)') <
+         loadsJs.index('startSlide(this.pswp.currIndex - 1)') and
+         loadsJs.index('startSlide(this.pswp.currIndex - 1)') <
+         loadsJs.index('ThumbQueue.idle()') and
+         loadsJs.index('ThumbQueue.idle()') <
+         loadsJs.index('this.startRest()') and
+         'nextRestIndex()' in loadsJs and
+         'restLoaded' in loadsJs and
+         'loadSlideByIndex(index)' in loadsJs)
 ck.check('the background images ask for a low priority (21.7)',
          "img.fetchPriority = 'low'" in thumbJs2 and
          "element.fetchPriority = 'high'" in loadsJs and
          "img.fetchPriority = 'high'" in viewerJs and
          "content.element.fetchPriority = 'high'" in loadsJs)
+
+# ===== 11.8/11.9/11.3.2/17.10.1: the folder edit without crosses, the
+# modal photo card, the pencil and the bin of the viewer, the warning
+# file delete =====
+
+ck.section('11.8/11.9/11.3.2: the edit mode, the photo card, the viewer')
+editTileTpl = open(os.path.join(TPL, 'w_photo_edit_tile.html'),
+                   encoding='utf-8').read()
+videoEditTpl = open(os.path.join(TPL, 'w_video_edit_tile.html'),
+                    encoding='utf-8').read()
+folderTpl2 = open(os.path.join(TPL, 'mod_folder.html'),
+                  encoding='utf-8').read()
+viewerTpl3 = open(os.path.join(TPL, 'photo_viewer.html'),
+                  encoding='utf-8').read()
+tileTpl2 = open(os.path.join(TPL, 'w_photo_tile.html'),
+                encoding='utf-8').read()
+statusJs2 = open(os.path.join(JS, 'ModStatus.js'), encoding='utf-8').read()
+warnTpl = open(os.path.join(TPL, 'w_status_warning_row.html'),
+               encoding='utf-8').read()
+treeJs2 = open(os.path.join(JS, 'ModAlbumTree.js'), encoding='utf-8').read()
+baseJs = open(os.path.join(JS, 'ModuleBase.js'), encoding='utf-8').read()
+handlersPy = open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
+                  encoding='utf-8').read()
+albumsPy = open(os.path.join(ROOT, 'src', 'Albums.py'),
+                encoding='utf-8').read()
+presenterPy = open(os.path.join(ROOT, 'src', 'Album_Presenter.py'),
+                   encoding='utf-8').read()
+ck.check('the tiles of the edit mode have no cross, the selected ones are '
+         'deleted by the button (11.8)',
+         'photo_del' not in editTileTpl and
+         'photo_del' not in videoEditTpl and
+         'photoDelete' not in editTileTpl and
+         "ui.pushUiEvent('deleteSelected')" in folderTpl2 and
+         'Удалить выбранные' in folderTpl2 and
+         "case 'deleteSelected':" in folderJs2 and
+         'onDeleteSelected()' in folderJs2 and
+         "requestPost('/api/folder/photo/delete'" in folderJs2 and
+         'photo_del' not in folderTpl2)
+ck.check('there is no "Back" button any more (11.8)',
+         'Назад' not in folderTpl2 and
+         'back_link' not in folderTpl2 and
+         'back_link' not in folderJs2 and
+         'backLink' not in folderJs2 and
+         'Назад' not in open(os.path.join(TPL, 'mod_album_tree.html'),
+                             encoding='utf-8').read())
+ck.check('the edit of a folder comes back to the page it was opened from '
+         '(11.8)',
+         "'from': 'album_tree'" in treeJs2 and
+         "args['from'] == 'album_tree'" in folderJs2 and
+         'cancelLink(' in folderJs2 and
+         "this.cancelLink(resp['path'])" in folderJs2 and
+         "this.closeEditViewer(false)" in folderJs2)
+ck.check('the photo card is a modal window over the whole site (11.9)',
+         'export class PhotoCard' in cardJs and
+         'modal_overlay photo_card_overlay' in cardTpl and
+         'photo_card_img' in cardTpl and
+         'photo_card_description' in cardTpl and
+         'photo_card_tags' in cardTpl and
+         'photo_card_privacy' in cardTpl and
+         'photo_card_folders' in cardTpl and
+         'photo_card_actions' in cardTpl and
+         "tplOpen('w_photo_card.html')" in cardJs and
+         "requestGet(\n                '/api/media/'" in cardJs and
+         "'/api/photo/update'" in cardJs and
+         'this.photoCard = new PhotoCard(this)' in uiJs and
+         '.photo_card {' in cssJs and
+         '.photo_card_overlay {' in cssJs and
+         'z-index: 100200' in cssJs and
+         'photo_edit_section' not in folderTpl2 and
+         'assignPhotoEdit' not in folderJs2)
+ck.check('"Отмена" of the card returns to the same photo of the viewer '
+         '(11.9, 11.3.2)',
+         'onclick="ui.photoCard.close()">Отмена</a>' in cardTpl and
+         'export function slideViewData' in viewerJs and
+         "options.onEdit(slideViewData(pswp, slide))" in viewerJs and
+         "applyViewerMeta(this.lightbox.pswp" in baseJs and
+         'export function applyViewerMeta' in viewerJs)
+ck.check('the card closes without changing the address or reloading the '
+         'page (11.9)',
+         'window.location.hash' not in cardJs and
+         'this.close()' in cardJs and
+         "uidocument" not in cardJs and
+         'class="photo_card" onclick="event.stopPropagation()"' in
+         cardTpl)
+ck.check('the viewer has the pencil (the card) and the bin (delete) '
+         'buttons (11.3.2)',
+         'export function registerEditButton' in viewerJs and
+         'export function registerDeleteButton' in viewerJs and
+         "name: 'edit-button'" in viewerJs and
+         "name: 'delete-button'" in viewerJs and
+         'photo_viewer.html\', \'edit_icon\'' in viewerJs and
+         'photo_viewer.html\', \'delete_icon\'' in viewerJs and
+         'START BLOCK: edit_icon' in viewerTpl3 and
+         'START BLOCK: delete_icon' in viewerTpl3 and
+         'viewer_circle_del' in viewerTpl3 and
+         '.viewer_circle {' in cssJs and
+         'registerEditButton(lightbox, pswp, provider, options)' in viewerJs and
+         'registerDeleteButton(lightbox, pswp, provider, options)' in viewerJs
+         )
+ck.check('the pencil and the bin are only for those the server allows '
+         '(11.3.2)',
+         "row['canDelete'] = access.canDeletePhoto(album, hash)" in
+         presenterPy and
+         "row['canEdit'] = access.canEditPhotoMeta(hash)" in presenterPy and
+         'data-photo-can-edit="{canEdit}"' in tileTpl2 and
+         'data-photo-can-delete="{canDelete}"' in tileTpl2 and
+         "itemData.photoCanEdit = linkEl.dataset.photoCanEdit == '1'" in
+         viewerJs and
+         "itemData.photoCanDelete = linkEl.dataset.photoCanDelete == '1'" in
+         viewerJs and
+         'data.photoCanEdit && options' in viewerJs and
+         'data.photoCanDelete && options' in viewerJs)
+ck.check('the bin asks first and the viewer goes on to the next photo '
+         '(11.3.2)',
+         'viewerOptions()' in baseJs and
+         "'onEdit': (data) => this.openSlideCard(data)" in baseJs and
+         "'onDelete': (data) => this.deleteSlidePhoto(data)" in baseJs and
+         "confirm(sprintf('Удалить фотографию «%s»?', linkName))" in baseJs and
+         "requestPost('/api/folder/photo/delete'" in baseJs and
+         'pendingOpenIndex' in baseJs and
+         'openIndex' in folderJs2 and
+         'openIndex' in treeJs2 and
+         'this.viewerOptions()' in folderJs2 and
+         'this.viewerOptions()' in treeJs2)
+ck.check('the magnifier with the plus is gone from the viewer bar (11.3.2)',
+         'zoom: false' in viewerJs and
+         'registerZoomButton' not in viewerJs)
+ck.check('the stretched tile is the placeholder of every slide and its '
+         'size is in the caption (11.6)',
+         "lightbox.addFilter('placeholderSrc'" in viewerJs and
+         "if (!itemData.msrc && thumbImg && thumbImg.dataset.thumb)" in
+         viewerJs and
+         "shownKind = 'миниатюра'" in viewerJs and
+         'placeholder.element' in viewerJs and
+         'slide.pswpShownSize' in viewerJs)
+ck.check('the tile circle selects the photo instead of opening it (11.8)',
+         'pointer-events: auto' in cssJs and
+         'pointer-events: none' not in cssJs[
+             cssJs.index('.photo_tile .photo_check {'):
+             cssJs.index('.photo_tile.selectable.selected .photo_check')] and
+         'data-name="{name}"' in editTileTpl and
+         '<span class="photo_check" data-name="{name}"' in videoEditTpl)
+ck.check('a warning of the status page deletes its file (17.10.1)',
+         'warningDelete' in warnTpl and
+         '{index}' in warnTpl and
+         'warning_del_btn' in warnTpl and
+         'btn_red' in warnTpl and
+         "case 'warningDelete':" in statusJs2 and
+         'onWarningDelete(evData)' in statusJs2 and
+         "requestPost('/api/status/warning/delete'" in statusJs2 and
+         '/api/status/warning/delete' in handlersPy and
+         'def deleteWarningFile' in albumsPy and
+         'def statusWarningDelete' in handlersPy)
+ck.check('a dropped keep-alive connection is retried once (21.5.6)',
+         'await new Promise((resolve) => setTimeout(resolve, 200))' in uiJs and
+         'resp = await fetch(url, opts)' in uiJs)
 
 ck.finish('client checks')

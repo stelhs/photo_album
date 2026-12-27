@@ -1,0 +1,56 @@
+<!-- ============================================================
+     11.9: the card of one photo - a modal window over the whole
+     site (the pencil of a tile in the folder edit mode and the
+     pencil of the viewer): the photo itself, larger than a tile,
+     its description, tags, privacy (administrators) and the
+     folders that hold the file. A click on the shading, Escape or
+     "Отмена" closes it, "Сохранить" sends POST /api/photo/update.
+     Blocks:
+       photo_card       - the overlay with the card; subblocks:
+         privacy_field  - the privacy select (administrators)
+         privacy_option - one option of the select
+     Marks: name, preview, description, tags_text, folders_html
+     Embedded into: PhotoCard.open (www/js/PhotoCard.js).
+     ============================================================ -->
+<!-- START BLOCK: photo_card -->
+<div class="modal_overlay photo_card_overlay" id="photo_card"
+     onclick="ui.photoCard.close()">
+    <div class="photo_card" onclick="event.stopPropagation()">
+        <div class="photo_card_title" id="photo_card_title">{name}</div>
+        <img class="photo_card_img" id="photo_card_img" src="{preview}"
+             alt="{name}">
+        <div class="field">
+            <label>Описание</label>
+            <textarea id="photo_card_description" placeholder=
+                      "Например: наш лагерь, вечер у костра">{description}</textarea>
+        </div>
+        <div class="field">
+            <label>Теги (через запятую или пробел)</label>
+            <input type="text" class="input_text" id="photo_card_tags"
+                   value="{tags_text}">
+            <div class="tags_hint" id="photo_card_tags_hint"></div>
+        </div>
+        <!-- START BLOCK: privacy_field -->
+            <div class="field">
+                <label>Приватность</label>
+                <select class="input_text" id="photo_card_privacy">
+                    <!-- START BLOCK: privacy_option -->
+                        <option value="{value}"{selected}>{title}</option>
+                    <!-- END BLOCK: privacy_option -->
+                </select>
+            </div>
+        <!-- END BLOCK: privacy_field -->
+        <div class="field">
+            <label>Папки, в которых есть файл</label>
+            <div id="photo_card_folders">{folders_html}</div>
+        </div>
+        <div class="error_msg" id="photo_card_error"></div>
+        <div class="toolbar photo_card_actions">
+            <a class="btn btn_small"
+               onclick="ui.photoCard.onSave()">Сохранить</a>
+            <a class="btn btn_small btn_gray"
+               onclick="ui.photoCard.close()">Отмена</a>
+        </div>
+    </div>
+</div>
+<!-- END BLOCK: photo_card -->

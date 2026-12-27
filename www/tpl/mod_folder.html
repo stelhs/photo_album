@@ -20,11 +20,9 @@
        share_box         - the view link block (subblocks below)
        edit_box          - the folder edit form
        folders_section   - subfolders (folder_tile repeats)
-       selection_toolbar - bulk operations bar (edit mode)
-       photo_edit_section - the separate photo edit section
-                           (address with photo=<hash>);
-                           subblocks photo_privacy_field and
-                           photo_privacy_option
+       selection_toolbar - bulk operations bar (edit mode): select
+                           all, select none, copy, move, tags and
+                           "Удалить выбранные"
        photo_grid        - photo grid (photo_row repeats)
        photo_edit_grid   - photo grid in edit mode (photo_edit_row)
        video_grid        - video grid (video_row repeats)
@@ -45,9 +43,9 @@
 
     <!-- Folder page body: shown when a folder is selected -->
     <!-- START BLOCK: page_body -->
-    <!-- Toolbar -->
+    <!-- Toolbar: there is no "Back" button any more (11.8): the way
+         up is the breadcrumb chain and the "Albums" of the top bar -->
     <div class="toolbar">
-        <a class="btn btn_small btn_gray" href="{back_link}">Назад</a>
         <!-- START BLOCK: upload_btn -->
             <a class="btn btn_small"
                title="Загрузить фото или видео в эту папку"
@@ -284,50 +282,15 @@
                onclick="ui.pushUiEvent('moveSelected')">Перенести в папку...</a>
             <a class="btn btn_small"
                onclick="ui.pushUiEvent('tagsSelected')">Задать теги...</a>
+            <a class="btn btn_small btn_red"
+               onclick="ui.pushUiEvent('deleteSelected')">
+                Удалить выбранные</a>
         </div>
         <div class="error_msg" id="selection_error"></div>
     <!-- END BLOCK: selection_toolbar -->
 
-    <!-- The separate photo edit section (photo=<hash>): shown
-         instead of the tile grid, like a user card -->
-    <!-- START BLOCK: photo_edit_section -->
-        <div class="section_title">Редактирование фотографии: {name}</div>
-        <div id="photo_meta_box">
-            <div class="field">
-                <label>Описание</label>
-                <textarea id="photo_meta_description" placeholder=
-                          "Например: наш лагерь, вечер у костра">{description}</textarea>
-            </div>
-            <div class="field">
-                <label>Теги (через запятую или пробел)</label>
-                <input type="text" class="input_text" id="photo_meta_tags"
-                       value="{tags_text}">
-                <div class="tags_hint" id="photo_meta_tags_hint"></div>
-            </div>
-            <!-- Privacy select (administrator only) -->
-            <!-- START BLOCK: photo_privacy_field -->
-                <div class="field">
-                    <label>Приватность</label>
-                    <select class="input_text" id="photo_meta_privacy">
-                        <!-- START BLOCK: photo_privacy_option -->
-                            <option value="{value}"{selected}>{title}</option>
-                        <!-- END BLOCK: photo_privacy_option -->
-                    </select>
-                </div>
-            <!-- END BLOCK: photo_privacy_field -->
-            <div class="field">
-                <label>Папки, в которых есть файл</label>
-                <div id="photo_meta_folders" class="photo_meta_folders">{folders_html}</div>
-            </div>
-            <div class="error_msg" id="photo_meta_error"></div>
-            <div class="toolbar">
-                <a class="btn btn_small"
-                   onclick="ui.pushUiEvent('photoMetaSave')">Сохранить</a>
-                <a class="btn btn_small btn_gray" href="{cancel_link}">
-                    Отмена</a>
-            </div>
-        </div>
-    <!-- END BLOCK: photo_edit_section -->
+    <!-- The photo card is a modal window now: PhotoCard.open,
+         w_photo_card.html (11.9); there is no separate section here -->
 
     <!-- Photo grid (view mode) -->
     <!-- START BLOCK: photo_grid -->

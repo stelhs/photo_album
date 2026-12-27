@@ -659,6 +659,38 @@ ck.check('status warnings carry the absolute path for the page',
          badFileRow[0].get('level') == 'warning' and
          badFileRow[0].get('code') == 'actualize',
          badFileRow)
+# 17.10.1: the red cross of a warning deletes the bad file of the storage
+badPath = badFileRow[0].get('path')
+
+
+def _raises(func, needle):
+    # True when the call fails with a message that has that text
+    try:
+        func()
+    except Exception as e:
+        return needle in str(e)
+    return False
+
+
+ck.check('a warning file outside the albums directory is not deleted',
+         _raises(lambda: albums.deleteWarningFile('/etc/passwd'),
+                 'вне хранилища') and
+         os.path.isfile('/etc/passwd'))
+ck.check('the metadata.json of a folder is never deleted here',
+         _raises(lambda: albums.deleteWarningFile(os.path.join(
+             STORAGE, 'albums', 'ruchnaya-papka', 'metadata.json')),
+             'metadata.json') and
+         os.path.isfile(os.path.join(STORAGE, 'albums', 'ruchnaya-papka',
+                                     'metadata.json')))
+deleted = albums.deleteWarningFile(badPath)
+ck.check('deleting the file of a warning removes the file and the warning',
+         not os.path.exists(badPath) and deleted.get('path') == badPath and
+         deleted.get('removed') == 1 and
+         'ignore.txt' in deleted.get('text', '') and
+         not any('ignore.txt' in str(w) for w in albums.warnings),
+         deleted)
+ck.check('a warning file that is gone is reported, not crashed',
+         _raises(lambda: albums.deleteWarningFile(badPath), 'файла нет'))
 ck.check('manual metadata is kept after actualize',
          albums.albums['ruchnaya-papka'].name() == 'ruchnaya-papka' and
          albums.albums['ruchnaya-papka'].title() == 'Ручная папка' and
@@ -712,7 +744,11 @@ ck.check('imported video has width/height and video block',
          videoMeta.get('height') == 240 and
          (videoMeta.get('video') or {}).get('container') == 'mp4' and
          abs((videoMeta.get('duration') or 0) - 2.0) < 0.05, videoMeta)
-# remove the non-media file and run actualize again: idempotent
+# the non-media file is already deleted by the warning test above: put
+# it back, actualize again and then remove it - the storage is clean
+write_bytes(os.path.join(STORAGE, 'albums', 'ruchnaya-papka',
+                         'ignore.txt'), b'not media')
+albums.actualize()
 os.remove(os.path.join(STORAGE, 'albums', 'ruchnaya-papka', 'ignore.txt'))
 countsBefore = (len(blobs.physical), len(blobs.physicalVideo),
                 len(albums.albums['ruchnaya-papka'].links))

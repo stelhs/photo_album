@@ -7,6 +7,7 @@ import { ModSearch } from './ModSearch.js'
 import { ModStatus } from './ModStatus.js'
 import { ModUsers } from './ModUsers.js'
 import { Uploader } from './Uploader.js'
+import { PhotoCard } from './PhotoCard.js'
 import { ThumbQueue } from './ThumbQueue.js'
 import { startTaskWatch, taskStateNow, taskWindowState }
     from './TaskWindow.js'
@@ -51,6 +52,9 @@ export class Ui {
                         new ModFolder(this), new ModSearch(this),
                         new ModStatus(this), new ModUsers(this)]
         this.uploader = new Uploader(this)
+        // 11.9: the modal card of one photo (the pencil of a tile and
+        // the pencil of the viewer)
+        this.photoCard = new PhotoCard(this)
     }
 
     async init() {
@@ -233,7 +237,16 @@ export class Ui {
         try {
             resp = await fetch(url, opts)
         } catch (err) {
-            throw new Ui.NetworkError(sprintf("Can't fetch %s", url))
+            // 21.5.6: the server drops an idle keep-alive connection after
+            // two minutes; the browser may pick that very connection for
+            // the next request and the fetch fails at once. One more try
+            // on a fresh connection is cheap and keeps the page alive
+            await new Promise((resolve) => setTimeout(resolve, 200))
+            try {
+                resp = await fetch(url, opts)
+            } catch (err2) {
+                throw new Ui.NetworkError(sprintf("Can't fetch %s", url))
+            }
         }
 
         let data = null

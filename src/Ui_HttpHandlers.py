@@ -114,6 +114,8 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("POST", "/api/status/actualize",
                                    s.statusActualize)
         s.httpServer.setReqHandler("POST", "/api/status/sync", s.statusSync)
+        s.httpServer.setReqHandler("POST", "/api/status/warning/delete",
+                                   s.statusWarningDelete)
         # 13.9.2: the explicit request of the sync client: the storage
         # changed from outside, start "Actualize"
         s.httpServer.setReqHandler("POST", "/api/actualize/request",
@@ -2220,6 +2222,39 @@ class UiHttpHandlers():
             raise HttpHandlerError(e, "busy")
         return {'task': task, 'status': s.pa.status.state(
             access=access)}
+
+
+    def statusWarningDelete(s, args, conn):
+        """Deletes a bad file of a warning of the status page (17.10).
+
+        The red cross next to the path of a warning of the actualization
+        (a file that is not a photo or a video, a broken link, a conflict
+        of metadata.json) deletes that file. Administrators only; the
+        file must be inside albums/, the blobs, the archives and the
+        cache are never touched. The warning about it goes away at once.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query
+                         string and the groups of the route) or the
+                         arguments of the call
+            conn (HttpServer.Connection): the client connection: the
+                                          request body, the cookies and
+                                          the answer
+        Returns:
+            dict: path (the deleted file), text (the text of its warning)
+                and removed (how many warnings were dropped).
+        """
+        user, access = s.userAccess(conn)
+        s.adminOnly(user)
+        data = conn.bodyJson()
+        path = str(data.get('path') or '')
+        try:
+            result = s.albums.deleteWarningFile(path)
+        except AlbumError as e:
+            raise HttpHandlerError(e)
+        s.audit(user, 'warningFileDelete', path,
+                details={'text': result.get('text', '')})
+        return result
 
 
     def actualizeRequest(s, args, conn):

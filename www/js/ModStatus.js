@@ -331,6 +331,7 @@ export class ModStatus extends ModuleBase {
         if (!el)
             return
         const warnings = summary['warnings'] || []
+        this.warnings = warnings
         if (!this.blockChanged(el, JSON.stringify(warnings)))
             return
         const tpl = this.ui.tplOpen('w_status_warnings.html')
@@ -368,9 +369,38 @@ export class ModStatus extends ModuleBase {
         if (path) {
             tpl.assign('warning_path', {
                 'path_id': 'warning_path_' + index,
+                'index': index,
                 'path': escapeHtml(path)})
         }
         return tpl.result()
+    }
+
+    // 17.10.1: the red cross next to the path of a warning deletes that
+    // file of the storage (the administrators only, the server checks)
+    async onWarningDelete(evData) {
+        const index = Number(evData['index'])
+        const warning = (this.warnings || [])[index] || null
+        if (!warning || !warning['path'])
+            return
+        const path = warning['path']
+        let msg = sprintf('Удалить файл?\n\n%s', path)
+        if (warning['text'])
+            msg += '\n\n' + warning['text']
+        if (!confirm(msg))
+            return
+        this.errorShow('')
+        try {
+            await this.ui.requestPost('/api/status/warning/delete',
+                                       {'path': path})
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            this.errorShow(err.message || err)
+            return
+        }
+        // the warning about the file is gone: the block is drawn again
+        this.warnings = null
+        await this.refresh()
     }
 
     // The 20 heaviest video files (13.2)
@@ -779,6 +809,8 @@ export class ModStatus extends ModuleBase {
             return this.onArchiveCancel(evData)
         case 'shareClose':
             return this.onShareClose(evData)
+        case 'warningDelete':
+            return this.onWarningDelete(evData)
         }
     }
 

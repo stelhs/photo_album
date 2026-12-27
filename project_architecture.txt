@@ -781,9 +781,9 @@ START BLOCK / END BLOCK).
       только для другой картинки, чем уже показана; перерисовка по событию
       load/error картинки (ловля на элементе просмотрщика) и по
       syncOriginalButton;
-      рядом — счётчики папки «12 фото · 3 подпапки» (galleryCountersText
-      читает data-photos-total/data-child-count с элемента галереи, их
-      ставит страница перед lightboxOpen);
+      (счётчиков папки в подписи больше нет — 11.8; пока превью не
+      пришло, строка показывает размер растянутой миниатюры с пометкой
+      «(миниатюра)»);
       «Скачать» и «Поделиться» всегда берут оригинал; PhotoSwipe (244 КБ) грузится
       динамическим import() при первом открытии просмотрщика;
       StrontiumTpl кэширует разобранные шаблоны и регулярки блоков
@@ -810,15 +810,53 @@ START BLOCK / END BLOCK).
       Ui.render через cancel()). Запросы просмотрщика идут с ?priority=1
       (priorityUrl в domItemData) — сервер делает их картинку перед
       миниатюрами (Albums.Blobs.ImagePool).
+      Полный порядок (требование владельца): фото на экране в запрошенном
+      режиме -> следующее (curr+1) -> предыдущее (curr-1) -> миниатюры
+      плиток (ThumbQueue.resume; ждём ThumbQueue.idle/onIdle) -> остальные
+      слайды в 1280, ближайшие первыми (nextRestIndex/startRest, набор
+      restLoaded). У каждого слайда есть картинка-плейсхолдер из плитки:
+      в domItemData msrc берётся из data-thumb, фильтр placeholderSrc
+      отдаёт его всем слайдам (а не только первому) — вместо серого
+      экрана видна растянутая миниатюра, а её размер попадает в строку
+      разрешения («миниатюра»).
+  Карточка фотографии (11.9, www/js/PhotoCard.js — ui.photoCard):
+      модальное окно поверх всего сайта (w_photo_card.html, #photo_card,
+      .modal_overlay .photo_card_overlay, z-index 100200 — выше PhotoSwipe):
+      фото крупнее плитки (3-4 плитки), описание, теги (TagsSuggest),
+      приватность (администратору), папки с файлом, «Сохранить»/«Отмена».
+      Данные — GET /api/media/<hash>/info. Открывается карандашом плитки
+      (ModFolder.onPhotoMetaShow), карандашом увеличенного фото
+      (ModFolder.onEditViewerEdit) и карандашом просмотрщика
+      (ModuleBase.openSlideCard). Закрытие адрес не меняет и страницу не
+      перерисовывает: просмотрщик остаётся на том же фото; после
+      «Сохранить» (POST /api/photo/update) ModuleBase.applyPhotoMeta
+      обновляет описание и теги на плитке и в строке данных, а
+      PhotoViewer.applyViewerMeta — в подписи просмотрщика.
+  Модуль страницы и просмотрщик (11.3.2, ModuleBase): страница отдаёт
+      просмотрщику свои обработчики (ModuleBase.viewerOptions: onEdit и
+      onDelete), PhotoViewer.registerEditButton/registerDeleteButton
+      показывают карандаш и корзину по флагам строки фото canEdit/canDelete
+      (их ставит Album.Presenter.photoDict по access.canEditPhotoMeta и
+      access.canDeletePhoto; плитка несёт data-photo-can-edit/-delete).
+      Корзина спрашивает подтверждение, зовёт POST /api/folder/photo/delete
+      и перерисовывает страницу без этого фото: просмотрщик открывается на
+      фото, занявшем его место (ModuleBase.deleteSlidePhoto,
+      pendingOpenIndex -> initLightbox(openPhotoHash, openIndex)).
   Режим редактирования папки (11.7): плитка фото (w_photo_edit_tile.html)
       несёт data-hash/preview/original и по клику шлёт photoView —
       ModFolder.openEditViewer строит поверх страницы окно w_edit_viewer.html
       (#edit_viewer) с увеличенным фото (сначала preview, чип «Оригинал»
-      подменяет на оригинал) и теми же ярлычками: чекбокс (editViewerSelect ->
-      onPhotoSelect), карандаш (editViewerEdit -> onPhotoMetaShow, карточка
-      правки фото), крестик (editViewerDelete -> onPhotoDelete); закрытие —
-      клик по фону, Esc, смена адреса (hashchange) или новый рендер папки.
-      Просмотрщик PhotoSwipe в режиме правки не открывается.
+      подменяет на оригинал) и ярлычками: чекбокс (editViewerSelect ->
+      onPhotoSelect), карандаш (editViewerEdit -> карточка фото поверх
+      окна), крестик (editViewerDelete -> onPhotoDelete, с вопросом);
+      закрытие — клик по фону, Esc, смена адреса (hashchange) или новый
+      рендер папки. Просмотрщик PhotoSwipe в режиме правки не открывается.
+      Крестиков на плитках нет (11.8): фото и видео удаляются кнопкой
+      «Удалить выбранные» (ModFolder.onDeleteSelected), кружок выбора
+      плитки (.photo_check) принимает клик сам (pointer-events: auto) и
+      отмечает фото, не открывая его. Кнопки «Назад» на страницах нет;
+      правка папки, начатая из раздела «Альбомы» (&from=album_tree),
+      после «Сохранить»/«Отмена» возвращает туда же (ModFolder.cancelLink).
   Миниатюры: в шаблонах плиток и карточек у картинки нет src — адрес в
       data-thumb (w_photo_tile, w_photo_edit_tile, w_video_tile,
       w_video_edit_tile, w_photo_result, w_video_result, w_folder_card,
@@ -994,6 +1032,9 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     pa.statusInfo()            # задачи, режим обслуживания, lastSync
     pa.warnings()              # предупреждения последней актуализации
                                #   (AlbumsWarning: текст + путь файла)
+    pa.albums.deleteWarningFile(w.path)   # 17.10.1: удалить файл
+                               #   предупреждения (только внутри albums/)
+                               #   -> {'path', 'text', 'removed': 1}
     pa.search('гранит')        # dict: folders/photos/videos по тексту,
                                #   тегам и описаниям
     pa.users.names()           # ['Administrator (admin)']

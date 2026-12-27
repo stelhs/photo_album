@@ -18,10 +18,9 @@
     <!-- START BLOCK: poster_placeholder -->
         <div class="video_placeholder">&#9654;</div>
     <!-- END BLOCK: poster_placeholder -->
-    <span class="photo_check"></span>
-    <span class="photo_del" data-name="{name}"
+    <span class="photo_check" data-name="{name}"
           onclick="event.stopPropagation();
-              ui.pushUiEvent('photoDelete', this.dataset)">&times;</span>
+              ui.pushUiEvent('photoSelect', this.dataset)"></span>
     <span class="photo_edit" data-hash="{hash}" data-name="{name}"
           onclick="event.stopPropagation();
               ui.pushUiEvent('photoMetaShow', this.dataset)">&#9998;</span>

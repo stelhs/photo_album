@@ -2,11 +2,12 @@
      One warning row of the "Warnings" block of the status page
      (17.10): the warning text and, when the warning is about a file
      or a folder, the full path from the storage root in a frame with
-     a copy button (the path is selected with one click too).
+     a copy button (the path is selected with one click too) and a red
+     cross that deletes that file of the storage (17.10.1).
      Marks: level_class, code, text.
      Blocks:
-       warning_path - the path frame with the "Copy" button: only
-                      when the warning has a path
+       warning_path - the path frame with the "Copy" button and the
+                      "Delete" cross: only when the warning has a path
      Embedded into: w_status_warnings.html (warning block).
      ============================================================ -->
 <li class="warning_row {level_class}" data-code="{code}">
@@ -26,6 +27,11 @@
                     <path d="M5 15V5a2 2 0 0 1 2-2h10"/>
                 </svg>
             </a>
+            <!-- Delete the bad file (17.10.1): asks first -->
+            <a class="btn btn_small btn_red share_copy_btn warning_del_btn"
+               title="Удалить файл"
+               onclick="ui.pushUiEvent('warningDelete', {index: {index}})">
+                &#10005;</a>
         </div>
     <!-- END BLOCK: warning_path -->
 </li>

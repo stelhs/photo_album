@@ -1,9 +1,12 @@
 <!-- ============================================================
      A photo tile in the folder edit mode (ModFolder).
      A click on the tile opens the photo larger (ModFolder
-     .openEditViewer, w_edit_viewer.html); the checkbox of the tile
-     selects the photo, the cross deletes it, the pencil edits its
-     metadata.
+     .openEditViewer, w_edit_viewer.html); the circle of the tile
+     selects the photo (the selected ones are copied, moved, tagged
+     and deleted by the buttons of the selection toolbar), the pencil
+     opens the photo card (PhotoCard.open, w_photo_card.html). There is
+     no cross on a tile any more: the photos are deleted by the button
+     "Удалить выбранные" (11.8).
      Marks: name, thumb, hash, preview, original, description,
             tags_text, tags_html.
      Blocks: description, tags.
@@ -17,9 +20,6 @@
     <span class="photo_check" data-name="{name}"
           onclick="event.stopPropagation();
               ui.pushUiEvent('photoSelect', this.dataset)"></span>
-    <span class="photo_del" data-name="{name}"
-          onclick="event.stopPropagation();
-              ui.pushUiEvent('photoDelete', this.dataset)">&times;</span>
     <span class="photo_edit" data-hash="{hash}" data-name="{name}"
           onclick="event.stopPropagation();
               ui.pushUiEvent('photoMetaShow', this.dataset)">&#9998;</span>

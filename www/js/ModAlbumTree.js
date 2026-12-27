@@ -79,9 +79,12 @@ export class ModAlbumTree extends ModuleBase {
             !!folder['shareActive']
         if (this.path && folder['canModify']) {
             tpl.assign('delete_btn')
+            // 11.8: the edit page remembers where it was opened from:
+            // saving or cancelling comes back to this section
             tpl.assign('edit_btn', {
                 'edit_link': escapeHtml(
-                    mklink('folder', {'path': this.path, 'edit': '1'}))})
+                    mklink('folder', {'path': this.path, 'edit': '1',
+                                      'from': 'album_tree'}))})
             if (!shareActive &&
                     folder['privacy'] != 'superPrivate')
                 tpl.assign('share_btn')
@@ -127,8 +130,10 @@ export class ModAlbumTree extends ModuleBase {
         const shareMaxSize =
             (this.ui.config || {})['videoShareMaxSize'] || 0
         const inProgress = buildingArchive(archives, this.path)
+        const openIndex = this.pendingOpenIndex
+        this.pendingOpenIndex = null
         setTimeout(() => {
-            this.initLightbox()
+            this.initLightbox(openIndex)
             this.initVideos(videos, shareMaxSize)
             this.watchMore()
             if (inProgress) {
@@ -211,6 +216,8 @@ export class ModAlbumTree extends ModuleBase {
             'tags_text': escapeHtml(tagsText),
             'tags_html': tagsHtml(photo['tags'] || []),
             'meta': photo['hasMeta'] ? '1' : '',
+            'canEdit': photo['canEdit'] ? '1' : '',
+            'canDelete': photo['canDelete'] ? '1' : '',
             'date': escapeHtml(photo['dateTaken'] || ''),
             'camera': escapeHtml(photo['cameraModel'] ||
                                  photo['cameraMake'] || '')})
@@ -244,26 +251,25 @@ export class ModAlbumTree extends ModuleBase {
         }
     }
 
-    // 21.5: the viewer and PhotoSwipe are loaded on demand (async)
-    initLightbox() {
+    // 21.5: the viewer and PhotoSwipe are loaded on demand (async);
+    // 11.3.2: the viewer gets the pencil (the photo card) and the bin
+    initLightbox(openIndex=null) {
         this.stopLightbox()
         const grid = $$('photo_grid')
         if (!grid)
             return
-        // 11.2: the viewer caption shows the counters of the folder
-        if (this.folder) {
-            grid.dataset.photosTotal = String(
-                this.folder['photosTotal'] || this.photosTotal || 0)
-            grid.dataset.childCount = String(this.folder['childCount'] || 0)
-        }
         const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
         lightboxOpen(grid, (lightbox, pswp) =>
-            registerViewerUi(lightbox, pswp, this.ui)).then((lightbox) => {
+            registerViewerUi(lightbox, pswp, this.ui, this.viewerOptions())
+        ).then((lightbox) => {
             if (token !== this._lightboxToken || !lightbox) {
                 try { if (lightbox) lightbox.destroy() } catch (err) {}
                 return
             }
             this.lightbox = lightbox
+            if (openIndex !== null && openIndex !== undefined &&
+                    openIndex >= 0)
+                lightbox.loadAndOpen(openIndex)
         })
     }
 
