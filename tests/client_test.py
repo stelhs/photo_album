@@ -739,4 +739,61 @@ ck.check('a dropped keep-alive connection is retried once (21.5.6)',
          'await new Promise((resolve) => setTimeout(resolve, 200))' in uiJs and
          'resp = await fetch(url, opts)' in uiJs)
 
+# ===== 17.12: the window of a task shows its phases and honest bars =====
+
+ck.section('17.12: the task window lists the phases of the work')
+taskTpl = open(os.path.join(TPL, 'w_task_window.html'),
+               encoding='utf-8').read()
+ck.check('the window has the common bar and the list of the phases',
+         'task_window_phases' in taskTpl and
+         'task_window_bar' in taskTpl and
+         'task_window_counts' in taskTpl and
+         'task_overall' in taskTpl and
+         '.task_window {' in cssJs and
+         '.task_window_phases {' in cssJs and
+         '.task_phase_bar {' in cssJs and
+         '.task_overall {' in cssJs,
+         'the window is bigger and has its own list of phases')
+ck.check('every phase has its own bar, counters, route and file',
+         'function buildPhaseRow' in taskJs and
+         'function updatePhaseRow' in taskJs and
+         'function updatePhases' in taskJs and
+         'function phaseNumbers' in taskJs and
+         'function phaseRoute' in taskJs and
+         'task_phase_bar' in taskJs and
+         "'сейчас: '" in taskJs and
+         'box._rows' in taskJs)
+ck.check('a running phase never reads 100% in the window',
+         'function phasePercent' in taskJs and
+         "if (state == 'done')" in taskJs and
+         'return 100' in taskJs and
+         'Math.min(99,' in taskJs and
+         "percent >= 100 && task['state'] == 'running'" in taskJs and
+         'percent = 99' in taskJs)
+ck.check('the common bar tells the time passed, the time left and the '
+         'bytes',
+         'function overallText' in taskJs and
+         'function clockText' in taskJs and
+         "'прошло '" in taskJs and
+         "'осталось ~'" in taskJs and
+         'formatSize(Math.min(bytes,' in taskJs and
+         "task['percent']" in taskJs and
+         "updatePhases(el, task['phases'] || [])" in taskJs)
+ck.check('the message line is hidden when it repeats the phase (17.12)',
+         'let runningText' in taskJs and
+         'message && message != runningText' in taskJs)
+ck.check('the client lock window tells when the site opens itself',
+         "task['client'] && task['remaining']" in taskJs and
+         'Сайт откроется сам' in taskJs and
+         'Страница откроется сама' in taskJs and
+         "task['remaining']" in taskJs)
+ck.check('an upload stays below 100% until the server stores the file '
+         '(17.12)',
+         'stillUploading()' in uploadJs and
+         'сервер сохраняет файл' in uploadJs and
+         'Math.min(row.loaded || 0, row.size)' in uploadJs and
+         'if (this.stillUploading() && percent >= 100)' in uploadJs and
+         'percent = 99' in uploadJs and
+         "Math.min(99," in uploadJs)
+
 ck.finish('client checks')

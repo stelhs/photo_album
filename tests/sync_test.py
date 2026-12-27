@@ -125,6 +125,11 @@ class Progress():
         s.total = None
         s.current = 0
         s.resets = 0
+        # 17.12: the phases of the task (beginPhase/endPhase)
+        s.phases = []
+        s.bytes = 0
+        s.percent = None
+        s.file = ''
 
     def reset(s, total=None):
         s.total = total
@@ -133,9 +138,13 @@ class Progress():
 
     def setTotal(s, total):
         s.total = total
+        if s.phases and s.phases[-1].get('state') == 'running':
+            s.phases[-1]['total'] = total
 
     def setCurrent(s, value):
         s.current = value
+        if s.phases and s.phases[-1].get('state') == 'running':
+            s.phases[-1]['current'] = value
 
     def step(s, n=1):
         s.current += n
@@ -145,6 +154,36 @@ class Progress():
 
     def addWarning(s, warning):
         s.warnings.append(str(warning))
+
+    def beginPhase(s, name, total=None, bytesTotal=None, text='',
+                   fromPath='', toPath='', level=None):
+        row = {'name': name, 'state': 'running', 'total': total,
+               'bytesTotal': bytesTotal, 'current': 0, 'bytes': 0,
+               'text': text, 'from': fromPath, 'to': toPath,
+               'percent': None, 'file': ''}
+        s.phases.append(row)
+        s.messages.append(str(name))
+        return row
+
+    def endPhase(s, state='done', text=None):
+        for row in reversed(s.phases):
+            if row.get('state') == 'running':
+                row['state'] = state
+                if text is not None:
+                    row['text'] = text
+                return row
+        return None
+
+    def phaseBytes(s, add=0, total=None):
+        s.bytes += add
+        if s.phases and s.phases[-1].get('state') == 'running':
+            s.phases[-1]['bytes'] = s.phases[-1].get('bytes', 0) + add
+
+    def phasePercent(s, value):
+        s.percent = value
+
+    def phaseFile(s, name):
+        s.file = name
 
 
 # ===== configuration and state file =====
@@ -368,6 +407,25 @@ ck.check('the run reports its phases in the progress',
          and any('Получение с сервера' in m for m in progress.messages)
          and any('Синхронизация завершена' in m for m in progress.messages),
          progress.messages)
+phaseNames = [row['name'] for row in progress.phases]
+ck.check('the sync is a list of phases with their own bars (17.12)',
+         any('Проверка SSH-соединения' in n for n in phaseNames) and
+         any('Актуализация перед синхронизацией' in n for n in phaseNames) and
+         any('Сравнение файлов' in n for n in phaseNames) and
+         any('Отправка на сервер' in n for n in phaseNames) and
+         any('Получение с сервера' in n for n in phaseNames) and
+         any('Актуализация после синхронизации' in n for n in phaseNames) and
+         all(row['state'] in ('done', 'running') for row in progress.phases),
+         phaseNames)
+pushPhase = [row for row in progress.phases
+             if row['name'].startswith('Отправка на сервер')][0]
+pullPhase = [row for row in progress.phases
+             if row['name'].startswith('Получение с сервера')][0]
+ck.check('a transfer phase tells where from and where to and its size',
+         pushPhase['from'] == LOCAL and pushPhase['to'].endswith(REMOTE) and
+         pullPhase['from'].endswith(REMOTE) and pullPhase['to'] == LOCAL and
+         pullPhase['bytesTotal'] > 0 and pullPhase['total'] >= 1,
+         (pushPhase, pullPhase))
 ck.check('the pulled folder is actualized after the sync',
          'server-album' in pa.albums.albums and
          pa.albums.albums['server-album'].links.get('photo.jpg') ==

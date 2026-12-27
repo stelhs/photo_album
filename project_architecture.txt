@@ -496,6 +496,29 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   (setTotal/setMessage/step/setCurrent/addWarning), а прогресс — точка
   отмены: при остановке checkCancelled бросает StatusCancelled.
 
+  Фазы задачи (17.12, Status_Progress.py): задача — это список фаз.
+  beginPhase(name, total, bytesTotal, text, fromPath, toPath, level)
+  заводит фазу (закрывая идущую как done), endPhase(state, text) её
+  закрывает; phaseBytes/phasePercent/phaseFile/phaseText сообщают байты,
+  процент инструмента (rsync), текущий файл и строку «что делается»;
+  runningPhase() — идущая фаза, phases() — весь список. Фазы вкладываются:
+  s._level растёт на 1 у каждой новой фазы, поэтому актуализация внутри
+  синхронизации рисуется уровнем глубже. Старые setTotal/setCurrent/step/
+  reset/setMessage зеркалируются в идущую фазу (Status._taskUpdate и
+  _taskReset пишут и в задачу, и в её фазу), так что задачи без фаз
+  работают как раньше.
+  Проценты считает Status: taskPercent(task) и phasesPercent(phases) —
+  вес фазы = bytesTotal, иначе total, иначе 1; закрытая фаза = 1.0,
+  идущая = её процент; running ограничен 99 (100 — только при state =
+  done). taskState()/state() отдают в строке задачи percent и phases;
+  псевдо-задача замка клиента (syncLockTask) получает percent=0,
+  phases=[]. Фазы объявляют Albums.actualize (подготовка, сканирование,
+  сироты, метаданные, дерево, статистика) и Status._taskActualize
+  («Постеры видео», только если видео есть), Sync.run/runWork (проверка
+  SSH, актуализация, сравнение, отправка, получение, удаление лишних,
+  уведомление сервера, актуализация после; вывод rsync --info=name даёт
+  phaseFile, --stats2/--progress — байты и процент).
+
   Опрос состояния задач (21.4): состояние задач — long-poll. Серверная
   половина — Status.waitTaskState(user, wait): запрос ждёт на
   threading.Condition (s._stateCond, счётчик версии s._stateVer) до
@@ -508,9 +531,12 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   при document.hidden не запрашивает вовсе, при ошибке сети ждёт 2/4/8/15 с.
 
   Замок синхронизации клиента (17.10): клиент кладёт в .cache/sync.lock
-  JSON {"until", "started", "title", "host"} и продлевает его не реже
+  JSON {"until", "started", "title", "host", "ttl"} и продлевает его не реже
   раза в минуту (по умолчанию каждые 20 с, lockTimeout 60 с). Сервер
-  читает файл (ExternalChanges.checkSyncLock) и зовёт
+  читает файл (ExternalChanges.checkSyncLock; дедлайн считает
+  ExternalChanges.lockDeadline = mtime файла + ttl, а не по часам
+  клиента, поэтому отставшие часы ноутбука больше не открывают сайт между
+  сигналами) и зовёт
   Status.setSyncLock(until, started, title, host) — сайт закрыт;
   Status.syncLock() отдаёт активный замок (remaining), syncLockTask() —
   псевдо-строку задачи для окна обслуживания, clearSyncLock() открывает
@@ -521,7 +547,10 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   показывает её как обычную задачу, но taskState() для неё всегда даёт
   mine=False, canStop=False: остановить чужую синхронизацию с сайта
   нельзя. Долгий замок режется SYNC_LOCK_MAX (600 с). state() отдаёт
-  syncLock.
+  syncLock. Пока long-poll /api/task?wait= ждёт, Status.waitTaskState не
+  реже раза в LOCK_RECHECK (3 с) зовёт s.refreshSyncLock() (то есть
+  pa.externalChanges.checkSyncLock()) — замок читается и во время
+  ожидания, поэтому окно обслуживания появляется и исчезает без F5.
 
 4.2. Albums.Archives (src/Albums_Archives.py) — сервис архивов ZIP
   (список архивов кэшируется на LIST_TTL=2 с в _rows(); любое изменение
@@ -742,7 +771,11 @@ START BLOCK / END BLOCK).
       просмотрщика — 21.7), FolderPicker
       (выбор папки), ArchiveBox (архив), PhotoViewer/VideoViewer
       (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
-      TaskWindow (окно задачи/экран обслуживания), SharePage (публичная
+      TaskWindow (окно задачи 760 px: общая полоса + список фаз со
+      своими полосами/счётчиками/размером/файлом/маршрутом «откуда →
+      куда», сообщение только когда оно не повторяет фазу, у замка
+      клиента — «Сайт откроется сам: не позднее чем через N с»; 17.5,
+      17.12; строки фаз обновляются на месте, box._rows), SharePage (публичная
       страница), ThumbQueue (очередь миниатюр плиток: только видимые, по
       2 одновременно; сбрасывается в Ui.render и Share.render, чтобы
       переход не ждал картинок — 21.3; pause()/resume() на время
@@ -1241,6 +1274,32 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
                                 #   'client': True, ...} или задача-владелец
     pa.status.taskState()       # {'maintenance': True, 'mine': False,
                                 #   'canStop': False, 'task': {...}}
+    pa.status.taskState()['task']['percent']   # общий процент задачи (17.12)
+    pa.status.taskState()['task']['phases']    # список фаз задачи
+    pa.status.taskPercent({'state': 'running', 'phases': [
+        {'name': 'a', 'state': 'done'},
+        {'name': 'b', 'state': 'running', 'current': 1, 'total': 4}]})
+                                # 60 - взвешенный процент фаз (running <= 99)
+    # Фазы задачи из консоли (17.12): свой объект прогресса можно завести
+    # для любой своей операции — окно задачи покажет её так же подробно
+    task = {'name': 'mytask', 'title': 'Моя операция',
+            'state': 'running', 'started': now(), 'current': 0,
+            'total': None, 'message': '', 'warnings': [], 'phases': []}
+    pr = pa.status.Progress(pa.status, task)     # StatusProgress
+    pr.beginPhase('Отправка на сервер', total=10, bytesTotal=1048576,
+                  text='Файлов: 10', fromPath='/local/albums',
+                  toPath='root@sr90.org:/storage')
+    pr.phaseFile('albums/granit/IMG_1.jpg')      # «сейчас: ...»
+    pr.step()                                    # 1 из 10
+    pr.phaseBytes(add=4096)                      # передано 4096 байт
+    pr.phasePercent(35)                          # процент от rsync (<= 99)
+    pr.phases()                  # весь список фаз (живые словари)
+    pr.runningPhase()            # идущая фаза или None
+    pr.endPhase('done', text='Передано 10 из 10')
+    pa.status.taskPercent(task)  # 100 только при task['state'] == 'done'
+    pa.externalChanges.lockDeadline({'until': now() - 300, 'ttl': 60,
+                                     'started': now() - 360})
+                                # момент дедлайна по mtime файла + ttl
     pa.status.setSyncLock(now() + 60, title='Синхронизация с клиентом')
     pa.status.clearSyncLock()   # открыть сайт сразу
     pa.externalChanges.checkSyncLock()   # перечитать .cache/sync.lock

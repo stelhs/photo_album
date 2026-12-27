@@ -285,6 +285,10 @@ class Sync():
         """
         moment = now()
         return {'until': int(moment) + s.lockTimeout(conf),
+                # 17.10: the server counts the ttl from the moment the
+                # file came, not from this clock: a wrong clock on the
+                # client does not shorten (or lengthen) the lock
+                'ttl': s.lockTimeout(conf),
                 'started': int(startedAt or moment),
                 'title': 'Синхронизация с клиентом',
                 'host': socket.gethostname()}
@@ -929,7 +933,10 @@ class Sync():
         else:
             src, dst = remote, local
         cmd = [rsync, '-a', '--no-inc-recursive', '--info=progress2',
-               '--stats', '-e', ' '.join(s.sshArgs(conf))]
+               # 17.12: the names of the files go to the window of the
+               # task: what is being copied right now
+               '--info=name', '--stats',
+               '-e', ' '.join(s.sshArgs(conf))]
         if push:
             cmd += ['--ignore-existing']
         for item in s.excludes(conf, push=push):
@@ -986,11 +993,14 @@ class Sync():
         os.makedirs(local, exist_ok=True)
         if progress:
             progress.reset()
-            progress.setMessage("Проверка SSH-соединения: %s" % (
-                s.sshAddress(conf)))
+            progress.beginPhase("Проверка SSH-соединения",
+                                text=s.sshAddress(conf))
         s.progress = progress
         try:
             s.checkSsh(conf)
+            if progress:
+                progress.endPhase('done', text="Соединение с %s есть" % (
+                    s.sshAddress(conf)))
             # 17.10: the server closes its site while the files are
             # moved; the lock is a heartbeat, so a broken client cannot
             # leave the site closed and the "finish" message opens it
@@ -1017,9 +1027,15 @@ class Sync():
             dict: what was downloaded, uploaded and deleted.
         """
         local = s.localPath(conf)
+        remoteName = "%s:%s" % (s.remoteAuthority(conf),
+                                str(conf.get('storagePath', '')).rstrip('/'))
         if progress:
-            progress.setMessage("Актуализация перед синхронизацией")
+            # 17.12: every part of the sync is a phase of its own; the
+            # actualization inside it goes one level deeper
+            progress.beginPhase("Актуализация перед синхронизацией")
         s.albums.actualize(progress)
+        if progress:
+            progress.endPhase('done')
         state = s.readState(server)
         manifest = state.get('files')
         if not isinstance(manifest, dict):
@@ -1027,7 +1043,7 @@ class Sync():
             # locally on this run, the local files go up instead
             manifest = {}
         if progress:
-            progress.setMessage("Сравнение файлов: локально и на сервере")
+            progress.beginPhase("Сравнение файлов: локально и на сервере")
         pushExcludes = s.excludes(conf, push=True)
         remote = s.files.remoteList(conf, pushExcludes)
         localFiles = s.files.localList(conf, pushExcludes)
@@ -1035,33 +1051,62 @@ class Sync():
         for warning in plan['warnings']:
             if progress:
                 progress.addWarning(warning)
+        pullNames = [rel for rel in remote if rel not in plan['gone'] and
+                     (rel not in localFiles or
+                      localFiles[rel][0] != remote[rel])]
+        pullBytes = sum(remote.get(rel, 0) for rel in pullNames)
         if progress:
-            progress.setMessage(
-                "Файлов: локально %d, на сервере %d, к отправке %d, "
-                "удалено на сервере %d" % (
-                    len(localFiles), len(remote), len(plan['push']),
-                    len(plan['gone'])))
+            progress.endPhase(
+                'done', text="Локально файлов %d, на сервере %d · "
+                             "к отправке %d, к получению %d, удалено на "
+                             "сервере %d" % (
+                                 len(localFiles), len(remote),
+                                 len(plan['push']), len(pullNames),
+                                 len(plan['gone'])))
         push = {'files': 0, 'bytes': 0, 'deleted': 0}
         if plan['push']:
+            pushBytes = s.pushBytes(conf, plan['push'])
             if progress:
-                progress.setMessage(
-                    "Отправка на сервер: файлов %d (%s)" % (
-                        len(plan['push']),
-                        humanSize(s.pushBytes(conf, plan['push']))))
-                progress.setTotal(len(plan['push']))
-                progress.setCurrent(0)
+                progress.beginPhase(
+                    "Отправка на сервер (клиент -> сервер)",
+                    total=len(plan['push']), bytesTotal=pushBytes,
+                    fromPath=local, toPath=remoteName,
+                    text="Файлов %d (%s)" % (len(plan['push']),
+                                             humanSize(pushBytes)))
             push = s.runPhase("Отправка на сервер", conf, push=True,
                               progress=progress, filesFrom=plan['push'])
+            if progress:
+                progress.endPhase(
+                    'done', text="Передано файлов %d (%s)" % (
+                        push.get('files', 0),
+                        humanSize(push.get('bytes', 0))))
         elif progress:
-            progress.setMessage("Отправка на сервер: на сервере уже "
-                                "есть все локальные файлы")
+            progress.beginPhase(
+                "Отправка на сервер (клиент -> сервер)", total=0,
+                fromPath=local, toPath=remoteName,
+                text="На сервере уже есть все локальные файлы")
+            progress.endPhase('done')
+        if progress:
+            progress.beginPhase(
+                "Получение с сервера (сервер -> клиент)",
+                total=len(pullNames), bytesTotal=pullBytes,
+                fromPath=remoteName, toPath=local,
+                text="Файлов %d (%s)" % (len(pullNames),
+                                         humanSize(pullBytes)))
         pull = s.runPhase("Получение с сервера", conf, push=False,
                           progress=progress)
+        if progress:
+            progress.endPhase('done', text="Получено файлов %d (%s)" % (
+                pull.get('files', 0), humanSize(pull.get('bytes', 0))))
         if plan['gone'] and progress:
-            progress.setMessage(
-                "Удалено на сервере файлов: %d — переношу в корзину "
-                ".cache/sync_trash" % len(plan['gone']))
+            progress.beginPhase("Удаление лишних файлов",
+                                total=len(plan['gone']),
+                                text="Удалено на сервере, переношу в "
+                                     "корзину .cache/sync_trash: %d" % (
+                                         len(plan['gone'])))
         deleted = s.files.deleteLocal(conf, plan['gone'])
+        if plan['gone'] and progress:
+            progress.endPhase('done', text="Удалено локально: %d" % deleted)
         s.writeState(now(), s.files.manifest(conf,
                                              s.excludes(conf, push=False)),
                      server=server)
@@ -1069,13 +1114,16 @@ class Sync():
             # 13.9.2: the server is asked to actualize its storage by
             # an explicit request (no timer on the server)
             if progress:
-                progress.setMessage("Уведомление сервера о новых "
-                                    "файлах")
+                progress.beginPhase("Уведомление сервера о новых файлах",
+                                    text="POST /api/actualize/request")
             s.notifyServer(conf, progress)
+            if progress:
+                progress.endPhase('done')
         if progress:
-            progress.reset()
-            progress.setMessage("Актуализация после синхронизации")
+            progress.beginPhase("Актуализация после синхронизации")
         s.albums.actualize(progress)
+        if progress:
+            progress.endPhase('done')
         result = {
             'server': str(server or ''),
             'downloadedFiles': pull['files'],
@@ -1252,11 +1300,13 @@ class Sync():
             cmd.append('--files-from=-')
         s.log.info("sync %s: %s" % (label, ' '.join(cmd)))
         if progress:
-            progress.reset()
+            # 17.12: the phase itself is opened by the caller; here only
+            # the line of the phase moves on
             progress.setMessage("%s: подключение к %s..." % (
                 label, s.sshAddress(conf)))
         state = {'percent': 0, 'total': 0, 'done': 0, 'files': 0,
-                 'speed': '', 'eta': ''}
+                 'speed': '', 'eta': '', 'bytes': 0, 'bytesSent': 0,
+                 'file': ''}
         stats = {'files': 0, 'bytes': 0, 'deleted': 0, 'total': 0,
                  'lines': [], 'rc': 0}
         try:
@@ -1368,9 +1418,38 @@ class Sync():
         if s.parseProgress(line, state):
             s.updateProgress(label, state, progress)
             return
+        if s.isFileName(line):
+            # 17.12: rsync --info=name: the file it is copying now
+            state['file'] = line.strip()
+            if progress:
+                progress.phaseFile(state['file'])
+            return
         s.parseStat(line, stats)
         if progress and ('Number of' in line or 'Total' in line):
             progress.setMessage("%s: %s" % (label, line.strip()))
+
+    def isFileName(s, line):
+        """Answers whether the rsync line is the name of a file (17.12).
+
+        Args:
+            line (str): one line of the output of rsync.
+        Returns:
+            bool: True when the line is the name of the file that rsync
+                copies now (--info=name), False for the messages and the
+                statistics of rsync.
+        """
+        text = line.strip()
+        if not text or '%' in text:
+            return False
+        for prefix in ('Number of ', 'Total ', 'sent ', 'total size ',
+                       'Literal ', 'Matched ', 'File list ', 'created ',
+                       'Created ', 'Deleted ', 'Times ', 'Transferring ',
+                       'sending ', 'receiving ', 'delta-transmission ',
+                       'done', 'rsync:', 'cannot ', 'skipping ',
+                       'IO error', 'link_stat', 'total:'):
+            if text.startswith(prefix):
+                return False
+        return ('/' in text) or ('.' in text)
 
 
     def parseProgress(s, line, state):
@@ -1390,6 +1469,14 @@ class Sync():
         if not m:
             return False
         state['percent'] = int(m.group(1))
+        # 17.12: the number before the per cent is how many bytes have
+        # been transferred so far
+        m = re.search(r'^\s*([\d,]+)\s+\d+%', line)
+        if m:
+            try:
+                state['bytes'] = int(m.group(1).replace(',', ''))
+            except ValueError:
+                state['bytes'] = 0
         m = re.search(r'to-chk=(\d+)/(\d+)', line)
         if m:
             left = int(m.group(1))
@@ -1421,6 +1508,13 @@ class Sync():
             progress.setTotal(state['total'])
         if state['done']:
             progress.setCurrent(state['done'])
+        if state.get('bytes'):
+            # 17.12: the bytes go to the phase bar of the window
+            delta = max(state['bytes'] - state.get('bytesSent', 0), 0)
+            state['bytesSent'] = state['bytes']
+            progress.phaseBytes(add=delta)
+        if state.get('percent'):
+            progress.phasePercent(state['percent'])
         parts = ["%s: %d%%" % (label, state['percent'])]
         if state['total']:
             parts.append("файлов %d из %d" % (state['done'], state['total']))

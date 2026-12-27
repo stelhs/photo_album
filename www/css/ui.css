@@ -2476,10 +2476,12 @@ body.video_viewer_open {
     background-color: rgba(0, 0, 0, 0.72);
 }
 
+/* 17.12: the window of the task is wide: the phases of the task with
+   their own bars, numbers and the current file fit into it */
 .task_window {
-    width: 460px;
+    width: 760px;
     max-width: 100%;
-    max-height: 100%;
+    max-height: 94vh;
     overflow-y: auto;
     padding: 20px 22px 22px 22px;
     border-radius: 16px;
@@ -2492,6 +2494,121 @@ body.video_viewer_open {
 
 .task_window_short {
     width: 420px;
+}
+
+.task_window_head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+
+.task_window_head .task_window_line {
+    margin-top: 0px;
+    font-size: 12px;
+}
+
+.task_overall {
+    margin-top: 12px;
+    height: 18px;
+    border-radius: 9px;
+}
+
+.task_window_counts {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 17.12: the phases of the task: every phase has its own small bar,
+   counters, the line of the current step and the file in work */
+.task_window_phases {
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(77, 106, 134, 0.5);
+    max-height: 52vh;
+    overflow-y: auto;
+}
+
+.task_phase {
+    padding: 6px 0px 8px 0px;
+    border-bottom: 1px solid rgba(77, 106, 134, 0.25);
+}
+
+.task_phase:last-child {
+    border-bottom: 0px;
+}
+
+.task_phase_head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.task_phase_name {
+    font-weight: 600;
+    word-break: break-word;
+}
+
+.task_phase_pct {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.9;
+}
+
+.task_phase_pct_done {
+    color: #6adcc8;
+}
+
+.task_phase_pct_error {
+    color: #f96c43;
+}
+
+.task_phase_bar {
+    margin-top: 4px;
+    height: 8px;
+    border-radius: 4px;
+}
+
+.task_phase_line {
+    margin-top: 2px;
+    font-size: 12px;
+    opacity: 0.8;
+    word-break: break-word;
+}
+
+.task_phase_file {
+    opacity: 0.7;
+    font-family: monospace;
+    font-size: 11px;
+}
+
+.task_phase_route {
+    opacity: 0.65;
+    font-family: monospace;
+    font-size: 11px;
+}
+
+.task_phase_waiting {
+    opacity: 0.55;
+}
+
+.task_phase_error .task_phase_name {
+    color: #f96c43;
+}
+
+.task_bar_done {
+    background: #3fb7a4;
+}
+
+.task_bar_error {
+    background: #c9503a;
+}
+
+.task_bar_waiting {
+    background: #4d6a86;
 }
 
 .task_window_title {

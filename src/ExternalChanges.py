@@ -103,12 +103,54 @@ class ExternalChanges():
             return None
         return data if isinstance(data, dict) else None
 
+    def lockDeadline(s, lock, mtime):
+        """When the lock of a client synchronization ends (17.10).
+
+        The clock of the client cannot be trusted (a laptop may be a
+        minute behind: its "until" would close the site for a minute
+        less than the heartbeat promises and the site would open
+        between two heartbeats). So the deadline is counted from the
+        moment the lock file came: the file modification time on this
+        server plus the ttl the client asked for. An old client that
+        sends only "until" gets the ttl from until minus started (that
+        difference does not depend on the clock of the client).
+
+        Args:
+            lock (dict): the content of the lock file: until, ttl,
+                started, title, host.
+            mtime (float): the modification time of the lock file on
+                this server.
+        Returns:
+            int: unix time when the lock ends without a new heartbeat.
+        """
+        status = getattr(s.pa, 'status', None)
+        limit = getattr(status, 'SYNC_LOCK_MAX', 600) if status else 600
+        try:
+            ttl = int(lock.get('ttl') or 0)
+        except (TypeError, ValueError):
+            ttl = 0
+        if ttl <= 0:
+            # an old client knows no ttl: until minus started is the
+            # same number of seconds on any clock (a broken file with
+            # a nonsense "started" falls back to a minute)
+            try:
+                until = int(lock.get('until') or 0)
+                started = int(lock.get('started') or 0)
+            except (TypeError, ValueError):
+                until = started = 0
+            if started > 1000000000 and until > started:
+                ttl = until - started
+        if ttl <= 0:
+            ttl = 60
+        ttl = max(5, min(int(ttl), int(limit)))
+        return int(mtime) + ttl
+
     def checkSyncLock(s):
         """Applies the lock file of a client synchronization (17.10).
 
-        The lock file is a heartbeat: while its "until" moment is in
-        the future the site stays closed, when the file is gone or the
-        moment has passed the site opens at once.
+        The lock file is a heartbeat: while it is fresh (the file came
+        not longer than its ttl ago) the site stays closed, when the
+        file is gone or the heartbeat is old the site opens at once.
 
         Returns:
             bool: True when the site is closed by the lock.
@@ -121,9 +163,11 @@ class ExternalChanges():
             status.clearSyncLock()
             return False
         try:
-            until = int(lock.get('until') or 0)
-        except (TypeError, ValueError):
-            until = 0
+            mtime = os.path.getmtime(s.lockPath())
+        except OSError:
+            status.clearSyncLock()
+            return False
+        until = s.lockDeadline(lock, mtime)
         if until <= now():
             status.clearSyncLock()
             return False

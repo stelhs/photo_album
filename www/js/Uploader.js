@@ -236,15 +236,28 @@ export class Uploader {
             if (row.state == 'done')
                 loaded += row.size
             else if (row.state == 'upload')
-                loaded += row.loaded
+                loaded += Math.min(row.loaded || 0, row.size)
         }
         return loaded
+    }
+
+    // 17.12: the bytes of the last file are away before the server
+    // stores it, so the common bar of the upload stays below 100% while
+    // at least one file is still in the queue or on the way
+    stillUploading() {
+        for (let row of this.rows) {
+            if (row.state == 'wait' || row.state == 'upload')
+                return true
+        }
+        return false
     }
 
     progressRefresh() {
         const total = this.totalBytes()
         const loaded = this.loadedBytes()
-        const percent = total > 0 ? (loaded / total) * 100 : 0
+        let percent = total > 0 ? (loaded / total) * 100 : 0
+        if (this.stillUploading() && percent >= 100)
+            percent = 99
         this.panelPercent(percent)
         const elapsed = (Date.now() - this.startedAt) / 1000
         const speed = elapsed > 0.2 ? loaded / elapsed : 0
@@ -479,11 +492,18 @@ export class Uploader {
         try {
             const resp = await this.ui.uploadPhoto(
                 this.fileUrl(file), file, (fraction, loaded) => {
-                    row.loaded = loaded || Math.round(row.size * fraction)
-                    const percent = Math.round(fraction * 100)
-                    this.rowSet(index, 'upload', sprintf(
-                        '%d%% · %s', percent,
-                        formatSize(row.loaded)))
+                    row.loaded = Math.min(row.size,
+                                          loaded ||
+                                          Math.round(row.size * fraction))
+                    const percent = Math.min(99,
+                                             Math.round(fraction * 100))
+                    // 17.12: the bytes are away - the server is saving
+                    // the file, its answer comes in a few seconds
+                    const text = fraction >= 1 ?
+                        'сервер сохраняет файл…' :
+                        sprintf('%d%% · %s', percent,
+                                formatSize(row.loaded))
+                    this.rowSet(index, 'upload', text)
                     this.progressRefresh()
                 }, control)
             if (this.targetPath === null)

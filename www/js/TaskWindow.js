@@ -8,6 +8,11 @@ import { visualRect } from './InfoPanel.js'
 // "maintenance" screen. The markup is in w_task_window.html and
 // w_maintenance.html, the styles in ui.css (.task_window*).
 //
+// 17.12: the window shows the phases of the task: every phase has its
+// own progress bar, counters, size, the line of what is being done now
+// and the file it works on. The common bar is the per cent of the whole
+// task (Status.taskPercent): it never reads 100% while the task runs.
+//
 // 21.4: the state is a long-poll (GET /api/task?wait=25): the request
 // stays open on the server and answers at once when the state changes
 // (a task started, its progress moved, it ended, the client
@@ -166,6 +171,20 @@ function stateText(state) {
 }
 
 
+// 17.12: "0:35" or "1:02:10" - the time passed or left
+function clockText(seconds) {
+    if (!isFinite(seconds) || seconds < 0)
+        return ''
+    const total = Math.round(seconds)
+    const hours = Math.floor(total / 3600)
+    const min = Math.floor((total % 3600) / 60)
+    const sec = total % 60
+    if (hours > 0)
+        return sprintf('%d:%02d:%02d', hours, min, sec)
+    return sprintf('%d:%02d', min, sec)
+}
+
+
 async function pollOnce() {
     let data = null
     try {
@@ -219,7 +238,7 @@ function setText(root, selector, text) {
 
 
 // The window is built once: the polling only updates the texts, the
-// progress bar and the "Stop" button (a rebuilt button would lose the
+// progress bars and the "Stop" button (a rebuilt button would lose the
 // click under the finger)
 function buildWindow() {
     const tpl = ui.tplOpen('w_task_window.html')
@@ -243,6 +262,180 @@ function buildWindow() {
 }
 
 
+// 17.12: the per cent of one phase (done is 100, running never shows
+// 100 until it is over)
+function phasePercent(phase) {
+    const state = phase['state'] || 'waiting'
+    if (state == 'done')
+        return 100
+    if (state == 'waiting')
+        return 0
+    if (phase['percent'] !== undefined && phase['percent'] !== null &&
+            phase['percent'] !== '')
+        return Math.min(99, Math.max(0, Number(phase['percent'])))
+    const total = Number(phase['total'] || 0)
+    if (total > 0) {
+        const current = Math.min(Number(phase['current'] || 0), total)
+        return Math.min(99, Math.floor(current * 100 / total))
+    }
+    const bytesTotal = Number(phase['bytesTotal'] || 0)
+    if (bytesTotal > 0) {
+        const bytes = Math.min(Number(phase['bytes'] || 0), bytesTotal)
+        return Math.min(99, Math.floor(bytes * 100 / bytesTotal))
+    }
+    return 0
+}
+
+
+// 17.12: the numbers of one phase: counters, size, speed, the file it
+// works on now and where the data comes from and goes to
+function phaseNumbers(phase) {
+    const parts = []
+    const total = Number(phase['total'] || 0)
+    const current = Number(phase['current'] || 0)
+    if (total > 0)
+        parts.push(sprintf('%d из %d', Math.min(current, total), total))
+    const bytesTotal = Number(phase['bytesTotal'] || 0)
+    const bytes = Number(phase['bytes'] || 0)
+    if (bytesTotal > 0)
+        parts.push(sprintf('%s из %s', formatSize(bytes),
+                           formatSize(bytesTotal)))
+    else if (bytes > 0)
+        parts.push(formatSize(bytes))
+    return parts.join(' \u00b7 ')
+}
+
+
+function phaseRoute(phase) {
+    const from = phase['from'] || ''
+    const to = phase['to'] || ''
+    if (!from && !to)
+        return ''
+    return (from || '?') + ' \u2192 ' + (to || '?')
+}
+
+
+// One row of the list of the phases: the name, the per cent, the small
+// bar, the numbers and the line of what is happening now
+function buildPhaseRow(phase) {
+    const row = document.createElement('div')
+    row.className = 'task_phase'
+    const head = document.createElement('div')
+    head.className = 'task_phase_head'
+    const name = document.createElement('span')
+    name.className = 'task_phase_name'
+    const pct = document.createElement('span')
+    pct.className = 'task_phase_pct'
+    head.appendChild(name)
+    head.appendChild(pct)
+    const barOuter = document.createElement('div')
+    barOuter.className = 'progress_outer task_phase_bar'
+    const bar = document.createElement('div')
+    bar.className = 'progress_inner'
+    barOuter.appendChild(bar)
+    const numbers = document.createElement('div')
+    numbers.className = 'task_phase_line'
+    const text = document.createElement('div')
+    text.className = 'task_phase_line task_phase_text'
+    const file = document.createElement('div')
+    file.className = 'task_phase_line task_phase_file'
+    const route = document.createElement('div')
+    route.className = 'task_phase_line task_phase_route'
+    row.appendChild(head)
+    row.appendChild(barOuter)
+    row.appendChild(numbers)
+    row.appendChild(text)
+    row.appendChild(file)
+    row.appendChild(route)
+    row._parts = {'name': name, 'pct': pct, 'bar': bar,
+                  'numbers': numbers, 'text': text, 'file': file,
+                  'route': route}
+    return row
+}
+
+
+function updatePhaseRow(row, phase) {
+    const p = row._parts
+    const level = Number(phase['level'] || 0)
+    const state = phase['state'] || 'waiting'
+    row.className = 'task_phase task_phase_' + state +
+        (level > 0 ? ' task_phase_nested' : '')
+    row.style.marginLeft = (level * 16) + 'px'
+    p.name.textContent = phase['name'] || ''
+    const pct = phasePercent(phase)
+    p.pct.textContent = (state == 'done') ? '\u2713' :
+        (state == 'waiting' ? '' : pct + '%')
+    p.pct.className = 'task_phase_pct task_phase_pct_' + state
+    p.bar.style.width = pct + '%'
+    p.bar.className = 'progress_inner task_bar_' + state
+    p.numbers.textContent = phaseNumbers(phase)
+    p.numbers.style.display = p.numbers.textContent ? '' : 'none'
+    p.text.textContent = phase['text'] || ''
+    p.text.style.display = p.text.textContent ? '' : 'none'
+    const fileName = phase['file'] || ''
+    p.file.textContent = fileName ? 'сейчас: ' + fileName : ''
+    p.file.style.display = fileName ? '' : 'none'
+    const route = phaseRoute(phase)
+    p.route.textContent = route
+    p.route.style.display = route ? '' : 'none'
+}
+
+
+// The list of the phases is updated in place: the rows are built once
+// (a rebuilt row is never noticed as a flicker)
+function updatePhases(el, phases) {
+    const box = el.querySelector('#task_window_phases')
+    if (!box)
+        return
+    if (!box._rows)
+        box._rows = []
+    const rows = box._rows
+    for (let i = 0; i < phases.length; i++) {
+        if (!rows[i]) {
+            rows[i] = buildPhaseRow(phases[i])
+            box.appendChild(rows[i])
+        }
+        updatePhaseRow(rows[i], phases[i])
+    }
+    while (rows.length > phases.length) {
+        const row = rows.pop()
+        if (row.parentNode)
+            row.parentNode.removeChild(row)
+    }
+    box.style.display = phases.length ? '' : 'none'
+}
+
+
+// The common numbers of the whole task: per cent, time passed and
+// left, bytes of all the phases
+function overallText(task, percent) {
+    const started = Number(task['started'] || 0)
+    const elapsed = started ? Math.max(Date.now() / 1000 - started, 0) : 0
+    const parts = [percent + '%']
+    const phases = task['phases'] || []
+    let bytes = 0
+    let bytesTotal = 0
+    for (let phase of phases) {
+        bytes += Number(phase['bytes'] || 0)
+        bytesTotal += Number(phase['bytesTotal'] || 0)
+    }
+    if (bytesTotal > 0)
+        parts.push(sprintf('%s из %s', formatSize(Math.min(bytes,
+                                                            bytesTotal)),
+                           formatSize(bytesTotal)))
+    if (elapsed > 0) {
+        parts.push('прошло ' + clockText(elapsed))
+        // 17.12: the time left is an estimate by the per cent so far
+        if (percent > 0 && percent < 100) {
+            const left = elapsed * (100 - percent) / percent
+            if (isFinite(left) && left >= 1)
+                parts.push('осталось ~' + clockText(left))
+        }
+    }
+    return parts.join(' \u00b7 ')
+}
+
+
 function updateWindow(task, canStop) {
     let el = $$('task_window')
     if (!el)
@@ -254,31 +447,49 @@ function updateWindow(task, canStop) {
     setText(el, '#task_window_state',
             'Состояние: ' + stateText(task['state']) + ' \u00b7 начало: ' +
             fmtDate(task['started']))
-    const current = Number(task['current'] || 0)
-    const total = task['total']
-    const hasTotal = total !== null && total !== undefined && total !== ''
-    const bar = el.querySelector('#task_window_bar')
-    if (hasTotal) {
-        const totalNum = Number(total)
-        const pct = totalNum > 0 ?
-            Math.min(100, Math.floor(current / totalNum * 100)) : 0
-        if (bar)
-            bar.style.width = pct + '%'
-        setText(el, '#task_window_counts',
-                pct + '% \u00b7 сделано ' + current + ' из ' + totalNum +
-                ' \u00b7 осталось ' + Math.max(totalNum - current, 0))
-    } else {
-        if (bar)
-            bar.style.width = '0%'
-        setText(el, '#task_window_counts', 'Обработано: ' + current)
+    let percent = null
+    if (task['percent'] !== undefined && task['percent'] !== null &&
+            task['percent'] !== '')
+        percent = Number(task['percent'])
+    if (percent === null || isNaN(percent)) {
+        const current = Number(task['current'] || 0)
+        const total = Number(task['total'] || 0)
+        percent = total > 0 ?
+            Math.min(100, Math.floor(current / total * 100)) : 0
     }
-    setText(el, '#task_window_message', task['message'] || '')
+    if (task['state'] == 'done')
+        percent = 100
+    else if (percent >= 100 && task['state'] == 'running')
+        percent = 99
+    const bar = el.querySelector('#task_window_bar')
+    if (bar)
+        bar.style.width = Math.max(0, Math.min(100, percent)) + '%'
+    setText(el, '#task_window_counts',
+            overallText(task, percent))
+    updatePhases(el, task['phases'] || [])
+    // 17.12: the line of the message is shown only when it adds
+    // something to the text of the phase that runs now
+    const phases = task['phases'] || []
+    let runningText = ''
+    for (let i = phases.length - 1; i >= 0; i--) {
+        if ((phases[i]['state'] || '') == 'running') {
+            runningText = phases[i]['text'] || phases[i]['name'] || ''
+            break
+        }
+    }
+    const message = String(task['message'] || '')
+    setText(el, '#task_window_message',
+            message && message != runningText ? message : '')
     const warnings = (task['warnings'] || []).length
     setText(el, '#task_window_warnings',
             warnings ? 'Предупреждений: ' + warnings : '')
-    setText(el, '#task_window_note',
-            task['cancelling'] ?
-            'Останавливаю: текущий шаг завершается...' : '')
+    let note = ''
+    if (task['cancelling'])
+        note = 'Останавливаю: текущий шаг завершается...'
+    else if (task['client'] && task['remaining'])
+        note = sprintf('Сайт откроется сам: не позднее чем через %d с',
+                       Math.max(0, Number(task['remaining'] || 0)))
+    setText(el, '#task_window_note', note)
     const stop = el.querySelector('#task_window_stop')
     if (stop) {
         stop.style.display = (canStop && !task['cancelling']) ? '' : 'none'
@@ -291,11 +502,18 @@ function showMaintenance(task) {
     const tpl = ui.tplOpen('w_maintenance.html')
     tpl.assign(null)
     const title = (task && task['title']) ? task['title'] : ''
+    let hint = 'Страница откроется сама, когда работы закончатся.'
+    if (task && task['client'] && task['remaining']) {
+        // 17.10: the client synchronization holds the site by a
+        // heartbeat: the window tells when it opens at the latest
+        hint = sprintf('Страница откроется сама: не позднее чем через ' +
+                       '%d с', Math.max(0, Number(task['remaining'] || 0)))
+    }
     tpl.assign('screen', {
         'title': escapeHtml(title || 'Технические работы'),
         'message': 'Идут технические работы — сайт временно недоступен. ' +
                    'Дождитесь, пожалуйста, их завершения.',
-        'hint': 'Страница откроется сама, когда работы закончатся.'})
+        'hint': escapeHtml(hint)})
     const holder = document.createElement('div')
     holder.innerHTML = tpl.result()
     const el = holder.firstElementChild

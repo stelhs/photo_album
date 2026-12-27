@@ -46,6 +46,10 @@ class Status():
     # state is answered at once (hundreds of open tabs must not hold
     # hundreds of threads)
     TASK_WAITERS = 16
+    # 17.10: while a long-poll waits nobody else reads the lock file of
+    # a client synchronization, so the waiter looks at it every few
+    # seconds: the site opens (and closes) on its own, no F5 needed
+    LOCK_RECHECK = 3.0
 
     def __init__(s, pa):
         """Creates the object.
@@ -192,7 +196,12 @@ class Status():
                     left = deadline - time.time()
                     if left <= 0:
                         break
-                    s._stateCond.wait(left)
+                    s._stateCond.wait(min(left, Status.LOCK_RECHECK))
+                    if s._stateVer == version:
+                        # 17.10: the lock file of a client synchronization
+                        # is read here too: armed - the site closes at
+                        # once, released - it opens at once
+                        s.refreshSyncLock()
         finally:
             with s._stateCond:
                 s._waiters -= 1
@@ -306,6 +315,13 @@ class Status():
             shares = s.pa.albums.sharesList(access)
         except Exception as e:
             s.log.err("status shares error: %s" % e)
+        if isinstance(task, dict):
+            # 17.12: the status page shows the same phases and the per
+            # cent of the whole task as the window of the task
+            task = dict(task)
+            task['phases'] = [dict(row) for row in
+                              (task.get('phases') or [])]
+            task['percent'] = s.taskPercent(task)
         result = {'task': task,
                   'lastSync': lastSync,
                   'summary': summary,
@@ -328,6 +344,106 @@ class Status():
                     'loginBlocked': security.get('loginBlocked', 0)}
         return result
 
+    def refreshSyncLock(s):
+        """Re-reads the lock file of a client synchronization (17.10).
+
+        The lock file is read at every HTTP request (the maintenance
+        guard) and while the long-poll of the task state waits, so the
+        site closes and opens at once: the window of the maintenance
+        screen does not have to wait for the next request of the page.
+
+        Returns:
+            bool: True when the site is closed by the lock.
+        """
+        changes = getattr(s.pa, 'externalChanges', None)
+        if changes is None:
+            return False
+        try:
+            return changes.checkSyncLock()
+        except Exception as e:
+            s.log.err("can't check the sync lock: %s" % e)
+            return False
+
+    def taskPercent(s, task):
+        """The per cent of the whole task (17.12).
+
+        Every phase of the task weighs by its size (bytes, then items,
+        else one); a phase that is over counts as done and a phase that
+        runs counts by its own per cent. A task that is still running is
+        never shown as 100%: the last per cent comes only when the task
+        is really over.
+
+        Args:
+            task (dict): the task row of the status page data.
+        Returns:
+            int: the per cent 0..100 of the whole task.
+        """
+        if not isinstance(task, dict):
+            return 0
+        phases = task.get('phases') or []
+        pct = s.phasesPercent(phases)
+        if pct is None:
+            # a task without phases (restore, integrity, ...): the old
+            # counters of the whole task
+            total = task.get('total')
+            current = task.get('current') or 0
+            try:
+                total = int(total) if total is not None else 0
+                current = int(current)
+            except (TypeError, ValueError):
+                return 0
+            if total <= 0:
+                return 0
+            pct = min(current * 100.0 / total, 100.0)
+        state = task.get('state') or 'running'
+        if state == 'done':
+            return 100
+        if state in ('cancelled', 'error'):
+            return int(pct)
+        return min(int(pct), 99)
+
+    def phasesPercent(s, phases):
+        """The per cent of the phases of a task (17.12).
+
+        Args:
+            phases (list): the phase rows of the task.
+        Returns:
+            float or None: 0..100 of all the phases, None when there are
+                no phases at all.
+        """
+        if not phases:
+            return None
+        weightAll = 0.0
+        doneAll = 0.0
+        for phase in phases:
+            total = phase.get('total')
+            bytesTotal = phase.get('bytesTotal')
+            weight = 1.0
+            if bytesTotal:
+                weight = float(bytesTotal)
+            elif total:
+                weight = float(total)
+            state = phase.get('state') or 'waiting'
+            if state == 'done':
+                part = 1.0
+            elif state in ('running', 'error'):
+                if total:
+                    part = min(float(phase.get('current') or 0) / total, 1.0)
+                elif bytesTotal:
+                    part = min(float(phase.get('bytes') or 0) / bytesTotal,
+                               1.0)
+                else:
+                    part = 0.0
+                # the phase that is not over yet never reaches 100%
+                part = min(part, 0.99)
+            else:
+                part = 0.0
+            weightAll += weight
+            doneAll += weight * part
+        if weightAll <= 0:
+            return None
+        return doneAll * 100.0 / weightAll
+
     def _taskReset(s, task, total=None):
         """Returns the task reset.
 
@@ -339,6 +455,13 @@ class Status():
         with s.lock:
             task['current'] = 0
             task['total'] = total
+            # 17.12: the phase that runs now starts from zero too
+            for phase in reversed(task.get('phases') or []):
+                if phase.get('state') == 'running':
+                    phase['current'] = 0
+                    if total is not None:
+                        phase['total'] = int(total)
+                    break
             s._writeStateThrottle()
         s.stateChanged()
 
@@ -365,6 +488,20 @@ class Status():
                 task['current'] = int(task.get('current', 0)) + add
             if warning:
                 task['warnings'].append(warning)
+            # 17.12: the counters also go to the phase that runs now
+            for phase in reversed(task.get('phases') or []):
+                if phase.get('state') != 'running':
+                    continue
+                if total is not None:
+                    phase['total'] = int(total)
+                if message is not None:
+                    phase['text'] = str(message)
+                if current is not None:
+                    phase['current'] = int(current)
+                elif add:
+                    phase['current'] = (int(phase.get('current', 0)) +
+                                        int(add))
+                break
             s._writeStateThrottle()
         # 21.4: the progress message wakes the long-poll of /api/task
         s.stateChanged()
@@ -706,6 +843,8 @@ class Status():
                 'started': lock.get('started'),
                 'current': 0,
                 'total': None,
+                'percent': 0,
+                'phases': [],
                 'message': ('Идёт синхронизация с клиентом — сайт закрыт '
                             'до её окончания'),
                 'warnings': [],
@@ -761,6 +900,9 @@ class Status():
         if task is None:
             return result
         task['warnings'] = list(task.get('warnings') or [])
+        # 17.12: the phases and the per cent of the whole task
+        task['phases'] = [dict(row) for row in (task.get('phases') or [])]
+        task['percent'] = s.taskPercent(task)
         if task.get('client'):
             # 17.10: the client synchronization belongs to no user of
             # this site and cannot be stopped from here
@@ -843,11 +985,20 @@ class Status():
         # 4.7: video posters are derived data in .cache/posters, so they
         # are made here: calling ffmpeg for every video is not fast
         posters = {'total': 0, 'created': 0, 'errors': 0, 'skipped': 0}
+        videosTotal = len(s.pa.albums.blobs.physicalVideo)
         try:
-            progress.reset()
+            # 17.12: the posters are the last phase of the actualization
+            if videosTotal:
+                progress.beginPhase("Постеры видео", total=videosTotal,
+                                    text="Видео: %d" % videosTotal)
             posters = s.pa.albums.ensurePosters(progress)
+            if videosTotal:
+                progress.endPhase('done', text="Создано: %d, ошибок: %d" % (
+                    posters.get('created', 0), posters.get('errors', 0)))
         except Exception as e:
             s.log.err("posters error: %s" % e)
+            if videosTotal:
+                progress.endPhase('error', text="Постеры видео: ошибка")
         progress.setMessage(
             "Актуализация завершена: папок %d, постеров создано %d, "
             "метаданные: прочитано %d, не удалось %d, предупреждений %d" % (

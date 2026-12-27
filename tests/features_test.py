@@ -1402,7 +1402,12 @@ ck.check('a client sync lock cannot be stopped from the site',
 st, out = anon.json('GET', '/api/share/%s' % lockToken)
 ck.check('share content is closed while the site is busy',
          st == 503 and out.get('errCode') == 'maintenance', (st, out))
-writeLockFile({'until': int(_time.time()) - 1, 'started': 1})
+# 17.10: the lock lives by its heartbeat (ttl from the moment the file
+# came): an old file means the client is gone and the site opens
+writeLockFile({'until': int(_time.time()) - 1, 'ttl': 60,
+               'started': int(_time.time()) - 60})
+old = _time.time() - 120
+os.utime(lockPath, (old, old))
 pa.externalChanges.checkSyncLock()
 st, out = admin.json('GET', '/api/folders')
 ck.check('an expired lock opens the site again',

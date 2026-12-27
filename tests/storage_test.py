@@ -759,6 +759,109 @@ ck.check('actualize is idempotent on a clean storage',
          warnings2 == [] and countsBefore == countsAfter,
          (warnings2, countsBefore, countsAfter))
 
+# ===== 17.12: the phases of a task and its per cent =====
+
+ck.section('17.12: a task reports phases with their own bars')
+status = pa.status
+phaseTask = {'name': 'phases', 'title': 'Фазы', 'state': 'running',
+             'started': 1, 'finished': None, 'message': '',
+             'current': 0, 'total': None, 'warnings': [], 'error': None,
+             'result': None, 'cancelling': False, 'phases': []}
+phaseProgress = status.Progress(status, phaseTask)
+first = phaseProgress.beginPhase('Сканирование альбомов', total=10,
+                                 text='Файлов: 10')
+ck.check('beginPhase adds a running phase of the first level',
+         first.get('state') == 'running' and first.get('level') == 0 and
+         first.get('total') == 10 and
+         phaseProgress.runningPhase() is first,
+         first)
+phaseProgress.step()
+phaseProgress.step()
+phaseProgress.step()
+phaseProgress.step()
+ck.check('the old counters of the task work on the running phase',
+         first.get('current') == 4 and phaseTask.get('current') == 4,
+         (first.get('current'), phaseTask.get('current')))
+ck.check('the per cent of the task follows the phase that runs (40%)',
+         status.taskPercent(phaseTask) == 40,
+         status.taskPercent(phaseTask))
+nested = phaseProgress.beginPhase('Вложенная фаза', total=2)
+ck.check('a nested phase is one level deeper and closes the old one',
+         nested.get('level') == 1 and first.get('state') == 'done',
+         (nested.get('level'), first.get('state')))
+phaseProgress.endPhase('done', text='Готово: 2 из 2')
+ck.check('endPhase closes the running phase and keeps its final text',
+         nested.get('state') == 'done' and
+         nested.get('text') == 'Готово: 2 из 2' and
+         phaseProgress.runningPhase() is None,
+         nested)
+second = phaseProgress.beginPhase('Отправка на сервер', total=4,
+                                  bytesTotal=1000,
+                                  fromPath='/local/albums',
+                                  toPath='root@host:/storage')
+phaseProgress.phaseBytes(add=250)
+ck.check('a phase reports its bytes and the way of the data',
+         second.get('bytes') == 250 and second.get('bytesTotal') == 1000 and
+         second.get('from') == '/local/albums' and
+         second.get('to') == 'root@host:/storage',
+         second)
+phaseProgress.phasePercent(120)
+ck.check('the per cent of a phase never goes above 99 while it runs',
+         second.get('percent') == 99, second.get('percent'))
+phaseProgress.phaseFile('albums/bunkery/granit/photo.jpg')
+ck.check('a phase remembers the file it works on now',
+         second.get('file') == 'albums/bunkery/granit/photo.jpg',
+         second.get('file'))
+ck.check('a task that is still running is never shown as 100%',
+         status.taskPercent(phaseTask) <= 99,
+         status.taskPercent(phaseTask))
+phaseProgress.endPhase('done', text='Передано 1000 байт')
+phaseTask['state'] = 'done'
+ck.check('the whole task is 100% only when it is done',
+         status.taskPercent(phaseTask) == 100,
+         status.taskPercent(phaseTask))
+ck.check('the state of the task carries its per cent and its phases',
+         status.setSyncLock(int(time.time()) + 60, started=1,
+                            title='Синхронизация', host='pc') is not None and
+         status.syncLockTask().get('percent') == 0 and
+         status.syncLockTask().get('phases') == [] and
+         status.clearSyncLock() is True,
+         status.syncLockTask())
+byteTask = {'state': 'running', 'phases': [
+    {'name': 'a', 'state': 'done', 'current': 1, 'total': 1,
+     'bytes': 0, 'bytesTotal': None},
+    {'name': 'b', 'state': 'running', 'current': 0, 'total': None,
+     'bytes': 500, 'bytesTotal': 1000}]}
+ck.check('the bytes of a phase weigh more than its number of items',
+         49 <= status.taskPercent(byteTask) <= 51,
+         status.taskPercent(byteTask))
+
+ck.section('17.12: the actualization is a list of phases too')
+actTask = {'name': 'actualize', 'title': 'Актуализация',
+           'state': 'running', 'started': 1, 'finished': None,
+           'message': '', 'current': 0, 'total': None, 'warnings': [],
+           'error': None, 'result': None, 'cancelling': False,
+           'phases': []}
+actProgress = status.Progress(status, actTask)
+albums.actualize(progress=actProgress)
+actNames = [row.get('name') for row in actTask['phases']]
+ck.check('the actualization reports its phases one by one',
+         len(actNames) >= 4 and
+         'Сканирование альбомов' in actNames and
+         'Проверка сирот' in actNames and
+         'Сборка дерева и карты ссылок' in actNames,
+         actNames)
+ck.check('every phase of the actualization is over with its own bar',
+         all(row.get('state') == 'done' for row in actTask['phases']) and
+         all(row.get('total') for row in actTask['phases']
+             if row.get('name') == 'Сканирование альбомов'),
+         [(row.get('name'), row.get('state'), row.get('total'))
+          for row in actTask['phases']])
+actTask['state'] = 'done'
+ck.check('the actualization ends at 100% when the task is done',
+         status.taskPercent(actTask) == 100,
+         status.taskPercent(actTask))
+
 # ===== 6.1: directory names are latin slugs also for manual folders =====
 
 ck.section('actualize: directory names are latin slugs (6.1)')
@@ -2342,7 +2445,17 @@ ck.check('a lock far in the future is cut to SYNC_LOCK_MAX',
          pa.status.syncLock().get('until') <=
          int(time.time()) + pa.status.SYNC_LOCK_MAX and
          pa.status.SYNC_LOCK_MAX == 600)
-write_json(lockFile, {'until': int(time.time()) - 1, 'started': 1})
+# 17.10: the deadline is counted from the moment the file came (the
+# ttl of the client), not from the clock of the client: a laptop whose
+# clock is a minute behind must not reopen the site between heartbeats
+write_json(lockFile, {'until': int(time.time()) - 300, 'ttl': 60,
+                      'started': int(time.time()) - 360})
+ck.check('a lock with a wrong client clock still closes the site',
+         pa.externalChanges.checkSyncLock() is True and
+         pa.status.syncLock() is not None and
+         pa.status.syncLock().get('remaining') > 0)
+old = time.time() - 120
+os.utime(lockFile, (old, old))
 ck.check('an expired lock opens the site by itself (the watchdog)',
          pa.externalChanges.checkSyncLock() is False and
          pa.status.syncLock() is None and

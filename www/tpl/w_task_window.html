@@ -5,8 +5,14 @@
      them runs (17.9). Only the administrator who started the task sees
      this window; it is shown over every page with a dimmed backdrop.
      Marks: stop_label.
+     Inside: the title and the state line, the common progress bar with
+     the numbers of the whole task (per cents, time passed and left,
+     bytes), the list of the phases of the task (#task_window_phases -
+     TaskWindow.js fills it: every phase has its own small progress bar,
+     counters, size, text and the file it works on now, 17.12), the
+     message, the warnings, the note and the "Stop" button.
      The window is built once and TaskWindow.js only updates the texts,
-     the progress bar and the "Stop" button, so the button is not
+     the progress bars and the "Stop" button, so the button is not
      replaced under the finger while the task is running.
      Embedded into: document.body by TaskWindow.js (#task_window).
      ============================================================ -->
@@ -15,13 +21,17 @@
 <!-- START BLOCK: window -->
 <div class="task_window_bg" id="task_window">
     <div class="task_window">
-        <div class="task_window_title" id="task_window_title"></div>
-        <div class="task_window_line" id="task_window_state"></div>
-        <div class="progress_outer visible">
+        <div class="task_window_head">
+            <div class="task_window_title" id="task_window_title"></div>
+            <div class="task_window_line" id="task_window_state"></div>
+        </div>
+        <div class="progress_outer visible task_overall">
             <div class="progress_inner" id="task_window_bar"
                  style="width: 0%"></div>
         </div>
-        <div class="task_window_line" id="task_window_counts"></div>
+        <div class="task_window_line task_window_counts"
+             id="task_window_counts"></div>
+        <div class="task_window_phases" id="task_window_phases"></div>
         <div class="task_window_message" id="task_window_message"></div>
         <div class="task_window_line" id="task_window_warnings"></div>
         <div class="task_window_note" id="task_window_note"></div>

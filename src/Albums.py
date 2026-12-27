@@ -1057,7 +1057,7 @@ class Albums():
             s._keepHashes = {'photo': set(), 'video': set()}
             if progress:
                 progress.reset()
-                progress.setMessage("Подготовка: подсчёт файлов")
+                progress.beginPhase("Подготовка: подсчёт файлов")
             s.blobs.scanPhysical('photo')
             s.blobs.scanPhysical('video')
             blobsCount = (len(s.blobs.physical) +
@@ -1067,16 +1067,22 @@ class Albums():
             total = (max(foldersTotal - 1, 0) + entriesTotal +
                      blobsCount + pendingMeta + 6)
             if progress:
-                # one step per entry of albums/, per blob and per
-                # metadata read, the root folder itself is not an entry,
-                # plus six final phases
+                # 17.12: every part of the actualization is a phase of
+                # its own with its own bar; the old counters show the
+                # whole run (one step per entry, per blob and per
+                # metadata read plus the final phases)
+                progress.endPhase('done', text="Папок %d, файлов %d, "
+                                  "блобов %d, метаданных к чтению %d" % (
+                                      max(foldersTotal - 1, 0),
+                                      entriesTotal, blobsCount,
+                                      pendingMeta))
                 progress.setTotal(total)
                 progress.setCurrent(0)
-                progress.setMessage(
-                    "Сканирование albums: папок %d, файлов %d, "
-                    "блобов %d" % (
-                        max(foldersTotal - 1, 0), entriesTotal,
-                        blobsCount))
+                progress.beginPhase(
+                    "Сканирование альбомов", total=entriesTotal,
+                    text="Сканирование albums: папок %d, файлов %d, "
+                         "блобов %d" % (max(foldersTotal - 1, 0),
+                                        entriesTotal, blobsCount))
             s._scanState = {'folders': 0, 'foldersTotal': foldersTotal,
                             'entries': 0, 'entriesTotal': entriesTotal}
             folders = {}
@@ -1088,8 +1094,11 @@ class Albums():
             s.albums = folders
             s.linkTree()
             if progress:
-                progress.setMessage("Сверка метаданных блобов")
                 progress.step()
+                progress.endPhase('done', text="Сканирование albums: "
+                                  "папок %d, файлов %d" % (
+                                      max(foldersTotal - 1, 0),
+                                      entriesTotal))
             s.blobs.resolveConflicts(
                 warnCb=lambda text, path=None: Albums.warn(
                     warnings, text, path))
@@ -1102,11 +1111,16 @@ class Albums():
             # treated as orphans
             for kind in ('photo', 'video'):
                 used[kind] |= s._keepHashes.get(kind, set())
+            if progress:
+                progress.beginPhase("Проверка сирот", total=blobsCount,
+                                    text="Блобов: %d" % blobsCount)
             s.blobs.cleanupOrphans(
                 used['photo'], used['video'],
                 warnCb=lambda text, path=None: Albums.warn(
                     warnings, text, path),
                 progress=progress)
+            if progress:
+                progress.endPhase('done')
             # 8.7: the exif/video blocks of the blobs that have
             # none are read here, one step per blob
             if meta:
@@ -1114,29 +1128,37 @@ class Albums():
                 if progress and len(rows) != pendingMeta:
                     total += len(rows) - pendingMeta
                     progress.setTotal(total)
+                if progress and rows:
+                    progress.beginPhase("Чтение метаданных EXIF и видео",
+                                        total=len(rows),
+                                        text="К чтению: %d" % len(rows))
                 s.metaStats = s.blobs.fillMeta(
                     progress=progress,
                     warnCb=lambda text, path=None: Albums.warn(
                         warnings, text, path))
+                if progress and rows:
+                    progress.endPhase(
+                        'done', text="Прочитано: %d, ошибок: %d" % (
+                            s.metaStats.get('read', 0),
+                            s.metaStats.get('errors', 0)))
             if progress:
-                progress.setMessage("Пересчёт метаданных блобов")
+                progress.beginPhase("Сборка дерева и карты ссылок",
+                                    total=1)
                 progress.step()
             s.blobs.recalcMetadataFile('photo')
             s.blobs.recalcMetadataFile('video')
-            if progress:
-                progress.setMessage("Сборка дерева папок")
-                progress.step()
             s.treeReset()
             s.saveTree()
-            if progress:
-                progress.setMessage("Карта ссылок")
-                progress.step()
             s.cleanupTmp(3600)
             s.saveLinkMap()
             if progress:
-                progress.setMessage("Статистика хранилища")
+                progress.endPhase('done')
+                progress.step()
+                progress.beginPhase("Статистика хранилища", total=1)
                 progress.step()
             s.saveStatsSnapshot()
+            if progress:
+                progress.endPhase('done')
             s.warnings = warnings
             for warning in warnings:
                 s.log.info("actualize: %s" % warning)
