@@ -390,6 +390,18 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   блоба), а файлы внутри папки — по тому же времени; каждой папке отдаёт
   breadcrumbs (album.breadcrumbs()), автора (login по createdBy через
   pa.users.userById), счётчики и до 24 свежих файлов с thumb/poster.
+  ПРАВИЛО «ОДИН БЛОБ — ОДНА ССЫЛКА В ПАПКЕ» (17.18): Album.linkForBlob
+  (и его статический двойник Albums.linkNameIn(links, blobName)) отвечают,
+  какая ссылка папки уже указывает на блоб; все места, которые заводят
+  ссылку (Album._transferLinks для копирования и переноса,
+  Album.uploadMedia/uploadPhoto, Albums.uploadDateMedia/uploadDatePhoto,
+  импорт файлов и симлинков в Albums._scanDir, Albums.restoreLinks),
+  спрашивают это первым и вторую ссылку не создают. Копирование в ту же
+  папку отвечает skipped без ошибки. Актуализация, найдя в папке две
+  ссылки на один блоб (руками или два одинаковых файла с разными именами),
+  удаляет лишнюю (Albums._dropDuplicateLink + Albums.linkNameKeeper:
+  остаётся более короткое имя, при равной длине — алфавитно первое) и
+  пишет предупреждение с путём удалённого файла.
   У сервисов нет собственного состояния, кроме ссылки на Albums.
   Кэш сводки (21.5): summary() помнит ответ SUMMARY_TTL=4 с на каждое
   право доступа (Albums._snapshotCached); ключ включает отпечаток

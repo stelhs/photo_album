@@ -1323,6 +1323,69 @@ class Albums():
             rel = ''
         return Album(s, rel)
 
+    @staticmethod
+    def linkNameIn(links, blobName):
+        """The link of the folder that points to a blob (17.18).
+
+        Args:
+            links (dict): the links of one folder: name -> blob file name.
+            blobName (str): the file name of the blob ("<hash>.jpg").
+        Returns:
+            str or None: the name of the link that already points to this
+                blob, None when the folder has none.
+        """
+        for name, linkedBlob in links.items():
+            if linkedBlob == blobName:
+                return name
+        return None
+
+    @staticmethod
+    def linkNameKeeper(oldName, newName):
+        """Which of the two links to one blob stays (17.18).
+
+        The shorter name stays (it is the original one, without the
+        " (1)" / "-copy" suffix of a file manager: "PC301622.JPG" wins
+        over "Copy (1) PC301622.JPG"), with the same length the
+        alphabetically first one wins, so the choice is always the same.
+
+        Args:
+            oldName (str): the name of the link that is already there.
+            newName (str): the name of the second link.
+        Returns:
+            str: the name to keep.
+        """
+        first, second = str(oldName), str(newName)
+        if first == second:
+            return first
+        return min(first, second, key=lambda name: (len(name), name))
+
+    def _dropDuplicateLink(s, album, links, previous, blobName, entryName,
+                           relPath, absPath):
+        """Keeps one link per blob in a folder while scanning (17.18).
+
+        Args:
+            album (Album): the album being scanned.
+            links (dict): the links of that folder so far: name -> blob.
+            previous (str): the name of the link that already points to
+                this blob.
+            blobName (str): the blob file name.
+            entryName (str): the name of the second link.
+            relPath (str): the path of the folder for the message.
+            absPath (str): the absolute path of the folder.
+        Returns:
+            tuple: (keeper name, loser name) - the link that stays and
+                the link that was removed from the disk.
+        """
+        keeper = Albums.linkNameKeeper(previous, entryName)
+        loser = entryName if keeper == previous else previous
+        links.pop(loser, None)
+        links[keeper] = blobName
+        try:
+            Album.Link(album, loser, blobName).remove()
+        except (PhotoError, OSError):
+            pass
+        return keeper, loser
+
     def _createSymlink(s, album, linkName, blobName, warnings=None):
         """Creates the symlink of an album.
 
@@ -1517,7 +1580,19 @@ class Albums():
                                 "блоба %s не найден" % (
                                     entryName, relPath, blobName), path)
                     continue
-                links[entryName] = blobName
+                # 17.18: one blob - one link per folder
+                previous = Albums.linkNameIn(links, blobName)
+                if previous is None:
+                    links[entryName] = blobName
+                else:
+                    keeper, loser = s._dropDuplicateLink(
+                        album, links, previous, blobName, entryName,
+                        relPath, currentAbs)
+                    Albums.warn(warnings,
+                                "дубликат ссылки в папке /%s: «%s» и «%s» "
+                                "ведут на один блоб, оставлена «%s»" % (
+                                    relPath, previous, entryName, keeper),
+                                "%s/%s" % (currentAbs, loser))
             elif entry.is_dir(follow_symlinks=False):
                 subdirs.append(entryName)
             elif entry.is_file(follow_symlinks=False):
@@ -1537,10 +1612,34 @@ class Albums():
                         checkLimit=True)
                     if result:
                         hash, blobName = result
-                        linkName = Albums.uniqueLinkName(entryName, links)
-                        if s._createSymlink(album, linkName, blobName,
-                                            warnings):
-                            links[linkName] = blobName
+                        # 17.18: a folder holds one link per blob; a
+                        # second file with the same content is not a
+                        # second photo in the folder
+                        previous = Albums.linkNameIn(links, blobName)
+                        if previous is None:
+                            linkName = Albums.uniqueLinkName(entryName,
+                                                             links)
+                            if s._createSymlink(album, linkName, blobName,
+                                                warnings):
+                                links[linkName] = blobName
+                        else:
+                            keeper = Albums.linkNameKeeper(previous,
+                                                           entryName)
+                            if keeper == entryName:
+                                # the clean name wins: link it again
+                                s._dropDuplicateLink(
+                                    album, links, previous, blobName,
+                                    entryName, relPath, currentAbs)
+                                if s._createSymlink(album, entryName,
+                                                    blobName, warnings):
+                                    links[entryName] = blobName
+                            Albums.warn(warnings,
+                                        "дубликат файла в папке /%s: «%s» "
+                                        "совпадает по содержимому с «%s» "
+                                        "(тот же блоб); лишняя копия "
+                                        "удалена" % (relPath, entryName,
+                                                     previous),
+                                        "%s/%s" % (currentAbs, entryName))
                     else:
                         Albums.warn(warnings,
                                     "не удалось импортировать файл %s "
@@ -1966,10 +2065,13 @@ class Albums():
             title = s.uniqueTitle(Albums.defaultTitle(), parentPath)
             folder = s.createAlbum(parentPath, title,
                                     createdBy=createdBy)
-            linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
-            if not s._createSymlink(folder, linkName, blobName):
-                raise PhotoError("can't create link %s" % linkName)
-            folder.links[linkName] = blobName
+            # 17.18: one blob - one link per folder
+            linkName = folder.linkForBlob(blobName)
+            if linkName is None:
+                linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
+                if not s._createSymlink(folder, linkName, blobName):
+                    raise PhotoError("can't create link %s" % linkName)
+                folder.links[linkName] = blobName
             s.saveTree()
             s.saveLinkMap()
             s.blobs.recalcMetadataFile(result['kind'])
@@ -2007,10 +2109,13 @@ class Albums():
             title = s.uniqueTitle(Albums.defaultTitle(), parentPath)
             folder = s.createAlbum(parentPath, title,
                                     createdBy=createdBy)
-            linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
-            if not s._createSymlink(folder, linkName, blobName):
-                raise PhotoError("can't create link %s" % linkName)
-            folder.links[linkName] = blobName
+            # 17.18: one blob - one link per folder
+            linkName = folder.linkForBlob(blobName)
+            if linkName is None:
+                linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
+                if not s._createSymlink(folder, linkName, blobName):
+                    raise PhotoError("can't create link %s" % linkName)
+                folder.links[linkName] = blobName
             s.saveTree()
             return {'photo': s.photoDict(folder, linkName),
                     'folder': s.albumBrief(folder),
@@ -3033,6 +3138,19 @@ class Albums():
                         continue
                     linkPath = "%s/%s" % (folderAbs, linkName)
                     if os.path.lexists(linkPath):
+                        continue
+                    # 17.18: the folder may already point at this blob
+                    # under another name (the link on the disk, not the
+                    # map in memory): a second symlink is not made
+                    existing = Albums.linkNameIn(album.links or {},
+                                                 blobName)
+                    if (existing is not None and existing != linkName and
+                            os.path.lexists("%s/%s" % (folderAbs,
+                                                      existing))):
+                        Albums.warn(warnings,
+                                    "ссылка %s в папке /%s не восстановлена: "
+                                    "папка уже ссылается на этот блоб как %s" % (
+                                        linkName, path, existing), linkPath)
                         continue
                     # 27.x: the symlink file is the business of
                     # Album.Link

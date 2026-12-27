@@ -625,20 +625,23 @@ ck.check('actualize creates valid relative symlinks',
                                          'ruchnaya-papka', name)) and
              os.path.exists(os.path.join(STORAGE, 'albums',
                                          'ruchnaya-papka', name))
-             for name in ('photo1.jpg', 'photo1_copy.jpg',
-                          'photo2.png')) and
+             for name in ('photo1.jpg', 'photo2.png')) and
          os.path.islink(os.path.join(STORAGE, 'albums', 'ruchnaya-papka',
                                      'nested', 'clip.mp4')) and
          not os.path.islink(os.path.join(STORAGE, 'albums',
                                          'ruchnaya-papka', 'ignore.txt')),
          dir_names(os.path.join(STORAGE, 'albums', 'ruchnaya-papka')))
-ck.check('duplicate content uses one blob and two links',
+# 17.18: the owner's rule - one blob, one link per folder: the copy
+# "photo1_copy.jpg" of the same content does not become a second link
+ck.check('17.18: duplicate content uses one blob and one link',
          albums.albums['ruchnaya-papka'].links.get('photo1.jpg') ==
          '%s.jpg' % manualHash and
-         albums.albums['ruchnaya-papka'].links.get('photo1_copy.jpg') ==
-         '%s.jpg' % manualHash and
-         len(albums.albums['ruchnaya-papka'].links) == 3 and
-         list(blobs.physical.values()).count('%s.jpg' % manualHash) == 1)
+         'photo1_copy.jpg' not in albums.albums['ruchnaya-papka'].links and
+         len(albums.albums['ruchnaya-papka'].links) == 2 and
+         list(blobs.physical.values()).count('%s.jpg' % manualHash) == 1 and
+         any('дубликат' in str(w) for w in warnings),
+         (sorted(albums.albums['ruchnaya-papka'].links),
+          [str(w) for w in warnings]))
 ck.check('actualize warns about a non-media file',
          any('ignore.txt' in w for w in warnings), warnings)
 # 17.10: the warning keeps the full path of the bad file, so the
@@ -1073,15 +1076,19 @@ resSkip = albums.copyPhotos('ruchnaya-papka', copyTarget.path(),
 ck.check('copyPhotos is idempotent for a blob already in the target',
          resSkip.get('copied') == 0 and
          resSkip.get('skipped') == ['photo2.png'], resSkip)
-resMove = albums.movePhotos('ruchnaya-papka', copyTarget.path(),
-                            ['photo1_copy.jpg'])
+moveFrom = albums.createAlbum('', 'Перенос из', createdBy=1)
+moveTo = albums.createAlbum('', 'Перенос в', createdBy=1)
+albums.uploadPhoto(moveFrom.path(), 'move1.png', PNG + b'move-me',
+                   'image/png', createdBy=1)
+resMove = albums.movePhotos(moveFrom.path(), moveTo.path(), ['move1.png'])
 ck.check('movePhotos moves only selected links',
          resMove.get('moved') == 1 and
-         resMove.get('links') == ['photo1_copy.jpg'] and
-         'photo1_copy.jpg' not in
-         albums.albums['ruchnaya-papka'].links and
-         'photo1_copy.jpg' in albums.albums[copyTarget.path()].links,
+         resMove.get('links') == ['move1.png'] and
+         'move1.png' not in albums.albums[moveFrom.path()].links and
+         'move1.png' in albums.albums[moveTo.path()].links,
          resMove)
+albums.deleteAlbum(moveFrom.path())
+albums.deleteAlbum(moveTo.path())
 resMoveSkip = albums.movePhotos('ruchnaya-papka', copyTarget.path(),
                                 ['photo2.png'])
 ck.check('movePhotos into a folder with the same blob removes source link',
@@ -2822,6 +2829,103 @@ ck.check('the status page gives the video folders as breadcrumbs (17.16)',
              for item in (row.get('folders') or [])),
          [row.get('folders') for row in albums.overview.videosTop(5)])
 recentAlbum.delete()
+
+# ===== 17.18: one blob - one link per folder =====
+
+ck.section('17.18: one blob - one link per folder')
+dupA = albums.createAlbum('', 'Дубли A', createdBy=1)
+dupB = albums.createAlbum('', 'Дубли B', createdBy=1)
+dupRow = dupA.uploadPhoto('one.png', PNG + b'dup-one', 'image/png',
+                          createdBy=1)
+dupHash = dupRow['hash']
+dupBlob = dupRow['blob']
+dupLinksA = [name for name, blob in dupA.links.items() if blob == dupBlob]
+ck.check('17.18: a fresh folder has exactly one link to the blob',
+         dupLinksA == ['one.png'], dupLinksA)
+dupRes = dupA.copyTo(dupA, ['one.png'])
+dupLinksA = [name for name, blob in dupA.links.items() if blob == dupBlob]
+ck.check('17.18: copying a photo into its own folder changes nothing '
+         'and is not an error',
+         dupRes.get('copied') == 0 and dupRes.get('moved') == 0 and
+         dupRes.get('skipped') == ['one.png'] and
+         dupLinksA == ['one.png'], (dupRes, dupLinksA))
+dupRes = dupA.moveTo(dupA, ['one.png'])
+dupLinksA = [name for name, blob in dupA.links.items() if blob == dupBlob]
+ck.check('17.18: moving a photo into its own folder keeps the link',
+         dupRes.get('moved') == 0 and dupLinksA == ['one.png'],
+         (dupRes, dupLinksA))
+dupRes = dupA.copyTo(dupB, ['one.png'])
+dupRes2 = dupA.copyTo(dupB, ['one.png'])
+dupLinksB = [name for name, blob in dupB.links.items() if blob == dupBlob]
+ck.check('17.18: a second copy into the same folder is skipped',
+         dupRes.get('copied') == 1 and dupRes2.get('copied') == 0 and
+         dupRes2.get('skipped') == ['one.png'] and
+         dupLinksB == ['one.png'], (dupRes, dupRes2, dupLinksB))
+dupB.uploadPhoto('another-name.png', PNG + b'dup-one', 'image/png',
+                 createdBy=1)
+dupLinksB = [name for name, blob in dupB.links.items() if blob == dupBlob]
+ck.check('17.18: uploading the same bytes into the folder keeps one link',
+         dupLinksB == ['one.png'], dupLinksB)
+dupRes = dupA.moveTo(dupB, ['one.png'])
+dupLinksA = [name for name, blob in dupA.links.items() if blob == dupBlob]
+dupLinksB = [name for name, blob in dupB.links.items() if blob == dupBlob]
+ck.check('17.18: moving into a folder that already has the blob removes '
+         'the source link only',
+         dupRes.get('moved') == 0 and dupRes.get('skipped') == ['one.png'] and
+         dupLinksA == [] and dupLinksB == ['one.png'],
+         (dupRes, dupLinksA, dupLinksB))
+ck.check('17.18: Album.linkForBlob finds the link of the blob',
+         dupB.linkForBlob(dupBlob) == 'one.png' and
+         dupA.linkForBlob(dupBlob) is None,
+         (dupB.linkForBlob(dupBlob), dupA.linkForBlob(dupBlob)))
+from Albums import Albums
+ck.check('17.18: the cleaner of two names is the keeper',
+         Albums.linkNameKeeper('Copy (1) PC301622.JPG',
+                               'PC301622.JPG') == 'PC301622.JPG' and
+         Albums.linkNameKeeper('PC301622.JPG',
+                               'Copy (1) PC301622.JPG') == 'PC301622.JPG' and
+         Albums.linkNameKeeper('keep.png', 'keep-copy.png') == 'keep.png' and
+         Albums.linkNameKeeper('b.png', 'a.png') == 'a.png',
+         Albums.linkNameKeeper('Copy (1) PC301622.JPG', 'PC301622.JPG'))
+# two real files with the same content in one folder (what the owner had
+# on the server: "Copy (1) ..." next to the original)
+dupC = albums.createAlbum('', 'Дубли C', createdBy=1)
+dupCAbs = os.path.join(albums.dirPath(), dupC.path())
+write_bytes(os.path.join(dupCAbs, 'PC301622.JPG'), JPG + b'dup-file')
+write_bytes(os.path.join(dupCAbs, 'Copy (1) PC301622.JPG'), JPG + b'dup-file')
+dupWarnings = albums.actualize()
+dupC = albums.albums[dupC.path()]
+dupNames = sorted(dupC.links.keys())
+dupBlobs = set(dupC.links.values())
+ck.check('17.18: two identical files in a folder become one link',
+         len(dupNames) == 1 and len(dupBlobs) == 1 and
+         dupNames == ['PC301622.JPG'], (dupNames, dupBlobs))
+ck.check('17.18: the extra copy is reported by the actualization',
+         any('дубликат файла' in str(w) and 'Copy (1)' in str(w)
+             for w in dupWarnings),
+         [str(w) for w in dupWarnings])
+ck.check('17.18: the folder on the disk has one symlink to the blob',
+         sorted(dir_names(dupCAbs)) == ['PC301622.JPG', 'metadata.json'],
+         dir_names(dupCAbs))
+# two hand-made symlinks to one blob
+dupD = albums.createAlbum('', 'Дубли D', createdBy=1)
+dupD.uploadPhoto('keep.png', PNG + b'dup-hand', 'image/png', createdBy=1)
+dupHashD = [blob for blob in dupD.links.values()][0]
+dupDAbs = os.path.join(albums.dirPath(), dupD.path())
+os.symlink(os.readlink(os.path.join(dupDAbs, 'keep.png')),
+           os.path.join(dupDAbs, 'keep-copy.png'))
+dupWarnings2 = albums.actualize()
+dupD = albums.albums[dupD.path()]
+ck.check('17.18: a hand-made second symlink to the same blob is removed',
+         sorted(dupD.links.keys()) == ['keep.png'] and
+         sorted(dir_names(dupDAbs)) == ['keep.png', 'metadata.json'] and
+         any('дубликат ссылки' in str(w) for w in dupWarnings2),
+         (sorted(dupD.links.keys()), dir_names(dupDAbs)))
+dupA.delete()
+dupB.delete()
+dupC.delete()
+dupD.delete()
+dupHashD = None
 
 # ===== final: summary after all operations =====
 

@@ -796,6 +796,28 @@ st, out = admin.json('POST', '/api/folder/photos/copy',
 ck.check('copy photos is idempotent for an existing blob',
          st == 200 and out.get('copied') == 0 and
          out.get('skipped') == ['one.png'], (st, out))
+# 17.18: copying a photo into the folder where it already is changes
+# nothing: no error, no second link to the same blob
+st, out = admin.json('POST', '/api/folder/photos/copy',
+                     {'path': srcPath, 'targetPath': srcPath,
+                      'linkNames': ['one.png']})
+srcPhotos = names((getFolder(admin, srcPath)[1]).get('photos'))
+ck.check('copy into the same folder is skipped, not an error (17.18)',
+         st == 200 and out.get('copied') == 0 and
+         out.get('moved') == 0 and
+         out.get('skipped') == ['one.png'] and
+         srcPhotos.count('one.png') == 1 and
+         len([n for n in srcPhotos if n.startswith('one')]) == 1,
+         (st, out, srcPhotos))
+st, out = admin.json('POST', '/api/folder/photos/copy',
+                     {'path': srcPath, 'targetPath': dstPath,
+                      'linkNames': ['one.png']})
+dstPhotos = names((getFolder(admin, dstPath)[1]).get('photos'))
+ck.check('a second copy of the same blob into a folder is skipped too '
+         '(17.18)',
+         st == 200 and out.get('copied') == 0 and
+         out.get('skipped') == ['one.png'] and
+         dstPhotos.count('one.png') == 1, (st, out, dstPhotos))
 st, out = admin.json('POST', '/api/folder/photos/move',
                      {'path': srcPath, 'targetPath': dstPath,
                       'linkNames': ['two.png']})

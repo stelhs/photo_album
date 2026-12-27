@@ -526,6 +526,24 @@ class Album():
         """
         return blobName in s.links.values()
 
+    def linkForBlob(s, blobName):
+        """The link of this album that points to a blob (17.18).
+
+        One blob is linked by one symlink per album: a second link to
+        the same blob would only double the same photo in the folder.
+        Every path that adds a link asks this first.
+
+        Args:
+            blobName (str): the file name of the blob ("<hash>.jpg").
+        Returns:
+            str or None: the name of the existing link, None when the
+                album has no link to that blob.
+        """
+        for name, linkedBlob in s.links.items():
+            if linkedBlob == blobName:
+                return name
+        return None
+
     def uploadMedia(s, origName, readChunk, contentLength=0, mime='',
                     createdBy=None):
         """Puts one media file (photo or video) into this album.
@@ -923,10 +941,18 @@ class Album():
                                         "/%s" % (linkName, s.path()))
             created = []
             skipped = []
-            if s.path() != target.path():
+            if s.path() == target.path():
+                # 17.18: copying or moving into the same folder changes
+                # nothing: the links are already there (no second
+                # symlink to the same blob, no error for the user)
+                skipped = list(linkNames)
+            else:
                 for linkName in linkNames:
                     blobName = s.links[linkName]
                     if target.hasBlob(blobName):
+                        # 17.18: the album already links this blob (maybe
+                        # under another name): it is skipped, never a
+                        # second symlink
                         skipped.append(linkName)
                         if move:
                             s.albums._removeLinkFile(s, linkName)
