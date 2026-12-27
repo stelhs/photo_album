@@ -383,7 +383,14 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   (сводка хранилища), videosTop (топ видео), heavyFolders (тяжёлые
   папки), statusWarnings (квоты/место), saveStatsSnapshot (история
   размеров), blobSize, linkMap/saveLinkMap (карта «блоб -> папки»).
-  У обоих сервисов нет собственного состояния, кроме ссылки на Albums.
+  Albums.Recent (src/Albums_Recent.py, класс AlbumsRecent) — раздел
+  «Недавно добавленные» (17.17): folders(limit=20, filesLimit=24, access)
+  обходит видимые альбомы, берёт их ссылки (с учётом access.photoVisible),
+  сортирует папки по времени самого свежего файла (`added` из метаданных
+  блоба), а файлы внутри папки — по тому же времени; каждой папке отдаёт
+  breadcrumbs (album.breadcrumbs()), автора (login по createdBy через
+  pa.users.userById), счётчики и до 24 свежих файлов с thumb/poster.
+  У сервисов нет собственного состояния, кроме ссылки на Albums.
   Кэш сводки (21.5): summary() помнит ответ SUMMARY_TTL=4 с на каждое
   право доступа (Albums._snapshotCached); ключ включает отпечаток
   хранилища storageStamp() = (_metaGen блобов, число блобов фото/видео,
@@ -507,10 +514,26 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   reset/setMessage зеркалируются в идущую фазу (Status._taskUpdate и
   _taskReset пишут и в задачу, и в её фазу), так что задачи без фаз
   работают как раньше.
-  Проценты считает Status: taskPercent(task) и phasesPercent(phases) —
-  вес фазы = bytesTotal, иначе total, иначе 1; закрытая фаза = 1.0,
-  идущая = её процент; running ограничен 99 (100 — только при state =
-  done). taskState()/state() отдают в строке задачи percent и phases;
+  Проценты считает Status: taskPercent(task): при наличии плана —
+  planPercent (по долям этапов), иначе phasesPercent (вес фазы =
+  bytesTotal, иначе total, иначе 1; закрытая фаза = 1.0, идущая = её
+  процент; running ограничен 99, 100 — только при state = done).
+  ПЛАН этапов (17.14): задача вызывает progress.plan([(имя, вес), ...]) до
+  начала работы (план объявляется один раз; вложенный вызов и повторный
+  игнорируются). beginPhase верхнего уровня (level 0) находит свой этап по
+  имени и получает planIndex, endPhase (и следующий beginPhase) закрывают
+  этап в плане. rebalance({имя: вес}) перераспределяет доли только ещё не
+  начатых этапов, сохраняя их сумму — так Sync после сравнения файлов делит
+  общую долю отправки/получения по реальным размерам, и полоса не
+  откатывается. taskPercentSmooth(task) помнит максимум процента по ключу
+  (name, started): общий бар идёт 0 → 100 один раз. Планы объявляют
+  Albums.actualize (Albums.PLAN + «Постеры видео» из Status._taskActualize)
+  и Sync (Sync.PLAN), и все этапы плана всегда выполняются, даже пустые.
+  ОТЧЁТ о завершённой задаче (17.15): finishedTask(user) отдаёт строку
+  последней завершённой maintenance-задачи (только её инициатору; для
+  задач из консоли — администратору), waitTaskState/taskState кладут её в
+  поле last, когда задачи уже нет; окно (TaskWindow.js) при окончании не
+  исчезает, а показывает отчёт с кнопкой «Закрыть» (finishedKey). taskState()/state() отдают в строке задачи percent и phases;
   псевдо-задача замка клиента (syncLockTask) получает percent=0,
   phases=[]. Фазы объявляют Albums.actualize (подготовка, сканирование,
   сироты, метаданные, дерево, статистика) и Status._taskActualize
@@ -764,7 +787,10 @@ START BLOCK / END BLOCK).
       аргументы маршрута, опрос по таймеру, uiEventHandler (события
       кнопок шапки и элементов страницы).
   Страницы-модули: ModLogin, ModAlbumTree, ModFolder, ModSearch, ModStatus,
-      ModUsers — наследники ModuleBase.
+      ModUsers, ModRecent (17.17, #recent: 20 последних папок, «+»
+      раскрывает файлы, файл открывается обычным просмотрщиком папки по
+      адресу #folder?path=...&photo=<hash>|&video=<hash> — тот же приём,
+      что в поиске) — наследники ModuleBase.
   Вспомогательные объекты: Uploader (очередь загрузки: строки файлов,
       крестик отмены / зелёный «▶» возобновления, повтор файла при обрыве
       связи — 13.4.1/13.4.2), ViewerLoads (порядок загрузки картинок
@@ -1296,7 +1322,11 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     pr.phases()                  # весь список фаз (живые словари)
     pr.runningPhase()            # идущая фаза или None
     pr.endPhase('done', text='Передано 10 из 10')
+    pr.plan([('Подготовка', 5), ('Работа', 90), ('Хвост', 5)])
+                                # 17.14: план этапов с долями
+    pr.rebalance({'Работа': 3}) # доли ещё не начатых этапов
     pa.status.taskPercent(task)  # 100 только при task['state'] == 'done'
+    pa.status.taskPercentSmooth(task)   # то же, но без откатов назад
     pa.externalChanges.lockDeadline({'until': now() - 300, 'ttl': 60,
                                      'started': now() - 360})
                                 # момент дедлайна по mtime файла + ttl
@@ -1327,6 +1357,17 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     sync.actualizeRequest(conf)  # POST /api/actualize/request с ключом
     sync.run(progress, 'sr90')   # синхронизация с выбранным сервером
     pa.status.startSync(server='sr90')   # то же задачей Status
+
+    # 17.15: отчёт о только что закончившейся задаче (окно с «Закрыть»)
+    pa.status.finishedTask(pa.user('admin'))   # строка задачи или None
+    pa.status.taskState(pa.user('admin'))['last']
+    # 17.16: троп видео и «Недавно добавленные» (17.17)
+    pa.albums.recentFolders()          # 20 папок с новыми файлами
+    pa.albums.recentFolders(limit=5, filesLimit=3)
+    pa.albums.overview.videosTop(5)[0]['folders']   # у папок есть breadcrumbs
+    # 18.1: вход с нескольких устройств — те же методы пользователей
+    pa.users.loginKey('  Admin ')      # 'admin' (trim + lower)
+    [len(u.sessions()) for u in pa.users.list]      # сессии по устройствам
 
 11.12. Пользователи
     pa.users.names()                    # ['Administrator (admin)']

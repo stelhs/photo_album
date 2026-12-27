@@ -2260,6 +2260,31 @@ body.video_viewer_open {
     margin-top: 6px;
 }
 
+/* 17.16: the bin of a heaviest video row (a small square button) */
+.videos_top_del {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    color: #ff9c8a;
+}
+
+/* 17.16: the path of a video is a chain of links: one line per folder */
+.videos_top_folders .breadcrumb {
+    color: #8fd0ff;
+    text-decoration: none;
+}
+
+.videos_top_folders .breadcrumb:hover {
+    text-decoration: underline;
+}
+
+.videos_top_folders .breadcrumb_sep {
+    opacity: 0.6;
+}
+
 .status_warning_error {
     color: #ff9c8a;
 }
@@ -2637,4 +2662,145 @@ body.video_viewer_open {
 .task_window_stop {
     display: block;
     margin-top: 18px;
+}
+
+/* 17.15: the "Close" button of the report of a finished task */
+.task_window_close {
+    display: block;
+    margin-top: 18px;
+    background-color: #4a7fd0;
+    border-color: #4a7fd0;
+}
+
+
+/* 17.17: the "Recently added" page: the rows of the folders and the
+   tiles of their newest files */
+.recent_list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.recent_row {
+    background-color: #151c2b;
+    border: 1px solid #24304a;
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+
+.recent_head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.recent_toggle {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    line-height: 26px;
+    text-align: center;
+    border-radius: 6px;
+    border: 1px solid #2f3d5c;
+    color: #8fd0ff;
+    font-size: 18px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.recent_info {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.recent_name a {
+    color: #cfe6ff;
+    font-size: 15px;
+    text-decoration: none;
+}
+
+.recent_name a:hover {
+    text-decoration: underline;
+}
+
+.recent_path {
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.recent_path .breadcrumb {
+    color: #8fd0ff;
+    text-decoration: none;
+}
+
+.recent_meta {
+    margin-top: 4px;
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.recent_files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #24304a;
+}
+
+.recent_file {
+    width: 132px;
+}
+
+.recent_file_link {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+}
+
+.recent_file_img {
+    position: relative;
+    width: 132px;
+    height: 100px;
+    background-color: #0d131f;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.recent_file_img img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.recent_file_play {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    background-color: rgba(0, 0, 0, 0.6);
+    border-radius: 50%;
+    width: 26px;
+    height: 26px;
+    line-height: 26px;
+    text-align: center;
+    color: #fff;
+    font-size: 12px;
+}
+
+.recent_file_name {
+    margin-top: 6px;
+    font-size: 12px;
+    word-break: break-word;
+}
+
+.recent_file_meta {
+    font-size: 11px;
+    opacity: 0.7;
+}
+
+.recent_more {
+    align-self: center;
+    font-size: 12px;
+    opacity: 0.8;
 }

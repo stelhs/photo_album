@@ -1,0 +1,27 @@
+<!-- ============================================================
+     One file tile of the "Recently added" page (17.17): the thumbnail
+     (a video shows its poster with the play mark), the name and the
+     line "кто добавил · когда". The click opens the usual viewer of
+     the folder on this file (the same address as in the search
+     results: #folder?path=...&photo=<hash> or &video=<hash>).
+     Marks: link, thumb, name, meta, badge.
+     Blocks:
+       poster_placeholder - the file has no thumbnail yet
+       video_badge        - the play mark over a video poster
+     Embedded into: w_recent_folder.html ({files_html} mark).
+     ============================================================ -->
+<div class="recent_file">
+    <a class="recent_file_link" href="{link}">
+        <div class="recent_file_img">
+            <!-- START BLOCK: poster_placeholder -->
+                <div class="video_placeholder">&#9654;</div>
+            <!-- END BLOCK: poster_placeholder -->
+            <img src="{thumb}" loading="lazy" alt="{name}">
+            <!-- START BLOCK: video_badge -->
+                <span class="recent_file_play">&#9654;</span>
+            <!-- END BLOCK: video_badge -->
+        </div>
+        <div class="recent_file_name">{name}</div>
+        <div class="recent_file_meta">{meta}</div>
+    </a>
+</div>

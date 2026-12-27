@@ -13,6 +13,18 @@ from Albums_Warning import AlbumsWarning
 
 
 class Albums():
+    # 17.14: the stages of the actualization and their shares of the
+    # common bar (relative numbers). Every stage is always run (even an
+    # empty one, with a text that says so), so the bar is even and never
+    # steps back; the poster stage is added by the task of "Status"
+    PLAN = [('Подготовка: подсчёт файлов', 1),
+            ('Сканирование альбомов', 22),
+            ('Проверка сирот', 14),
+            ('Чтение метаданных EXIF и видео', 18),
+            ('Размеры фото-блобов', 18),
+            ('Размеры видео-блобов', 8),
+            ('Сборка дерева и карты ссылок', 5),
+            ('Статистика хранилища', 2)]
     # 21.5: the fields of a row of the picker list (albumsList)
     LIST_FIELDS = ('path', 'parentPath', 'dirName', 'name', 'displayPath',
                    'photoCount', 'videoCount', 'childCount', 'cover',
@@ -85,6 +97,8 @@ class Albums():
         # 21.5: the short cache of the picker list (albumsList)
         s._briefCache = {}
         s.overview = Albums.Summary(s)
+        # 17.17: the "Recently added" section reads the last folders
+        s.recent = Albums.Recent(s)
         s.ensureDirs()
         s.migrateLegacyPosters()
         s.cleanupTmp()
@@ -1057,6 +1071,10 @@ class Albums():
             s._keepHashes = {'photo': set(), 'video': set()}
             if progress:
                 progress.reset()
+                # 17.14: the shares of the whole actualization are known
+                # before the work starts: the common bar goes 0 -> 100
+                # once and never jumps back when a stage turns out big
+                progress.plan(s.PLAN)
                 progress.beginPhase("Подготовка: подсчёт файлов")
             s.blobs.scanPhysical('photo')
             s.blobs.scanPhysical('video')
@@ -1128,7 +1146,7 @@ class Albums():
                 if progress and len(rows) != pendingMeta:
                     total += len(rows) - pendingMeta
                     progress.setTotal(total)
-                if progress and rows:
+                if progress:
                     progress.beginPhase("Чтение метаданных EXIF и видео",
                                         total=len(rows),
                                         text="К чтению: %d" % len(rows))
@@ -1136,29 +1154,52 @@ class Albums():
                     progress=progress,
                     warnCb=lambda text, path=None: Albums.warn(
                         warnings, text, path))
-                if progress and rows:
+                if progress:
                     progress.endPhase(
                         'done', text="Прочитано: %d, ошибок: %d" % (
                             s.metaStats.get('read', 0),
                             s.metaStats.get('errors', 0)))
+            # 17.13: the sizes of the blobs are read one file at a time
+            # (thousands of files on a network disk - the last phase of
+            # the actualization used to hang at 99% with no words about
+            # what it was doing), so every part tells how far it is
             if progress:
-                progress.beginPhase("Сборка дерева и карты ссылок",
-                                    total=1)
-                progress.step()
-            s.blobs.recalcMetadataFile('photo')
-            s.blobs.recalcMetadataFile('video')
+                progress.beginPhase("Размеры фото-блобов",
+                                    total=len(s.blobs.physical),
+                                    text="Читаю размеры файлов: %d" % (
+                                        len(s.blobs.physical)))
+            s.blobs.recalcMetadataFile('photo', progress=progress)
+            if progress:
+                progress.endPhase('done', text="Фото-блобов: %d" % (
+                    len(s.blobs.physical)))
+                progress.beginPhase("Размеры видео-блобов",
+                                    total=len(s.blobs.physicalVideo),
+                                    text="Читаю размеры файлов: %d" % (
+                                        len(s.blobs.physicalVideo)))
+            s.blobs.recalcMetadataFile('video', progress=progress)
+            if progress:
+                progress.endPhase('done', text="Видео-блобов: %d" % (
+                    len(s.blobs.physicalVideo)))
+                progress.beginPhase("Сборка дерева и карты ссылок", total=4,
+                                    text="tree.json и linkmap.json")
             s.treeReset()
             s.saveTree()
+            if progress:
+                progress.setMessage("Дерево ссылок: tree.json")
+                progress.step()
             s.cleanupTmp(3600)
+            if progress:
+                progress.setMessage("Уборка .tmp/")
+                progress.step()
             s.saveLinkMap()
             if progress:
                 progress.endPhase('done')
-                progress.step()
-                progress.beginPhase("Статистика хранилища", total=1)
+                progress.beginPhase("Статистика хранилища", total=2,
+                                    text="Снимок размеров .cache/stats.json")
                 progress.step()
             s.saveStatsSnapshot()
             if progress:
-                progress.endPhase('done')
+                progress.endPhase('done', text="Снимок статистики записан")
             s.warnings = warnings
             for warning in warnings:
                 s.log.info("actualize: %s" % warning)
@@ -3308,6 +3349,19 @@ class Albums():
         """
         return s.overview.saveStatsSnapshot(force)
 
+    def recentFolders(s, limit=None, filesLimit=None, access=None):
+        """The last folders that got new files (17.17).
+
+        Args:
+            limit (int or None): how many folders to return.
+            filesLimit (int or None): how many newest files of a folder
+                to return.
+            access (AlbumsAccess or None): the visibility rules.
+        Returns:
+            list: the rows of the "Recently added" section.
+        """
+        return s.recent.folders(limit, filesLimit, access)
+
     def statusWarnings(s, free, limit, videoSize):
         """Returns the status warnings.
 
@@ -3346,6 +3400,9 @@ Albums.Access = AlbumsAccess
 
 from Albums_Summary import AlbumsSummary
 Albums.Summary = AlbumsSummary
+
+from Albums_Recent import AlbumsRecent
+Albums.Recent = AlbumsRecent
 
 from Albums_Archives import AlbumsArchives
 Albums.Archives = AlbumsArchives

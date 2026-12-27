@@ -11,6 +11,9 @@
      TaskWindow.js fills it: every phase has its own small progress bar,
      counters, size, text and the file it works on now, 17.12), the
      message, the warnings, the note and the "Stop" button.
+     17.15: when the task is over the window does not disappear by
+     itself: it keeps the report of the work (the states of the phases,
+     what was done, how long it took) and shows the "Close" button.
      The window is built once and TaskWindow.js only updates the texts,
      the progress bars and the "Stop" button, so the button is not
      replaced under the finger while the task is running.
@@ -36,6 +39,8 @@
         <div class="task_window_line" id="task_window_warnings"></div>
         <div class="task_window_note" id="task_window_note"></div>
         <a class="btn task_window_stop" id="task_window_stop">{stop_label}</a>
+        <a class="btn task_window_close" id="task_window_close"
+           style="display: none">Закрыть</a>
     </div>
 </div>
 <!-- END BLOCK: window -->

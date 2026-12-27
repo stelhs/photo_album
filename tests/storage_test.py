@@ -836,6 +836,72 @@ ck.check('the bytes of a phase weigh more than its number of items',
          49 <= status.taskPercent(byteTask) <= 51,
          status.taskPercent(byteTask))
 
+ck.section('17.14: the plan of a task keeps the common bar monotonic')
+planTask = {'name': 'plantask', 'title': 'План', 'state': 'running',
+            'started': 10, 'finished': None, 'message': '',
+            'current': 0, 'total': None, 'warnings': [], 'error': None,
+            'result': None, 'cancelling': False, 'phases': []}
+planProgress = status.Progress(status, planTask)
+mine = planProgress.plan([('Первый этап', 10), ('Второй этап', 40),
+                          ('Третий этап', 50)])
+ck.check('a task declares the shares of its stages (17.14)',
+         isinstance(mine, list) and len(mine) == 3 and
+         mine[0]['name'] == 'Первый этап' and
+         mine[0]['weight'] == 10.0 and mine[0]['state'] == 'waiting',
+         mine)
+ck.check('the plan is declared once (a nested task cannot replace it)',
+         planProgress.plan([('Чужой этап', 1)]) is None and
+         len(planTask['plan']) == 3, planTask['plan'])
+first = planProgress.beginPhase('Первый этап', total=4)
+ck.check('a top level phase takes its stage of the plan (17.14)',
+         first.get('planIndex') == 0 and
+         planTask['plan'][0]['state'] == 'running',
+         (first.get('planIndex'), planTask['plan'][0]))
+for i in range(2):
+    planProgress.step()
+ck.check('the bar follows the share of the stage, not the size of the '
+         'phase (17.14)',
+         status.taskPercent(planTask) == 5,
+         status.taskPercent(planTask))
+planProgress.endPhase('done')
+second = planProgress.beginPhase('Второй этап', total=4)
+ck.check('a finished stage keeps its share: the bar does not step back',
+         planTask['plan'][0]['state'] == 'done' and
+         status.taskPercent(planTask) == 10 and
+         second.get('planIndex') == 1,
+         status.taskPercent(planTask))
+planProgress.endPhase('done')
+third = planProgress.beginPhase('Третий этап', total=2)
+ck.check('a phase that starts closes the previous stage of the plan',
+         planTask['plan'][1]['state'] == 'done' and
+         third.get('planIndex') == 2 and
+         planTask['plan'][2]['state'] == 'running' and
+         status.taskPercent(planTask) == 50,
+         (status.taskPercent(planTask), planTask['plan']))
+ck.check('rebalance keeps the total share of the waiting stages (17.14)',
+         planProgress.rebalance({'Чужой этап': 1}) is False and
+         abs(planTask['plan'][2]['weight'] - 50.0) < 0.001,
+         planTask['plan'])
+planProgress.endPhase('done')
+planTask['state'] = 'done'
+ck.check('the planned task ends at 100%', status.taskPercent(planTask) == 100,
+         status.taskPercent(planTask))
+smoothTask = {'name': 'smooth', 'started': 77, 'state': 'running',
+              'phases': [{'name': 'a', 'state': 'done', 'total': 1,
+                          'current': 1, 'planIndex': 0}],
+              'plan': [{'name': 'a', 'weight': 1, 'state': 'done'},
+                       {'name': 'b', 'weight': 9, 'state': 'waiting'}]}
+firstPct = status.taskPercentSmooth(smoothTask)
+smoothTask['plan'][1]['weight'] = 900
+secondPct = status.taskPercentSmooth(smoothTask)
+ck.check('the common per cent of a task never steps back (17.14)',
+         firstPct == 10 and secondPct == 10,
+         (firstPct, secondPct))
+smoothTask['state'] = 'done'
+ck.check('the smooth per cent reaches 100 only when the task is done',
+         status.taskPercentSmooth(smoothTask) == 100,
+         status.taskPercentSmooth(smoothTask))
+
 ck.section('17.12: the actualization is a list of phases too')
 actTask = {'name': 'actualize', 'title': 'Актуализация',
            'state': 'running', 'started': 1, 'finished': None,
@@ -850,6 +916,15 @@ ck.check('the actualization reports its phases one by one',
          'Сканирование альбомов' in actNames and
          'Проверка сирот' in actNames and
          'Сборка дерева и карты ссылок' in actNames,
+         actNames)
+ck.check('the sizes of the blobs and the statistics are phases of '
+         'their own (17.13)',
+         'Размеры фото-блобов' in actNames and
+         'Размеры видео-блобов' in actNames and
+         'Статистика хранилища' in actNames and
+         all(row.get('total') for row in actTask['phases']
+             if row.get('name') in ('Статистика хранилища',
+                                    'Сборка дерева и карты ссылок')),
          actNames)
 ck.check('every phase of the actualization is over with its own bar',
          all(row.get('state') == 'done' for row in actTask['phases']) and
@@ -2642,6 +2717,111 @@ ck.check('without configs/ the error tells to copy def_configs/',
          'def_configs/' in missingConfErr and
          'configs/' in missingConfErr and
          'no configuration file' in missingConfErr, missingConfErr)
+
+# ===== 17.15: the report of a finished task =====
+
+ck.section('17.15: a finished task keeps its report for its window')
+finishedBackup = pa.status.task
+pa.status.task = {'name': 'sync', 'title': 'Синхронизация', 'state': 'done',
+                  'started': 1000, 'finished': 1090,
+                  'message': 'Синхронизация завершена',
+                  'current': 0, 'total': None, 'warnings': [],
+                  'error': None, 'result': {'copied': 2}, 'cancelling':
+                  False, 'userId': None,
+                  'phases': [{'name': 'Отправка на сервер', 'level': 0,
+                              'state': 'done', 'current': 2, 'total': 2,
+                              'bytes': 100, 'bytesTotal': 100,
+                              'text': 'Передано файлов 2'}]}
+report = pa.status.finishedTask(pa.user('admin'))
+ck.check('a finished task is given to the administrator as a report '
+         '(17.15)',
+         isinstance(report, dict) and
+         report.get('title') == 'Синхронизация' and
+         report.get('state') == 'done' and
+         report.get('percent') == 100 and
+         len(report.get('phases') or []) == 1 and
+         report['phases'][0].get('text') == 'Передано файлов 2',
+         report)
+ck.check('the report is a copy: the live task is not changed (17.15)',
+         report['phases'][0] is not pa.status.task['phases'][0])
+stateAdmin = pa.status.taskState(pa.user('admin'))
+ck.check('the poll of the state answers with the report of the last '
+         'task (17.15)',
+         stateAdmin.get('maintenance') is False and
+         isinstance(stateAdmin.get('last'), dict) and
+         stateAdmin['last'].get('state') == 'done',
+         stateAdmin)
+jobBackup = pa.status.job
+jobTaskBackup = pa.status.jobTask
+
+
+class RunningJob():
+    # a stand-in of a task that this process is still running
+    def state(s):
+        return 'running'
+
+
+pa.status.task['state'] = 'running'
+pa.status.job = RunningJob()
+pa.status.jobTask = pa.status.task
+runningState = pa.status.taskState(pa.user('admin'))
+ck.check('a task that still runs is not a report (17.15)',
+         pa.status.finishedTask(pa.user('admin')) is None and
+         runningState.get('last') is None and
+         runningState.get('maintenance') is True,
+         (pa.status.finishedTask(pa.user('admin')), runningState))
+pa.status.job = jobBackup
+pa.status.jobTask = jobTaskBackup
+pa.status.task = finishedBackup
+
+# ===== 17.16/17.17: the heaviest videos path and "Recently added" =====
+
+ck.section('17.17: the recently added folders')
+recentAlbum = albums.createAlbum('', 'Свежая папка', createdBy=1)
+recentUpload = albums.uploadPhoto(recentAlbum.path(), 'fresh.png',
+                                  PNG + b'fresh', 'image/png', createdBy=1)
+recentRows = albums.recentFolders()
+recentTop = {}
+for row in recentRows:
+    if row.get('path') == recentAlbum.path():
+        recentTop = row
+ck.check('the newest folder is in the section (17.17)',
+         bool(recentTop) and
+         all((recentRows[i].get('added') or 0) >=
+             (recentRows[i + 1].get('added') or 0)
+             for i in range(len(recentRows) - 1)) and
+         recentTop.get('path') == recentAlbum.path() and
+         recentTop.get('name') == 'Свежая папка' and
+         recentTop.get('photoCount') == recentAlbum.photoCount()
+         if hasattr(recentAlbum, 'photoCount') else
+         recentTop.get('filesTotal') == 1,
+         recentTop)
+ck.check('a row of "Recently added" carries the clickable path (17.17)',
+         isinstance(recentTop.get('breadcrumbs'), list) and
+         recentTop['breadcrumbs'][-1].get('path') == recentAlbum.path() and
+         recentTop['breadcrumbs'][-1].get('name') == 'Свежая папка',
+         recentTop.get('breadcrumbs'))
+ck.check('a row of "Recently added" tells who added the files and when '
+         '(17.17)',
+         recentTop.get('added') and
+         recentTop.get('createdByLogin') == 'admin' and
+         recentTop.get('files')[0].get('name') == 'fresh.png' and
+         recentTop['files'][0].get('createdByLogin') == 'admin' and
+         recentTop['files'][0].get('thumb') ==
+         '/api/media/%s?size=thumb' % recentUpload.get('hash'),
+         recentTop.get('files'))
+smallPage = albums.recentFolders(limit=1, filesLimit=1)
+ck.check('the limits of the section work (17.17)',
+         len(smallPage) == 1 and len(smallPage[0]['files']) == 1 and
+         smallPage[0]['more'] == max(smallPage[0]['filesTotal'] - 1, 0),
+         smallPage)
+ck.check('the status page gives the video folders as breadcrumbs (17.16)',
+         all(isinstance(item, dict) and
+             isinstance(item.get('breadcrumbs'), list)
+             for row in albums.overview.videosTop(5)
+             for item in (row.get('folders') or [])),
+         [row.get('folders') for row in albums.overview.videosTop(5)])
+recentAlbum.delete()
 
 # ===== final: summary after all operations =====
 

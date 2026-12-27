@@ -71,6 +71,108 @@ class StatusProgress():
                 return row
         return None
 
+    def plan(s, rows):
+        """Declares the stages of the whole task and their shares (17.14).
+
+        The overall per cent of a task must go from 0 to 100 once: the
+        shares of the stages are announced before the work starts, so a
+        stage that turns out to be big does not push the bar back. The
+        plan is declared once: a nested task (the actualization inside a
+        synchronization) and a repeated call are ignored.
+
+        Args:
+            rows (list): the stages as (name, weight) pairs or dicts
+                {'name': str, 'weight': number}; the weight is the share
+                of the stage in the bar (any number, they are relative).
+        Returns:
+            list or None: the live plan rows (name, weight, state), None
+                when the plan was already declared.
+        """
+        if s._level > 0:
+            return None
+        with s.status.lock:
+            plan = s.task.get('plan')
+            if isinstance(plan, list) and plan:
+                return None
+            plan = []
+            for row in rows or []:
+                if isinstance(row, dict):
+                    name = row.get('name')
+                    weight = row.get('weight', 1)
+                else:
+                    name = row[0]
+                    weight = row[1] if len(row) > 1 else 1
+                try:
+                    weight = float(weight)
+                except (TypeError, ValueError):
+                    weight = 1.0
+                plan.append({'name': str(name),
+                             'weight': max(weight, 0.0),
+                             'state': 'waiting'})
+            if not plan:
+                return None
+            s.task['plan'] = plan
+            s.status._writeStateThrottle()
+        s.status.stateChanged()
+        return plan
+
+
+    def rebalance(s, weights):
+        """Redistributes the shares of the stages that have not started.
+
+        The synchronization does not know how many bytes it has to move
+        before it compares the files: once it does, the two transfer
+        stages take the share they both had, split by the real sizes.
+        The sum of the waiting shares stays the same, so the overall
+        bar never steps back (17.14).
+
+        Args:
+            weights (dict): the name of a stage -> its new weight.
+        Returns:
+            bool: True when the plan has changed.
+        """
+        with s.status.lock:
+            plan = s.task.get('plan')
+            if not isinstance(plan, list) or not plan:
+                return False
+            named = []
+            for row in plan:
+                if row.get('state') != 'waiting':
+                    continue
+                if row.get('name') in weights:
+                    named.append(row)
+            total = 0.0
+            for row in named:
+                try:
+                    total += max(float(weights[row['name']]), 0.0)
+                except (TypeError, ValueError):
+                    pass
+            if not named or total <= 0:
+                return False
+            shared = sum(float(row.get('weight') or 0) for row in named)
+            if shared <= 0:
+                shared = float(len(named))
+            for row in named:
+                try:
+                    value = max(float(weights[row['name']]), 0.0)
+                except (TypeError, ValueError):
+                    value = 0.0
+                row['weight'] = shared * value / total
+            s.status._writeStateThrottle()
+        s.status.stateChanged()
+        return True
+
+
+    def planRows(s):
+        """The plan of the task (17.14).
+
+        Returns:
+            list: the stages: name, weight, state (waiting/running/done).
+        """
+        plan = s.task.get('plan')
+        return plan if isinstance(plan, list) else []
+
+
     def beginPhase(s, name, total=None, bytesTotal=None, text='',
                    fromPath='', toPath='', level=None):
         """Starts a new phase of the task (17.12).
@@ -102,10 +204,15 @@ class StatusProgress():
             level = s._level
         with s.status.lock:
             rows = s.phases()
+            plan = s.task.get('plan') or []
             for row in rows:
                 if row.get('state') == 'running':
                     row['state'] = 'done'
                     row['finished'] = now()
+                    # 17.14: the stage of the plan is over too
+                    index = row.get('planIndex')
+                    if index is not None and 0 <= int(index) < len(plan):
+                        plan[int(index)]['state'] = 'done'
             phase = {'name': str(name), 'level': int(level),
                      'state': 'running', 'started': now(), 'finished': None,
                      'current': 0, 'total': (int(total)
@@ -116,6 +223,16 @@ class StatusProgress():
                      'text': str(text or ''), 'file': '',
                      'percent': None,
                      'from': str(fromPath or ''), 'to': str(toPath or '')}
+            # 17.14: a top level phase takes its stage of the plan
+            phase['planIndex'] = None
+            if int(level) == 0:
+                for index, row in enumerate(s.task.get('plan') or []):
+                    if row.get('state') != 'waiting':
+                        continue
+                    if row.get('name') == phase['name']:
+                        phase['planIndex'] = index
+                        row['state'] = 'running'
+                        break
             rows.append(phase)
             s.task['message'] = str(name)
             s._level = int(level) + 1
@@ -142,6 +259,11 @@ class StatusProgress():
                 phase['finished'] = now()
                 if text is not None:
                     phase['text'] = str(text)
+                # 17.14: the stage of the plan is over
+                index = phase.get('planIndex')
+                plan = s.task.get('plan') or []
+                if index is not None and 0 <= int(index) < len(plan):
+                    plan[int(index)]['state'] = 'done' 
             s._level = max(s._level - 1, 0)
             s._started[s._level] = now()
             s.status._writeStateThrottle()

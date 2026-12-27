@@ -768,7 +768,7 @@ ck.check('a running phase never reads 100% in the window',
          "if (state == 'done')" in taskJs and
          'return 100' in taskJs and
          'Math.min(99,' in taskJs and
-         "percent >= 100 && task['state'] == 'running'" in taskJs and
+         "else if (!finished && percent >= 100)" in taskJs and
          'percent = 99' in taskJs)
 ck.check('the common bar tells the time passed, the time left and the '
          'bytes',
@@ -787,6 +787,29 @@ ck.check('the client lock window tells when the site opens itself',
          'Сайт откроется сам' in taskJs and
          'Страница откроется сама' in taskJs and
          "task['remaining']" in taskJs)
+ck.check('the report of a finished task stays in its window (17.15)',
+         'task_window_close' in taskTpl and
+         '.task_window_close {' in cssJs and
+         'Закрыть' in taskTpl and
+         'function taskKey' in taskJs and
+         'finishedKey' in taskJs and
+         'updateWindow(last, false, true)' in taskJs and
+         'function elapsedSeconds' in taskJs and
+         'длительность: ' in taskJs and
+         'Работа закончена' in taskJs and
+         "data['last']" in taskJs and
+         'stop.style.display = (!finished' in taskJs)
+ck.check('the window also tells the duration of the finished work '
+         '(17.15)',
+         "task['finished']" in taskJs and
+         'clockText(elapsedSeconds(task))' in taskJs)
+ck.check('an answer fetched before the login is not applied (17.9)',
+         'ui.authSeq' in taskJs and
+         'seq != ui.authSeq' in taskJs and
+         'this.authSeq = 0' in uiJs and
+         'this.ui.authSeq += 1' in
+         open(os.path.join(JS, 'ModLogin.js'), encoding='utf-8').read() and
+         'console.error' in taskJs)
 ck.check('an upload stays below 100% until the server stores the file '
          '(17.12)',
          'stillUploading()' in uploadJs and
@@ -795,5 +818,67 @@ ck.check('an upload stays below 100% until the server stores the file '
          'if (this.stillUploading() && percent >= 100)' in uploadJs and
          'percent = 99' in uploadJs and
          "Math.min(99," in uploadJs)
+
+# ===== 17.16/17.17: the video path and the "Recently added" page =====
+
+ck.section('17.16/17.17: the video path and the "Recently added" page')
+recentJs = open(os.path.join(JS, 'ModRecent.js'), encoding='utf-8').read()
+recentTpl = open(os.path.join(TPL, 'mod_recent.html'),
+                 encoding='utf-8').read()
+recentRowTpl = open(os.path.join(TPL, 'w_recent_folder.html'),
+                    encoding='utf-8').read()
+recentFileTpl = open(os.path.join(TPL, 'w_recent_file.html'),
+                     encoding='utf-8').read()
+bodyTpl = open(os.path.join(TPL, 'body.html'), encoding='utf-8').read()
+ck.check('the "Recently added" page is a section of its own (17.17)',
+         "export class ModRecent" in recentJs and
+         "super(ui, 'recent', 'Недавно добавленные')" in recentJs and
+         'new ModRecent(this)' in uiJs and
+         "import { ModRecent } from './ModRecent.js'" in uiJs and
+         'href="#recent"' in bodyTpl and
+         'Недавно добавленные' in bodyTpl and
+         "'/api/recent'" in recentJs and
+         'mod_recent.html' in recentJs)
+ck.check('every row of the section has the toggle, the path and the '
+         'files (17.17)',
+         'recent_toggle' in recentRowTpl and
+         'recentToggle' in recentRowTpl and
+         '{breadcrumbs_html}' in recentRowTpl and
+         '{files_html}' in recentRowTpl and
+         '{meta}' in recentRowTpl and
+         'recentToggle' in recentJs and
+         'querySelectorAll(\'.recent_row\')' in recentJs and
+         'href="#recent"' in bodyTpl)
+ck.check('a file of the section opens in the usual viewer (17.17)',
+         'mklink(\'folder\', args)' in recentJs and
+         "args['photo'] = hash" in recentJs and
+         "args['video'] = hash" in recentJs and
+         '{link}' in recentFileTpl and
+         'recent_file_play' in recentFileTpl and
+         '.recent_file_img {' in cssJs and
+         '.recent_row {' in cssJs)
+ck.check('the row of the section tells who added the files and when '
+         '(17.17)',
+         "row['added']" in recentJs and
+         "row['createdByLogin']" in recentJs and
+         "file['createdByLogin']" in recentJs and
+         'добавлено ' in recentJs)
+ck.check('the path of a video in the status page is a chain of links '
+         '(17.16)',
+         'videoFolderPathHtml' in statusJs and
+         "item['breadcrumbs']" in statusJs and
+         "tplRender('w_breadcrumbs.html', 'crumb_link'" in statusJs and
+         'crumb_sep' in statusJs)
+ck.check('the delete button of a heaviest video is a bin (17.16)',
+         'Удалить видео</a>' not in
+         open(os.path.join(TPL, 'w_status_video_row.html'),
+              encoding='utf-8').read() and
+         'videos_top_del' in
+         open(os.path.join(TPL, 'w_status_video_row.html'),
+              encoding='utf-8').read() and
+         '<svg' in
+         open(os.path.join(TPL, 'w_status_video_row.html'),
+              encoding='utf-8').read() and
+         '.videos_top_del {' in cssJs)
 
 ck.finish('client checks')

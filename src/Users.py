@@ -64,23 +64,27 @@ class Users():
 
     def save(s):
         """Saves the object.
+
+        (18.1) The file is written under the collection lock and
+        atomically (a temporary file of its own name plus a rename):
+        several devices log in at the same time, and a shared temporary
+        file would lose or break the sessions of each other.
         """
-        data = {'users': []}
-        for user in s.list:
-            data['users'].append({'id': user.id(),
-                                  'name': user.name(),
-                                  'login': user.login(),
-                                  'password': user.encPassword(),
-                                  'is_enabled': 1 if user.isEnabled() else 0,
-                                  'authCodes': user.sessions(),
-                                  'authCode': user.authCode(),
-                                  'authCodeExpired':
-                                      user.authCodeExpiredTime(),
-                                  'options': user.options()})
-        content = json.dumps(data, indent=4, ensure_ascii=False)
-        tmpName = "%s.tmp" % s.fileName
-        filePutContent(tmpName, content)
-        os.replace(tmpName, s.fileName)
+        with s.lock:
+            data = {'users': []}
+            for user in s.list:
+                data['users'].append({'id': user.id(),
+                                      'name': user.name(),
+                                      'login': user.login(),
+                                      'password': user.encPassword(),
+                                      'is_enabled': 1 if user.isEnabled() else 0,
+                                      'authCodes': user.sessions(),
+                                      'authCode': user.authCode(),
+                                      'authCodeExpired':
+                                          user.authCodeExpiredTime(),
+                                      'options': user.options()})
+            content = json.dumps(data, indent=4, ensure_ascii=False)
+            filePutAtomic(s.fileName, content)
 
 
     def ensureAdmin(s):
@@ -209,15 +213,33 @@ class Users():
     def userByLoginRc(s, login):
         """Returns the user by login rc.
 
+        The login is compared after the trim and without the case: a
+        phone keyboard writes "Subway" or adds a trailing space, and
+        that must be the same user (18.1).
+
         Args:
             login (str): the login of the user
         Returns:
             UsersUser or None: the user by login rc
         """
+        wanted = s.loginKey(login)
+        if not wanted:
+            return None
         for user in s.list:
-            if user.login() == login:
+            if s.loginKey(user.login()) == wanted:
                 return user
         return None
+
+
+    def loginKey(s, login):
+        """The key of a login for the comparison (18.1).
+
+        Args:
+            login (str): the login as it was typed or stored
+        Returns:
+            str: the trimmed login in the lower case, '' for an empty one
+        """
+        return str(login or '').strip().lower()
 
 
     def userById(s, id):

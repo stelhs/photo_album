@@ -139,6 +139,13 @@ ck.check('anonymous API request is 401', st == 401 and
          out.get('errCode') == 'authErr', (st, out))
 st, out = anon.json('GET', '/api/status')
 ck.check('anonymous status is 401', st == 401, (st, out))
+# 17.17: the "Recently added" section needs a session too
+st, out = anon.json('GET', '/api/recent')
+ck.check('anonymous "recently added" is 401 (17.17)',
+         st == 401 and out.get('errCode') == 'authErr', (st, out))
+st, out = admin.json('GET', '/api/recent')
+ck.check('the "recently added" page answers with a list (17.17)',
+         st == 200 and isinstance(out.get('folders'), list), (st, out))
 st, out = anon.json('GET', '/api/task')
 ck.check('task state is open without auth',
          st == 200 and out.get('maintenance') is False, (st, out))
@@ -174,7 +181,119 @@ ck.check('logged out session is 401', st == 401 and
 st, out = admin.login('admin', 'admin')
 ck.check('admin login again', st == 200, (st, out))
 
+# ===== 18.1: one user on many devices at once =====
+
+ck.section('18.1: the same user works from many devices at once')
+phone = Client(PORT)
+laptop = Client(PORT)
+st1, out1 = phone.login('admin', 'admin')
+st2, out2 = laptop.login('admin', 'admin')
+ck.check('a second device of the same user logs in',
+         st1 == 200 and st2 == 200 and
+         phone.cookie and laptop.cookie and
+         phone.cookie != laptop.cookie,
+         (st1, st2, phone.cookie, laptop.cookie))
+ck.check('both devices work at the same time',
+         phone.json('GET', '/api/user')[0] == 200 and
+         laptop.json('GET', '/api/user')[0] == 200 and
+         phone.json('GET', '/api/status')[0] == 200 and
+         laptop.json('GET', '/api/status')[0] == 200)
+ck.check('the sessions of both devices are kept by the server',
+         len([u for u in pa.users.list if u.login() == 'admin'][0]
+             .sessions()) >= 3,
+         len([u for u in pa.users.list if u.login() == 'admin'][0]
+             .sessions()))
+st, out = phone.json('GET', '/api/logout')
+ck.check('a logout on one device keeps the other one logged in',
+         st == 200 and phone.json('GET', '/api/user')[0] == 401 and
+         laptop.json('GET', '/api/user')[0] == 200)
+upper = Client(PORT)
+st, out = upper.login('Admin', 'admin')
+ck.check('the login is the same in any case and with spaces (18.1)',
+         st == 200 and out.get('userInfo', {}).get('login') == 'admin',
+         (st, out))
+st, out = Client(PORT).login('admin ', 'admin')
+ck.check('a trailing space in the login is not a mistake (18.1)',
+         st == 200 and out.get('userInfo', {}).get('login') == 'admin',
+         (st, out))
+badPhone = Client(PORT)
+badPhone.login('admin', 'wrong-1')
+badDevice = ''
+for i in range(6):
+    st, hdrs, data = badPhone.req('POST', '/api/login',
+                                 {'login': 'admin', 'password': 'wrong-%d' % i},
+                                 csrf=False)
+    out = json.loads(data.decode('utf-8'))
+    if 'ph' in out.get('reason', '') or 'попыток' in out.get('reason', ''):
+        break
+ck.check('five failures on one device are answered in Russian (18.1)',
+         out.get('status') == 'error' and 'попыток' in out.get('reason', ''),
+         out)
+fresh = Client(PORT)
+st, out = fresh.login('admin', 'admin')
+ck.check('a failed device does not block another device of the same user',
+         st == 200 and out.get('userInfo', {}).get('login') == 'admin' and
+         fresh.json('GET', '/api/user')[0] == 200, (st, out))
+# 18.1: six devices log in at the very same moment: users.json is
+# written atomically under the lock, so no session is lost and nobody
+# gets an error
+import threading
+burst = [Client(PORT) for _ in range(6)]
+burstResult = {}
+
+
+def burstLogin(index, client):
+    try:
+        st, out = client.login('admin', 'admin')
+        burstResult[index] = (st, out.get('userInfo', {}).get('login'))
+    except Exception as e:
+        burstResult[index] = (0, str(e))
+
+
+burstJobs = [threading.Thread(target=burstLogin, args=(i, c))
+             for i, c in enumerate(burst)]
+for job in burstJobs:
+    job.start()
+for job in burstJobs:
+    job.join()
+ck.check('six devices log in at the same moment (18.1)',
+         len(burstResult) == 6 and
+         all(row == (200, 'admin') for row in burstResult.values()),
+         burstResult)
+ck.check('every one of them works at once (18.1)',
+         all(c.json('GET', '/api/user')[0] == 200 for c in burst),
+         [c.json('GET', '/api/user')[0] for c in burst])
+onDisk = json.loads(open(os.path.join(STORAGE, 'users.json'),
+                         encoding='utf-8').read())
+adminRow = [u for u in onDisk['users'] if u['login'] == 'admin'][0]
+ck.check('users.json keeps the sessions of all the devices (18.1)',
+         len(adminRow.get('authCodes') or []) >= 8 and
+         all(c.cookieStore().get('authCode') in
+             [row.get('code') for row in adminRow['authCodes']]
+             for c in burst),
+         len(adminRow.get('authCodes') or []))
+
 # ===== users and roles =====
+
+# 17.17: a folder that just got files is the first row of the section
+st, out = admin.json('POST', '/api/folder', {'name': 'Свежая',
+                                             'parentPath': ''})
+freshPath = (out.get('path') or '') if st == 200 else ''
+st, hdrs, data = admin.req('POST', urlUpload(freshPath, 'brand-new.png'),
+                           PNG + b'brand-new',
+                           headers={'Content-Type': 'image/png'})
+st, out = admin.json('GET', '/api/recent?limit=1&files=1')
+recentRows = out.get('folders') or []
+recentRow = recentRows[0] if recentRows else {}
+ck.check('the "recently added" page shows the fresh folder with its file '
+         '(17.17)',
+         st == 200 and recentRow.get('path') == freshPath and
+         len(recentRow.get('files') or []) == 1 and
+         recentRow['files'][0].get('name') == 'brand-new.png' and
+         recentRow['files'][0].get('createdByLogin') == 'admin' and
+         isinstance(recentRow.get('breadcrumbs'), list) and
+         recentRow.get('added') is not None,
+         (st, out))
 
 ck.section('users and roles')
 st, out = admin.json('GET', '/api/users')

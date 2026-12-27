@@ -27,6 +27,9 @@ let ui = null
 let loopOn = false
 let inflight = null
 let wasMaintenance = false
+let wasMine = false
+// 17.15: the key of a finished task whose report is on the screen
+let finishedKey = null
 let lastState = {}
 let retryIndex = 0
 
@@ -56,11 +59,14 @@ export async function taskStateNow() {
     if (!ui)
         return lastState
     let data = null
+    const seq = ui.authSeq || 0
     try {
         data = await ui.requestGet('/api/task')
     } catch (err) {
         return lastState
     }
+    if (seq != (ui.authSeq || 0))
+        return lastState
     apply(data || {})
     return lastState
 }
@@ -89,6 +95,7 @@ async function runLoop() {
         if (!loopOn)
             break
         let data = null
+        const seq = ui.authSeq || 0
         try {
             data = await ui.requestGet('/api/task',
                                        {'wait': WAIT_SECONDS})
@@ -104,7 +111,17 @@ async function runLoop() {
             await sleep(delay)
             continue
         }
-        apply(data)
+        // 17.9: the answer of a request made before the login belongs
+        // to nobody (user=None): it must not paint the maintenance
+        // screen over the window of the administrator who has just
+        // logged in
+        if (seq != ui.authSeq)
+            continue
+        try {
+            apply(data)
+        } catch (err) {
+            console.error('task window: ' + err)
+        }
         if (!document.hidden)
             continue
         await sleep(LOOP_MS)
@@ -197,17 +214,31 @@ async function pollOnce() {
 }
 
 
+// 17.15: the identity of a task row (its name and the moment it started)
+function taskKey(task) {
+    if (!task)
+        return ''
+    return String(task['name'] || '') + '|' + String(task['started'] || '')
+}
+
+
 function apply(data) {
     const maintenance = !!data['maintenance']
     const task = data['task'] || null
     const mine = !!data['mine']
+    // 17.15: the task that has just ended: its report stays on the
+    // screen until the user closes the window by hand
+    const last = data['last'] || null
     lastState = {'maintenance': maintenance, 'mine': mine,
                  'title': (task && task['title']) || ''}
     const ended = wasMaintenance && !maintenance
+    const endedMine = ended && (wasMine || !!$$('task_window'))
     wasMaintenance = maintenance
+    wasMine = maintenance && mine
     if (maintenance && mine) {
+        finishedKey = null
         removeElement('maintenance_screen')
-        updateWindow(task, !!data['canStop'])
+        updateWindow(task, !!data['canStop'], false)
         return
     }
     if (maintenance) {
@@ -216,6 +247,19 @@ function apply(data) {
             showMaintenance(task)
         return
     }
+    if (endedMine && last) {
+        finishedKey = taskKey(last)
+        updateWindow(last, false, true)
+        removeElement('maintenance_screen')
+        if (ui && ui.render)
+            ui.render()
+        return
+    }
+    if (finishedKey !== null && last && taskKey(last) === finishedKey) {
+        updateWindow(last, false, true)
+        return
+    }
+    finishedKey = null
     removeElement('task_window')
     removeElement('maintenance_screen')
     if (ended && ui && ui.render)
@@ -256,6 +300,15 @@ function buildWindow() {
         stop.addEventListener('click', (e) => {
             e.preventDefault()
             stopTask()
+        })
+    }
+    // 17.15: the "Close" button of the report of a finished task
+    const close = el.querySelector('#task_window_close')
+    if (close) {
+        close.addEventListener('click', (e) => {
+            e.preventDefault()
+            finishedKey = null
+            removeElement('task_window')
         })
     }
     return el
@@ -408,9 +461,18 @@ function updatePhases(el, phases) {
 
 // The common numbers of the whole task: per cent, time passed and
 // left, bytes of all the phases
-function overallText(task, percent) {
+function elapsedSeconds(task) {
     const started = Number(task['started'] || 0)
-    const elapsed = started ? Math.max(Date.now() / 1000 - started, 0) : 0
+    if (!started)
+        return 0
+    const finished = Number(task['finished'] || 0)
+    const end = finished ? finished : Date.now() / 1000
+    return Math.max(end - started, 0)
+}
+
+
+function overallText(task, percent) {
+    const elapsed = elapsedSeconds(task)
     const parts = [percent + '%']
     const phases = task['phases'] || []
     let bytes = 0
@@ -436,7 +498,7 @@ function overallText(task, percent) {
 }
 
 
-function updateWindow(task, canStop) {
+function updateWindow(task, canStop, finished=false) {
     let el = $$('task_window')
     if (!el)
         el = buildWindow()
@@ -444,9 +506,12 @@ function updateWindow(task, canStop) {
         return
     setText(el, '#task_window_title',
             task['title'] || task['name'] || 'Операция')
-    setText(el, '#task_window_state',
-            'Состояние: ' + stateText(task['state']) + ' \u00b7 начало: ' +
-            fmtDate(task['started']))
+    let stateLine = 'Состояние: ' + stateText(task['state']) +
+        ' \u00b7 начало: ' + fmtDate(task['started'])
+    if (finished)
+        stateLine += ' \u00b7 длительность: ' +
+                     clockText(elapsedSeconds(task))
+    setText(el, '#task_window_state', stateLine)
     let percent = null
     if (task['percent'] !== undefined && task['percent'] !== null &&
             task['percent'] !== '')
@@ -457,9 +522,10 @@ function updateWindow(task, canStop) {
         percent = total > 0 ?
             Math.min(100, Math.floor(current / total * 100)) : 0
     }
+    // 17.12: a task that still runs never reads 100%
     if (task['state'] == 'done')
         percent = 100
-    else if (percent >= 100 && task['state'] == 'running')
+    else if (!finished && percent >= 100)
         percent = 99
     const bar = el.querySelector('#task_window_bar')
     if (bar)
@@ -477,6 +543,12 @@ function updateWindow(task, canStop) {
             break
         }
     }
+    // 17.15: a finished task has no running phase - the line of the
+    // message must not repeat the name of the last one either
+    if (!runningText && phases.length) {
+        const lastPhase = phases[phases.length - 1]
+        runningText = lastPhase['name'] || ''
+    }
     const message = String(task['message'] || '')
     setText(el, '#task_window_message',
             message && message != runningText ? message : '')
@@ -489,12 +561,22 @@ function updateWindow(task, canStop) {
     else if (task['client'] && task['remaining'])
         note = sprintf('Сайт откроется сам: не позднее чем через %d с',
                        Math.max(0, Number(task['remaining'] || 0)))
+    else if (finished)
+        note = (task['state'] == 'done') ?
+            'Работа закончена — окно можно закрыть' : ''
     setText(el, '#task_window_note', note)
     const stop = el.querySelector('#task_window_stop')
     if (stop) {
-        stop.style.display = (canStop && !task['cancelling']) ? '' : 'none'
+        stop.style.display = (!finished && canStop && !task['cancelling']) ?
+            '' : 'none'
         stop.textContent = 'Остановить'
     }
+    // 17.15: the "Close" button of the report
+    const close = el.querySelector('#task_window_close')
+    if (close)
+        close.style.display = finished ? '' : 'none'
+    if (finished && task['error'])
+        setText(el, '#task_window_message', String(task['error']))
 }
 
 

@@ -81,6 +81,9 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("GET", "/api/audit", s.auditList)
 
         s.httpServer.setReqHandler("GET", "/api/folders", s.albumsList)
+        # 17.17: the "Recently added" section: the last folders and their
+        # newest files
+        s.httpServer.setReqHandler("GET", "/api/recent", s.recent)
         s.httpServer.setReqHandler("GET", "/api/folder", s.folder)
         s.httpServer.setReqHandler("POST", "/api/folder", s.folderCreate)
         s.httpServer.setReqHandler("POST", "/api/folder/update", s.folderUpdate)
@@ -802,20 +805,29 @@ class UiHttpHandlers():
             raise HttpHandlerError("field %s is absent" % e)
         except (ValueError, TypeError) as e:
             raise HttpHandlerError("login data is incorrect: %s" % e)
-        key = "%s|%s" % (str(login), s.remoteIp(conn))
-        blocked = s.loginBlockLeft(key)
+        # 18.1: the failures are counted per device (a cookie of the
+        # login page), not per IP: a phone that mistyped the password
+        # five times must not lock the same user out on the computer of
+        # the same home network. The IP itself is blocked only after
+        # LOGIN_IP_FAILS failures (a brute force without cookies).
+        loginKey = s.users.loginKey(login)
+        ipKey = s.loginIpKey(conn)
+        deviceKey = "%s|%s" % (loginKey, s.loginDeviceKey(conn))
+        ipLeft = s.loginBlockLeft(ipKey)
+        blocked = max(s.loginBlockLeft(deviceKey), ipLeft)
         if blocked:
-            s.securityEvent('loginBlocked', key)
+            s.securityEvent('loginBlocked', deviceKey)
             raise HttpHandlerError(
-                "too many login attempts, try again in %d s" % (
+                "слишком много попыток входа, подождите %d с" % (
                     int(blocked)), "authErr")
         found = s.users.userByLoginRc(login)
         if (found is None or not found.isEnabled() or
                 found.encPassword() != s.users.sha256(password)):
             s.audit(found, 'loginFail', target=str(login),
                     details={'login': str(login)}, login=str(login))
-            fails = s.loginFail(key)
-            s.securityEvent('loginFail', key)
+            fails = s.loginFail(deviceKey)
+            s.loginFail(ipKey, s.LOGIN_IP_FAILS, s.LOGIN_IP_BLOCK)
+            s.securityEvent('loginFail', deviceKey)
             # 21.6.2: the answer is delayed, the delay grows with the
             # number of failures
             time.sleep(min(0.5 * fails, 2.0))
@@ -824,12 +836,66 @@ class UiHttpHandlers():
             raise HttpHandlerError("Login or password is not correct",
                                    "userCredentialsErr")
         user = found
-        s.loginFails.pop(key, None)
+        # 18.1: a successful login clears the failures of the device and
+        # of the IP: it is the same user, just the right password
+        s.loginFails.pop(deviceKey, None)
+        s.loginFails.pop(ipKey, None)
         authCode = s.users.randomAuthCode()
         user.setAuthCode(authCode)
         conn.setCookie("authCode", authCode)
         s.audit(user, 'login', target=user.login())
         return {'userInfo': user.publicInfo()}
+
+
+    # 18.1: the blocking thresholds: 5 failures of one device lock that
+    # device for 5 minutes; 30 failures from one IP (a script without
+    # cookies) lock the whole IP for 10 minutes
+    LOGIN_FAILS = 5
+    LOGIN_BLOCK = 300
+    LOGIN_IP_FAILS = 30
+    LOGIN_IP_BLOCK = 600
+    DEVICE_COOKIE = 'paDevice'
+
+
+    def loginDeviceKey(s, conn):
+        """The identifier of the device of the login form (18.1).
+
+        A cookie of its own, set by the login page: every device of the
+        same user has its own counter of the failed logins, so the
+        mistakes of one device never block the others. A client without
+        cookies gets the IP as its key.
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the
+                request body, the cookies and the answer
+        Returns:
+            str: the key of the device.
+        """
+        try:
+            device = str(conn.cookie(s.DEVICE_COOKIE) or '').strip()
+        except Exception:
+            device = ''
+        if not device:
+            device = s.users.randomAuthCode()[:24]
+            try:
+                conn.setCookie(s.DEVICE_COOKIE, device)
+            except Exception:
+                device = ''
+        if device:
+            return "%s|%s" % (device, s.remoteIp(conn))
+        return "%s" % s.remoteIp(conn)
+
+
+    def loginIpKey(s, conn):
+        """The key of the failed logins of the whole IP (18.1).
+
+        Args:
+            conn (HttpServer.Connection): the client connection: the
+                request body, the cookies and the answer
+        Returns:
+            str: the key of the IP.
+        """
+        return "ip|%s" % s.remoteIp(conn)
 
 
     def remoteIp(s, conn):
@@ -865,28 +931,35 @@ class UiHttpHandlers():
             return left
         return 0
 
-    def loginFail(s, key):
+    def loginFail(s, key, limit=None, block=None):
         """Logs in: fail.
 
         Args:
-            key (str): the key of the field
+            key (str): the key of the device or of the IP
+            limit (int or None): how many failures block the key, by
+                default LOGIN_FAILS
+            block (int or None): how many seconds the key stays blocked,
+                by default LOGIN_BLOCK
         Returns:
             int: the login fail
         """
-        # 21.3.3: 5 failures from one login/IP - 5 minutes of blocking
+        # 21.3.3, 18.1: 5 failures of one device (or 30 of one IP) give
+        # LOGIN_BLOCK (LOGIN_IP_BLOCK) seconds of blocking
+        limit = int(limit or s.LOGIN_FAILS)
+        block = int(block or s.LOGIN_BLOCK)
         row = s.loginFails.get(key) or {'count': 0, 'last': 0,
                                         'blockedUntil': 0}
         if row.get('last') and now() - row['last'] > 300:
             row['count'] = 0
         row['count'] = (row.get('count') or 0) + 1
         row['last'] = now()
-        if row['count'] >= 5:
-            row['blockedUntil'] = now() + 300
+        if row['count'] >= limit:
+            row['blockedUntil'] = now() + block
             row['count'] = 0
             s.security['loginBlocked'] = (
                 s.security.get('loginBlocked', 0) + 1)
         s.loginFails[key] = row
-        return row['count'] or 5
+        return row['count'] or limit
 
 
     def logout(s, args, conn):
@@ -1164,6 +1237,25 @@ class UiHttpHandlers():
         """
         user, access = s.userAccess(conn)
         return {'folders': s.albums.albumsList(access)}
+
+
+    def recent(s, args, conn):
+        """The last folders that got new files (17.17).
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: {'folders': the rows of the last folders (20 at most),
+                every row with its files (24 newest at most)}
+        """
+        user, access = s.userAccess(conn)
+        limit = args.get('limit') or None
+        filesLimit = args.get('files') or None
+        return {'folders': s.albums.recentFolders(limit, filesLimit, access)}
 
 
     def folder(s, args, conn):

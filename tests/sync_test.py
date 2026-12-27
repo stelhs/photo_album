@@ -130,6 +130,9 @@ class Progress():
         s.bytes = 0
         s.percent = None
         s.file = ''
+        # 17.14: the plan of the stages of the task and their shares
+        s.planRowsData = []
+        s.rebalanced = 0
 
     def reset(s, total=None):
         s.total = total
@@ -154,6 +157,30 @@ class Progress():
 
     def addWarning(s, warning):
         s.warnings.append(str(warning))
+
+    # 17.14: the plan is declared once, as the real object does it
+    def plan(s, rows):
+        if s.planRowsData:
+            return None
+        for row in rows or []:
+            s.planRowsData.append({'name': str(row[0]),
+                                   'weight': float(row[1]),
+                                   'state': 'waiting'})
+        return s.planRowsData
+
+    def rebalance(s, weights):
+        # 17.14: the waiting stages share the weight they had
+        named = [row for row in s.planRowsData
+                 if row['state'] == 'waiting' and row['name'] in weights]
+        total = sum(max(float(weights[row['name']]), 0.0) for row in named)
+        shared = sum(row['weight'] for row in named)
+        if not named or total <= 0:
+            return False
+        for row in named:
+            row['weight'] = shared * max(float(weights[row['name']]),
+                                         0.0) / total
+        s.rebalanced += 1
+        return True
 
     def beginPhase(s, name, total=None, bytesTotal=None, text='',
                    fromPath='', toPath='', level=None):
@@ -426,6 +453,18 @@ ck.check('a transfer phase tells where from and where to and its size',
          pullPhase['from'].endswith(REMOTE) and pullPhase['to'] == LOCAL and
          pullPhase['bytesTotal'] > 0 and pullPhase['total'] >= 1,
          (pushPhase, pullPhase))
+ck.check('the sync declares the plan of its stages with shares (17.14)',
+         len(progress.planRowsData) == len(Sync.PLAN) and
+         [row['name'] for row in progress.planRowsData] ==
+         [row[0] for row in Sync.PLAN] and
+         sum(row['weight'] for row in progress.planRowsData) > 0,
+         progress.planRowsData)
+ck.check('the transfer stages are rebalanced by the real sizes (17.14)',
+         progress.rebalanced >= 1 and
+         pushPhase['name'] == 'Отправка на сервер (клиент -> сервер)' and
+         [row for row in progress.planRowsData
+          if row['name'] == pushPhase['name']][0]['weight'] > 0,
+         progress.planRowsData)
 ck.check('the pulled folder is actualized after the sync',
          'server-album' in pa.albums.albums and
          pa.albums.albums['server-album'].links.get('photo.jpg') ==

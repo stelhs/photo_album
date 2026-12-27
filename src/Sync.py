@@ -17,6 +17,19 @@ from ExternalChanges import ExternalChanges
 
 
 class Sync():
+    # 17.14: the stages of a synchronization and their shares of the
+    # common bar (relative numbers). Every stage always runs (an empty
+    # one with its own text), so the bar goes from 0 to 100 once; the
+    # shares of the two transfers are rebalanced by the real sizes as
+    # soon as the comparison of the files is over
+    PLAN = [('Проверка SSH-соединения', 2),
+            ('Актуализация перед синхронизацией', 8),
+            ('Сравнение файлов: локально и на сервере', 4),
+            ('Отправка на сервер (клиент -> сервер)', 34),
+            ('Получение с сервера (сервер -> клиент)', 34),
+            ('Удаление лишних файлов', 3),
+            ('Уведомление сервера о новых файлах', 1),
+            ('Актуализация после синхронизации', 6)]
     # 13.7, 13.8: storage synchronisation with rsync over SSH.
     # The servers are set in configs/sync.conf, section "sync": a map
     # "name of the server" -> settings (7.2, 13.10):
@@ -993,6 +1006,9 @@ class Sync():
         os.makedirs(local, exist_ok=True)
         if progress:
             progress.reset()
+            # 17.14: the shares of the whole synchronization are known
+            # before the work starts
+            progress.plan(s.PLAN)
             progress.beginPhase("Проверка SSH-соединения",
                                 text=s.sshAddress(conf))
         s.progress = progress
@@ -1055,7 +1071,15 @@ class Sync():
                      (rel not in localFiles or
                       localFiles[rel][0] != remote[rel])]
         pullBytes = sum(remote.get(rel, 0) for rel in pullNames)
+        pushBytes = s.pushBytes(conf, plan['push']) if plan['push'] else 0
         if progress:
+            # 17.14: both transfer stages take the share they had,
+            # split by the real sizes of the data
+            progress.rebalance({
+                'Отправка на сервер (клиент -> сервер)':
+                    max(float(pushBytes), 1.0),
+                'Получение с сервера (сервер -> клиент)':
+                    max(float(pullBytes), 1.0)})
             progress.endPhase(
                 'done', text="Локально файлов %d, на сервере %d · "
                              "к отправке %d, к получению %d, удалено на "
@@ -1065,7 +1089,6 @@ class Sync():
                                  len(plan['gone'])))
         push = {'files': 0, 'bytes': 0, 'deleted': 0}
         if plan['push']:
-            pushBytes = s.pushBytes(conf, plan['push'])
             if progress:
                 progress.beginPhase(
                     "Отправка на сервер (клиент -> сервер)",
@@ -1098,27 +1121,28 @@ class Sync():
         if progress:
             progress.endPhase('done', text="Получено файлов %d (%s)" % (
                 pull.get('files', 0), humanSize(pull.get('bytes', 0))))
-        if plan['gone'] and progress:
+        if progress:
             progress.beginPhase("Удаление лишних файлов",
                                 total=len(plan['gone']),
-                                text="Удалено на сервере, переношу в "
-                                     "корзину .cache/sync_trash: %d" % (
-                                         len(plan['gone'])))
+                                text="Лишних файлов на сервере: %d" % (
+                                    len(plan['gone'])))
         deleted = s.files.deleteLocal(conf, plan['gone'])
-        if plan['gone'] and progress:
+        if progress:
             progress.endPhase('done', text="Удалено локально: %d" % deleted)
         s.writeState(now(), s.files.manifest(conf,
                                              s.excludes(conf, push=False)),
                      server=server)
+        if progress:
+            progress.beginPhase("Уведомление сервера о новых файлах",
+                                text="POST /api/actualize/request"
+                                     if push['files'] else
+                                     "Новых файлов нет")
         if push['files']:
             # 13.9.2: the server is asked to actualize its storage by
             # an explicit request (no timer on the server)
-            if progress:
-                progress.beginPhase("Уведомление сервера о новых файлах",
-                                    text="POST /api/actualize/request")
             s.notifyServer(conf, progress)
-            if progress:
-                progress.endPhase('done')
+        if progress:
+            progress.endPhase('done')
         if progress:
             progress.beginPhase("Актуализация после синхронизации")
         s.albums.actualize(progress)

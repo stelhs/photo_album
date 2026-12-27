@@ -453,26 +453,47 @@ export class ModStatus extends ModuleBase {
         if (!count)
             return 'нет ссылок (сирота)'
         const parts = []
-        for (let item of folders) {
-            let path = ''
-            let title = ''
-            if (typeof item === 'string') {
-                path = item
-                title = item
-            } else {
-                path = item['path'] || ''
-                title = item['displayPath'] || item['name'] || path
-            }
-            const link = path ? mklink('album_tree', {'path': path}) :
-                                mklink('album_tree')
-            parts.push(sprintf('<a href="%s">%s</a>',
-                               escapeHtml(link),
-                               escapeHtml(title || '/')))
-        }
+        for (let item of folders)
+            parts.push(this.videoFolderPathHtml(item))
         let html = parts.join(', ')
         const more = Number(row['foldersMore'] || 0)
         if (more > 0)
             html += sprintf(' и ещё %d', more)
+        return html
+    }
+
+    // 17.16: the path of the folder of a video is a chain of links:
+    // a click on any level (\u00ab\u0418\u043d\u0434\u0430\u0441\u0442\u0440\u0438\u0430\u043b\u00bb,
+    // \u00ab\u0428\u0430\u0431\u0430\u043d\u044b\u00bb, ...) opens that album
+    videoFolderPathHtml(item) {
+        if (typeof item === 'string') {
+            const link = mklink('album_tree', {'path': item})
+            return sprintf('<a href="%s">%s</a>',
+                           escapeHtml(link), escapeHtml(item || '/'))
+        }
+        const crumbs = item['breadcrumbs'] || []
+        if (!crumbs.length) {
+            const path = item['path'] || ''
+            const title = item['displayPath'] || item['name'] || path
+            const link = path ? mklink('album_tree', {'path': path}) :
+                                mklink('album_tree')
+            return sprintf('<a href="%s">%s</a>',
+                           escapeHtml(link), escapeHtml(title || '/'))
+        }
+        let html = ''
+        for (let crumb of crumbs) {
+            const name = String((crumb && crumb['name']) || '').trim()
+            if (!name)
+                continue
+            const link = crumb['path'] ?
+                mklink('album_tree', {'path': crumb['path']}) :
+                mklink('album_tree')
+            if (html)
+                html += this.ui.tplRender('w_breadcrumbs.html', 'crumb_sep')
+            html += this.ui.tplRender('w_breadcrumbs.html', 'crumb_link',
+                                      {'link': escapeHtml(link),
+                                       'title': escapeHtml(name)})
+        }
         return html
     }
 

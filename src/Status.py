@@ -321,7 +321,7 @@ class Status():
             task = dict(task)
             task['phases'] = [dict(row) for row in
                               (task.get('phases') or [])]
-            task['percent'] = s.taskPercent(task)
+            task['percent'] = s.taskPercentSmooth(task)
         result = {'task': task,
                   'lastSync': lastSync,
                   'summary': summary,
@@ -381,7 +381,12 @@ class Status():
         if not isinstance(task, dict):
             return 0
         phases = task.get('phases') or []
-        pct = s.phasesPercent(phases)
+        # 17.14: when the task declared its plan of stages, the per cent
+        # is counted by the shares of the stages (the bar goes from 0 to
+        # 100 once); otherwise by the weights of the phases
+        pct = s.planPercent(task)
+        if pct is None:
+            pct = s.phasesPercent(phases)
         if pct is None:
             # a task without phases (restore, integrity, ...): the old
             # counters of the whole task
@@ -401,6 +406,101 @@ class Status():
         if state in ('cancelled', 'error'):
             return int(pct)
         return min(int(pct), 99)
+
+    def phasePart(s, phase):
+        """The completed part of one phase, 0..0.99 (17.14).
+
+        Args:
+            phase (dict): the phase row of the task.
+        Returns:
+            float: how much of the phase is done (1.0 for a phase that
+                is over).
+        """
+        state = phase.get('state') or 'waiting'
+        if state == 'done':
+            return 1.0
+        if state not in ('running', 'error'):
+            return 0.0
+        try:
+            percent = phase.get('percent')
+        except AttributeError:
+            percent = None
+        part = 0.0
+        total = phase.get('total')
+        bytesTotal = phase.get('bytesTotal')
+        if total:
+            part = min(float(phase.get('current') or 0) / float(total), 1.0)
+        elif bytesTotal:
+            part = min(float(phase.get('bytes') or 0) / float(bytesTotal),
+                       1.0)
+        elif percent not in (None, ''):
+            part = min(max(float(percent) / 100.0, 0.0), 1.0)
+        return min(part, 0.99)
+
+
+    def planPercent(s, task):
+        """The per cent of a task by the plan of its stages (17.14).
+
+        Args:
+            task (dict): the task row of the status page data.
+        Returns:
+            float or None: 0..100 of the planned stages, None when the
+                task has no plan.
+        """
+        plan = task.get('plan')
+        if not isinstance(plan, list) or not plan:
+            return None
+        byIndex = {}
+        for phase in task.get('phases') or []:
+            index = phase.get('planIndex')
+            if index is not None:
+                byIndex[int(index)] = phase
+        weightAll = 0.0
+        doneAll = 0.0
+        for index, row in enumerate(plan):
+            try:
+                weight = float(row.get('weight'))
+            except (TypeError, ValueError):
+                weight = 0.0
+            if weight <= 0:
+                continue
+            weightAll += weight
+            phase = byIndex.get(index)
+            if phase is None:
+                continue
+            doneAll += weight * s.phasePart(phase)
+        if weightAll <= 0:
+            return None
+        return doneAll * 100.0 / weightAll
+
+
+    def taskPercentSmooth(s, task):
+        """The per cent of a task that never steps back (17.14).
+
+        The window of a task shows one common bar: it must move from 0
+        to 100 once. The per cent of the plan is remembered and a lower
+        value is never shown (a phase may get its size later, a stage
+        may be rebalanced).
+
+        Args:
+            task (dict): the task row of the status page data.
+        Returns:
+            int: the per cent 0..100 of the whole task.
+        """
+        pct = s.taskPercent(task)
+        if not isinstance(task, dict):
+            return pct
+        key = (task.get('name'), task.get('started'))
+        with s.lock:
+            if getattr(s, '_pctKey', None) != key:
+                s._pctKey = key
+                s._pctMax = 0
+            s._pctMax = max(getattr(s, '_pctMax', 0), int(pct))
+            pct = s._pctMax
+        if (task.get('state') or 'running') != 'done':
+            pct = min(pct, 99)
+        return pct
+
 
     def phasesPercent(s, phases):
         """The per cent of the phases of a task (17.12).
@@ -898,11 +998,18 @@ class Status():
         result = {'maintenance': task is not None, 'task': task,
                   'mine': False, 'canStop': False}
         if task is None:
+            # 17.15: the task that has just ended is still given to the
+            # one who started it: the window stays on the screen with
+            # the report of the work and the "Close" button until it is
+            # closed by hand
+            last = s.finishedTask(user)
+            if last is not None:
+                result['last'] = last
             return result
         task['warnings'] = list(task.get('warnings') or [])
         # 17.12: the phases and the per cent of the whole task
         task['phases'] = [dict(row) for row in (task.get('phases') or [])]
-        task['percent'] = s.taskPercent(task)
+        task['percent'] = s.taskPercentSmooth(task)
         if task.get('client'):
             # 17.10: the client synchronization belongs to no user of
             # this site and cannot be stopped from here
@@ -921,6 +1028,46 @@ class Status():
         result['canStop'] = bool(result['mine'] and s.job is not None and
                                  not task.get('cancelling'))
         return result
+
+
+    def finishedTask(s, user=None):
+        """The task that has just finished, as its window shows it (17.15).
+
+        Args:
+            user (UsersUser or None): the user of the request: only the
+                one who started the task gets its report.
+        Returns:
+            dict or None: the row of the finished maintenance task, None
+                when there is nothing to show (no task, a task of
+                another user, a task that does not hold the storage).
+        """
+        if user is None:
+            return None
+        with s.lock:
+            task = s.task if isinstance(s.task, dict) else None
+            if task is None:
+                return None
+            if task.get('state') not in ('done', 'cancelled', 'error'):
+                return None
+            if task.get('name') not in Status.MAINTENANCE_TASKS:
+                return None
+            row = dict(task)
+        initiator = row.get('userId')
+        if initiator is None:
+            # started from the console or tools/sync.sh: the
+            # administrators see its report
+            if not user.isAdmin():
+                return None
+        else:
+            try:
+                if int(initiator) != int(user.id()):
+                    return None
+            except (TypeError, ValueError):
+                return None
+        row['warnings'] = list(row.get('warnings') or [])
+        row['phases'] = [dict(item) for item in (row.get('phases') or [])]
+        row['percent'] = s.taskPercent(row)
+        return row
 
 
     def cancelTask(s):
@@ -978,6 +1125,10 @@ class Status():
         Returns:
             dict: the task actualize
         """
+        # 17.14: the plan of the whole actualization (its own stages
+        # plus the posters that are made here, 4.7)
+        from Albums import Albums
+        progress.plan(list(Albums.PLAN) + [('Постеры видео', 6)])
         warnings = s.pa.albums.actualize(progress)
         meta = getattr(s.pa.albums, 'metaStats', None) or {}
         for warning in warnings:
@@ -988,17 +1139,16 @@ class Status():
         videosTotal = len(s.pa.albums.blobs.physicalVideo)
         try:
             # 17.12: the posters are the last phase of the actualization
-            if videosTotal:
-                progress.beginPhase("Постеры видео", total=videosTotal,
-                                    text="Видео: %d" % videosTotal)
+            # (17.14: the phase always runs so the plan of the task is
+            # even, with the text that says there is nothing to do)
+            progress.beginPhase("Постеры видео", total=videosTotal,
+                                text="Видео: %d" % videosTotal)
             posters = s.pa.albums.ensurePosters(progress)
-            if videosTotal:
-                progress.endPhase('done', text="Создано: %d, ошибок: %d" % (
-                    posters.get('created', 0), posters.get('errors', 0)))
+            progress.endPhase('done', text="Создано: %d, ошибок: %d" % (
+                posters.get('created', 0), posters.get('errors', 0)))
         except Exception as e:
             s.log.err("posters error: %s" % e)
-            if videosTotal:
-                progress.endPhase('error', text="Постеры видео: ошибка")
+            progress.endPhase('error', text="Постеры видео: ошибка")
         progress.setMessage(
             "Актуализация завершена: папок %d, постеров создано %d, "
             "метаданные: прочитано %d, не удалось %d, предупреждений %d" % (

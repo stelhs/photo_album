@@ -123,7 +123,18 @@ class AlbumsSummary():
             for row in rows:
                 folders = linkmap.get(row['hash'], [])
                 row['folderCount'] = len(folders)
-                row['folders'] = folders[:3]
+                # 17.16: every folder carries its breadcrumbs: the path
+                # in the status page is a chain of links, a click on any
+                # level opens that album
+                shown = []
+                for item in folders[:3]:
+                    entry = dict(item) if isinstance(item, dict) else {
+                        'path': str(item), 'name': str(item)}
+                    folder = s.albums.albums.get(entry.get('path') or '')
+                    entry['breadcrumbs'] = (folder.breadcrumbs()
+                                            if folder is not None else [])
+                    shown.append(entry)
+                row['folders'] = shown
                 row['foldersMore'] = max(len(folders) - 3, 0)
         s.albums._snapshotStore('videosTop', rows, None, limit)
         return rows

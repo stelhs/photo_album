@@ -1,7 +1,8 @@
 <!-- ============================================================
      A "Heaviest video files (top 20)" row (13.2.3):
      a poster or icon, name, size, duration, date added,
-     folders and the "Delete video" button (administrators only).
+     folders (a chain of links to each level of the path, 17.16) and the
+     bin that deletes the video (administrators only).
      A click on the poster or the caption opens the video viewer
      (the videoPlay event).
      Marks: hash, name, size_text, duration_text, added_text,
@@ -9,7 +10,7 @@
      Blocks:
        poster_img         - the video poster (when present)
        poster_placeholder - a stub with the play icon
-       delete_btn         - the "Delete video" button (administrators)
+       delete_btn         - the bin that deletes the video (administrators)
      Embedded into: w_status_videos_top.html (video_row block).
      ============================================================ -->
 <div class="videos_top_row">
@@ -32,12 +33,20 @@
             &middot; добавлено: {added_text}</div>
         <div class="videos_top_folders">{folders_html}</div>
     </div>
-    <!-- The delete video button (administrators only) -->
+    <!-- 17.16: the delete video button is a bin (administrators only) -->
     <!-- START BLOCK: delete_btn -->
         <div class="videos_top_actions">
-            <a class="btn btn_small" data-hash="{hash}" data-name="{name}"
+            <a class="btn btn_small videos_top_del" data-hash="{hash}"
+               data-name="{name}" title="Удалить видео"
                onclick="ui.pushUiEvent('videoDelete', this.dataset)">
-            Удалить видео</a>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+                 width="16" height="16" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round"
+                 stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/>
+                <path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>
+            </svg>
+            </a>
         </div>
     <!-- END BLOCK: delete_btn -->
 </div>

@@ -75,6 +75,39 @@ def waitIdle(client, timeout=60):
 class Client:
     def __init__(s):
         s.cookie = ''
+        s._cookies = {}
+
+    def cookieStore(s):
+        """The map of the cookies of the client (18.1).
+
+        Returns:
+            dict: the name of a cookie -> its value.
+        """
+        return s._cookies
+
+
+    def cookieTake(s, r):
+        """Remembers every Set-Cookie pair of the answer (18.1).
+
+        A login answer sets two cookies (authCode and paDevice), so the
+        client keeps a map and sends all of them back.
+
+        Args:
+            r (http.client.HTTPResponse): the answer of the server.
+        Returns:
+            None: the method changes the stored cookies.
+        """
+        store = s.cookieStore()
+        for key, val in r.getheaders():
+            if key.lower() != 'set-cookie':
+                continue
+            pair = val.split(';')[0]
+            if '=' not in pair:
+                continue
+            name = pair.split('=', 1)[0].strip()
+            store[name] = pair.split('=', 1)[1].strip()
+        s.cookie = '; '.join('%s=%s' % (k, v) for k, v in store.items())
+
 
     def req(s, method, path, body=None, headers=None, csrf=True):
         conn = http.client.HTTPConnection('127.0.0.1', PORT,
@@ -96,9 +129,7 @@ class Client:
         conn.request(method, path, body=raw, headers=h)
         r = conn.getresponse()
         data = r.read()
-        sc = r.getheader('Set-Cookie')
-        if sc:
-            s.cookie = sc.split(';')[0]
+        s.cookieTake(r)
         hdrs = {}
         for k, v in r.getheaders():
             hdrs[k.lower()] = v

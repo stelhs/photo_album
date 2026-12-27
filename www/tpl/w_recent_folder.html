@@ -1,0 +1,30 @@
+<!-- ============================================================
+     One folder of the "Recently added" page (17.17): the "+" that
+     shows and hides its files, the title with the link to the folder,
+     the clickable path (breadcrumbs), who added the files and when,
+     the counters and the hidden box of the files.
+     Marks: path, name, link, breadcrumbs_html, meta, added_text,
+            author_text, counters, files_html, more_text.
+     Blocks:
+       files_more - some files of the folder are not shown ({more_text})
+     Embedded into: mod_recent.html (row block).
+     ============================================================ -->
+<div class="recent_row" data-path="{path}">
+    <div class="recent_head">
+        <a class="recent_toggle" data-path="{path}" title="Показать файлы"
+           onclick="ui.pushUiEvent('recentToggle', this.dataset)">+</a>
+        <div class="recent_info">
+            <div class="recent_name">
+                <a href="{link}">{name}</a>
+            </div>
+            <div class="recent_path">{breadcrumbs_html}</div>
+            <div class="recent_meta">{meta}</div>
+        </div>
+    </div>
+    <div class="recent_files" style="display: none" data-path="{path}">
+        {files_html}
+        <!-- START BLOCK: files_more -->
+            <div class="recent_more">{more_text}</div>
+        <!-- END BLOCK: files_more -->
+    </div>
+</div>

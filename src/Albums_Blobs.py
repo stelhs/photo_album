@@ -1927,11 +1927,15 @@ class AlbumsBlobs():
                         name, e))
         return removed
 
-    def recalcMetadataFile(s, kind='photo'):
+    def recalcMetadataFile(s, kind='photo', progress=None):
         """Recalculates the metadata file.
 
         Args:
             kind (str): the kind of media: "photo", "video" or None for both
+            progress (StatusProgress or None): the progress of the running
+                task: one step per blob (17.13: the sizes of the blobs on
+                a slow disk are read for a long time, the window of the
+                task must show how far it is)
         Returns:
             str: the recalc metadata file
         """
@@ -1944,6 +1948,8 @@ class AlbumsBlobs():
         blobs = {}
         for hash, name in phys.items():
             path = s.blobPath(name, kind=kind)
+            if progress:
+                progress.step()
             try:
                 size = os.path.getsize(path)
             except OSError:

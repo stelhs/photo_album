@@ -33,12 +33,15 @@ export class ModLogin extends ModuleBase {
                     this.errorMsgShow("Неверный логин или пароль")
                     break;
                 default:
-                    this.errorMsgShow(err)
+                    // 18.1: the server tells why (too many attempts)
+                    this.errorMsgShow(err.message || String(err))
                 }
                 return;
             default: throw err;
             }
         }
+        // 17.9: the requests made before the login are not applied
+        this.ui.authSeq += 1
         this.ui.redirect("album_tree")
     }
 
@@ -48,6 +51,7 @@ export class ModLogin extends ModuleBase {
         } catch (err) {
         }
         this.ui.userInfo = null
+        this.ui.authSeq += 1
         this.ui.redirect("login")
     }
 

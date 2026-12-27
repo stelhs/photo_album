@@ -4,6 +4,7 @@ import { ModLogin } from './ModLogin.js'
 import { ModAlbumTree } from './ModAlbumTree.js'
 import { ModFolder } from './ModFolder.js'
 import { ModSearch } from './ModSearch.js'
+import { ModRecent } from './ModRecent.js'
 import { ModStatus } from './ModStatus.js'
 import { ModUsers } from './ModUsers.js'
 import { Uploader } from './Uploader.js'
@@ -47,10 +48,14 @@ export class Ui {
         this.templates = {}
         this.divMainContent = $$('mainContent')
         this.userInfo = null
+        // 17.9: bumped on a login and on a logout: the answers of the
+        // requests made before it belong to the previous user
+        this.authSeq = 0
         this.config = {}
         this.modules = [new ModLogin(this), new ModAlbumTree(this),
                         new ModFolder(this), new ModSearch(this),
-                        new ModStatus(this), new ModUsers(this)]
+                        new ModRecent(this), new ModStatus(this),
+                        new ModUsers(this)]
         this.uploader = new Uploader(this)
         // 11.9: the modal card of one photo (the pencil of a tile and
         // the pencil of the viewer)

@@ -1,0 +1,28 @@
+<!-- ============================================================
+     The "Recently added" page (ModRecent, 17.17): the last 20
+     folders that got new files, the newest first. Every row carries
+     the title of the folder, the clickable path to it (breadcrumbs),
+     who added the files and when, the counters and the "+" that shows
+     the newest files of the folder (they open in the usual viewer).
+     Blocks:
+       list        - there are rows (row repeats)
+       empty       - nothing has been added yet ({empty_text})
+     The row markup is w_recent_folder.html, the files are
+     w_recent_file.html.
+     Embedded into: body.html (module_html block).
+     ============================================================ -->
+<div class="page">
+    <div class="section_title">Недавно добавленные</div>
+    <!-- The list of the last folders -->
+    <!-- START BLOCK: list -->
+        <div class="recent_list">
+            <!-- START BLOCK: row -->
+                {html}
+            <!-- END BLOCK: row -->
+        </div>
+    <!-- END BLOCK: list -->
+    <!-- Nothing to show -->
+    <!-- START BLOCK: empty -->
+        <div class="empty_note">{empty_text}</div>
+    <!-- END BLOCK: empty -->
+</div>
