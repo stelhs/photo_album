@@ -967,12 +967,25 @@ START BLOCK / END BLOCK).
       Дата и камера считаются одним модулем Caption.js (cameraLabel:
       «OLYMPUS IMAGING CORP.» + «XZ-1» → «Olympus XZ-1»), им же
       пользуются подпись просмотрщика и «Сведения» (cameraText).
+  Ссылка на фотографию (11.12): круглая кнопка .viewer_circle в панели
+      просмотрщика (photo_viewer.html блок link_icon, PhotoViewer
+      .registerLinkButton) копирует адрес ModuleBase.slideLinkUrl:
+      <origin><путь>#folder?path=<путь>&photo=<hash> (option photoLink
+      в ModuleBase.viewerOptions). Открывший ссылку сначала входит
+      (Ui.redirectLogin -> Ui.loginReturn -> ModLogin -> Ui.loginTarget,
+      24.11), а потом попадает в ту же папку с просмотрщиком на этом фото.
   Карточки альбомов в разделе «Альбомы» (11.11): ModAlbumTree.columns()
       читает ui.userInfo['columns'] (1/2/3, по умолчанию 1), шаблон
       mod_album_tree.html ставит класс album_cols_N на #folder_list, а в
       строке «Папки» справа показывает переключатель .cols_switch
       (folderColumns → onFolderColumns → POST /api/user/columns →
       Options.album_columns, users.json, publicInfo «columns»).
+  Папка загрузки (13.4.6): Uploader.ensureFolder перед первым файлом
+      делает папку (POST /api/folder {parentPath, name} или {parentPath,
+      dateTitle: true} — UiHttpHandlers.folderCreate + Albums.uniqueTitle)
+      и запоминает targetPath; все файлы (uploadMedia, photoLink, повтор
+      после паузы/обрыва) идут туда по path=. Если не ушёл ни один файл,
+      Uploader.dropEmptyFolder удаляет пустую папку.
   Кнопка «Далее» окна загрузки (13.4.3): Uploader.onNext →
       applyFields() (гасит таймер набора, дожидается applyAlbumName и
       applyFolderPath через fieldsChain) → panelHide → openUploaded

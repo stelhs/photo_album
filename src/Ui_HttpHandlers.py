@@ -1356,8 +1356,15 @@ class UiHttpHandlers():
         user, access = s.userAccess(conn)
         data = conn.bodyJson()
         parentPath = s.parentForCreate(access, data.get('parentPath', ''))
+        # 13.4.6: the folder of an upload is made by the client before the
+        # first file goes; an empty name with dateTitle makes the folder
+        # with the date and the time (Albums.defaultTitle)
+        title = data.get('name', '')
+        if not str(title or '').strip() and s.boolValue(data.get('dateTitle')):
+            title = s.albums.uniqueTitle(s.albums.defaultTitle(),
+                                         parentPath)
         try:
-            folder = s.albums.createAlbum(parentPath, data.get('name', ''),
+            folder = s.albums.createAlbum(parentPath, title,
                                            data.get('description', ''),
                                            data.get('tags', []),
                                            createdBy=user.id())

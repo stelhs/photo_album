@@ -43,7 +43,6 @@ export class Uploader {
         this.ui = ui
         this.input = null
         this.panel = null
-        this.target = {'path': '', 'createDateAlbum': true}
         this.uploading = false
         this.running = false
         this.cancelled = false
@@ -94,17 +93,16 @@ export class Uploader {
         return this.panel
     }
 
-    // target: {path, createDateAlbum}
+    // target: {path, pathText, displayPath} of the page the upload
+    // started from (Ui.uploadTarget)
     open(target={}) {
         this.ensureDom()
         if (this.uploading) {
             this.panel.style.display = 'flex'
             return
         }
-        this.target = {'path': target['path'] || '',
-                       'createDateAlbum': true}
-        // 7.4: the folder of the upload starts as the date folder in
-        // the folder the upload was started from
+        // 7.4: the folder of the upload starts in the folder the upload
+        // was started from; its own name is typed in the window (13.4.3)
         this.folderPath = target['path'] || ''
         this.folderPathText = folderPathLabel(target['displayPath'],
                                               this.folderPath)
@@ -558,8 +556,27 @@ export class Uploader {
             return
         const path = await this.applyFields()
         this.panelHide()
-        if (path !== null && path !== undefined && this.uploadedCount > 0)
-            await this.openUploaded(path)
+        if (this.uploadedCount > 0) {
+            if (path !== null && path !== undefined)
+                await this.openUploaded(path)
+            return
+        }
+        // 13.4.6: nothing was uploaded - the folder made for the upload
+        // is not left empty
+        await this.dropEmptyFolder()
+    }
+
+    // 13.4.6: the folder of an upload that brought nothing is removed
+    async dropEmptyFolder() {
+        const path = this.targetPath
+        if (!path || this.uploadedCount > 0)
+            return
+        this.targetPath = null
+        try {
+            await this.ui.requestPost('/api/folder/delete', {'path': path})
+        } catch (err) {
+            // the folder stays: nothing to lose
+        }
     }
 
     // The window may be closed only after the upload is over
@@ -568,8 +585,12 @@ export class Uploader {
             return
         const path = await this.applyFields()
         this.panelHide()
-        if (path !== null && path !== undefined && this.uploadedCount > 0)
-            await this.openUploaded(path)
+        if (this.uploadedCount > 0) {
+            if (path !== null && path !== undefined)
+                await this.openUploaded(path)
+            return
+        }
+        await this.dropEmptyFolder()
     }
 
     // 6.5.4: after the upload - the folder in edit mode
@@ -603,24 +624,31 @@ export class Uploader {
         }
     }
 
-    // 7.4: the first file makes the new folder: its name is the typed
-    // album name or, when it is empty, the date and time; the folder is
-    // put into the chosen path
-    firstFileParams(file) {
-        const params = {'createDateAlbum': 1,
-                        'parentPath': this.folderPath,
-                        'name': file.name}
+    // 13.4.6: the folder of the upload is made ONCE, before the first
+    // file goes: its name is the typed album name or, when it is empty,
+    // the date and the time; the folder is put into the chosen path.
+    // Every file (a file that goes again after the picker stopped it or
+    // after a broken connection, and a link of a file the storage already
+    // has) goes into that very folder - a second folder never appears
+    async ensureFolder() {
+        if (this.targetPath)
+            return this.targetPath
         const albumName = String(this.albumName || '').trim()
+        const params = {'parentPath': this.folderPath}
         if (albumName)
-            params['albumName'] = albumName
-        return params
+            params['name'] = albumName
+        else
+            params['dateTitle'] = true
+        const resp = await this.ui.requestPost('/api/folder', params)
+        this.targetPath = resp['path']
+        // the name or the path may have changed while the folder was
+        // being made
+        this.applyFieldsLater()
+        return this.targetPath
     }
 
-    // The parameters of one file: the first one makes the folder, the
-    // rest go into the folder that is already there
+    // The parameters of one file: it goes into the folder of the upload
     fileParams(file) {
-        if (this.targetPath === null || this.targetPath === undefined)
-            return this.firstFileParams(file)
         return {'path': this.targetPath, 'name': file.name}
     }
 
@@ -709,12 +737,9 @@ export class Uploader {
         } catch (err) {}
         this.rowSet(index, 'upload', 'уже в хранилище — делаю ссылку…')
         try {
+            await this.ensureFolder()
             const resp = await this.ui.requestPost(
                 '/api/folder/photo/link', this.linkParams(file, hash))
-            if (this.targetPath === null || this.targetPath === undefined) {
-                this.targetPath = resp['path']
-                this.applyFieldsLater()
-            }
             row.loaded = row.size
             this.rowSet(index, 'done', 'уже есть — ссылка создана')
             this.progressRefresh()
@@ -747,6 +772,8 @@ export class Uploader {
         const control = {'index': index}
         this.current = control
         try {
+            // 13.4.6: the folder is made before the first file goes
+            await this.ensureFolder()
             const resp = await this.ui.uploadPhoto(
                 this.fileUrl(file), file, (fraction, loaded) => {
                     row.loaded = Math.min(row.size,
@@ -763,10 +790,6 @@ export class Uploader {
                     this.rowSet(index, 'upload', text)
                     this.progressRefresh()
                 }, control)
-            if (this.targetPath === null || this.targetPath === undefined) {
-                this.targetPath = resp['path']
-                this.applyFieldsLater()
-            }
             row.loaded = row.size
             this.rowSet(index, 'done', 'готово')
             return 'done'

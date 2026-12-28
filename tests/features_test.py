@@ -1951,6 +1951,50 @@ ck.check('a link with a taken name gets a link name of its own',
          sorted(names((getFolder(admin, hashPath)[1]).get('photos'))) ==
          sorted(['first.png', out.get('link')]), (st, out))
 
+# ===== 13.4.6: the folder of the upload is made once, the files go into it
+
+ck.section('13.4.6: the folder of the upload is made once')
+st, out = admin.json('POST', '/api/folder', {'name': 'Загрузка'})
+loadPath = out.get('path')
+st, out = admin.json('POST', '/api/folder',
+                     {'parentPath': loadPath, 'dateTitle': True})
+dateOnly = out.get('path')
+ck.check('POST /api/folder with dateTitle makes the folder of the date',
+         st == 200 and dateOnly and
+         dateOnly.startswith(loadPath + '/') and
+         re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d',
+                  (out.get('folder') or {}).get('name', '')), (st, out))
+st, out = admin.json('POST', '/api/folder',
+                     {'parentPath': loadPath, 'dateTitle': True})
+ck.check('a second date folder of the same minute gets its own title',
+         st == 200 and out.get('path') != dateOnly and
+         (out.get('folder') or {}).get('name', '').endswith('(2)'),
+         (out.get('path'), (out.get('folder') or {}).get('name')))
+for i in range(3):
+    st, out = upload(admin, dateOnly, 'load%d.png' % i, photoBytes('load%d' % i))
+ck.check('three files go into the folder that was made once',
+         st == 200 and
+         names((getFolder(admin, dateOnly)[1]).get('photos')) ==
+         ['load0.png', 'load1.png', 'load2.png'],
+         names((getFolder(admin, dateOnly)[1]).get('photos')))
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': dateOnly, 'name': 'Поездка'})
+renamed = out.get('path')
+for i in (3, 4):
+    st, out = upload(admin, renamed, 'load%d.png' % i, photoBytes('load%d' % i))
+folderRows = (getFolder(admin, loadPath)[1]).get('folders') or []
+ck.check('the folder is renamed and the next files land in it, not in a '
+         'new folder (13.4.6)',
+         renamed and renamed != dateOnly and
+         sorted(names((getFolder(admin, renamed)[1]).get('photos'))) ==
+         sorted(['load0.png', 'load1.png', 'load2.png', 'load3.png',
+                 'load4.png']) and
+         len([f for f in folderRows
+              if (f.get('name') or '') == 'Поездка']) == 1 and
+         not [f for f in folderRows
+              if re.match(r'^\d\d\.\d\.\d{4}', f.get('name') or '')],
+         (renamed, [f.get('name') for f in folderRows]))
+
 # ===== 11.11: the columns of the folder cards live in users.json =====
 
 ck.section('11.11: the columns of the folder cards are a user option')

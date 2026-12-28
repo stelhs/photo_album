@@ -11,6 +11,8 @@
        delete_icon   - the bin in a circle: delete the photo (11.3.2)
        folders_icon  - the folder in a circle: the panel "Где ещё лежит
                        это фото" (11.10)
+       link_icon     - the two sheets in a circle: copy the link of this
+                       photo in this folder (11.12)
        caption       - the caption under a photo; subblocks:
          caption_text       - "Name - description" (line breaks kept)
          caption_tags       - photo tags
@@ -95,6 +97,20 @@
         </svg>
     </span>
 <!-- END BLOCK: folders_icon -->
+
+<!-- 11.12: the round button "copy the link of this photo": the copied
+     address opens this folder with this very photo in the viewer -->
+<!-- START BLOCK: link_icon -->
+    <span class="viewer_circle">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+             width="17" height="17" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round">
+            <rect x="9" y="9" width="11" height="11" rx="2"/>
+            <path d="M5 15V5a2 2 0 0 1 2-2h10"/>
+        </svg>
+    </span>
+<!-- END BLOCK: link_icon -->
 
 <!-- The bin of the viewer: deletes the photo (11.3.2) -->
 <!-- START BLOCK: delete_icon -->

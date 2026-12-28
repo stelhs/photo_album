@@ -44,7 +44,9 @@ export class ModLogin extends ModuleBase {
         this.ui.authSeq += 1
         // 24.9: the login form is not left in the history: Back from the
         // albums does not return to the form with the password
-        this.ui.redirect("album_tree", true)
+        // 24.11: an address asked for before the login (a link to a
+        // photo) is opened right away
+        this.ui.redirect(this.ui.loginTarget(), true)
     }
 
     async onLogoutBtn() {

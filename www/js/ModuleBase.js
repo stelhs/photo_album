@@ -40,10 +40,23 @@ export class ModuleBase {
 
     // 11.3.2: the options the module gives to the viewer: the pencil
     // opens the card of the photo on the screen, the bin deletes it
+    // 'photoLink' - 11.12: the address of the photo inside this folder
+    // (the viewer copies it to the clipboard)
     viewerOptions() {
         return {
             'onEdit': (data) => this.openSlideCard(data),
-            'onDelete': (data) => this.deleteSlidePhoto(data)}
+            'onDelete': (data) => this.deleteSlidePhoto(data),
+            'photoLink': (hash) => this.slideLinkUrl(hash)}
+    }
+
+    // 11.12: the full address of this photo in this folder: whoever gets
+    // it opens the folder with the viewer on that very photo and goes on
+    // looking at its neighbours; not logged in - the login comes first
+    // and returns to this address
+    slideLinkUrl(hash) {
+        const hashPath = mklink('folder', {'path': this.path || '',
+                                           'photo': hash})
+        return window.location.origin + window.location.pathname + hashPath
     }
 
     // 11.3.2: the pencil of the viewer opens the card of the photo on

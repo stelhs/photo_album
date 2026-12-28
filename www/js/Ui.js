@@ -127,8 +127,9 @@ export class Ui {
         let pathText = 'Альбомы'
         if (path)
             pathText += ' / ' + path
-        return {'path': path, 'pathText': pathText,
-                'createDateAlbum': true}
+        // 13.4.6: the folder of the upload is made by the uploader
+        // itself (one folder, before the first file)
+        return {'path': path, 'pathText': pathText}
     }
 
     uploadShow() {
@@ -171,6 +172,25 @@ export class Ui {
         } finally {
             busyEnd()
         }
+    }
+
+    // 24.11: the page was asked for without a login (a link to a photo
+    // opened in a new browser): the login form comes first, and after
+    // the login the user gets that very address (Ui.loginReturn)
+    redirectLogin() {
+        const hash = String(window.location.hash || '')
+        const target = hash.replace(/^#/, '')
+        if (target && target != 'login' && !target.startsWith('login?'))
+            this.loginReturn = target
+        this.redirect('login', true)
+    }
+
+    // 24.11: where to go after the login: the page that was asked for
+    // before it, or the albums
+    loginTarget() {
+        const target = this.loginReturn || ''
+        this.loginReturn = ''
+        return target || 'album_tree'
     }
 
     // 24.10: a page is put on the screen only when it is the page of the
@@ -221,7 +241,7 @@ export class Ui {
             switch(true) {
             case err instanceof Ui.AuthError:
                 this.userInfo = null
-                this.redirect("login")
+                this.redirectLogin()
                 break;
             case err instanceof Ui.NetworkError &&
                     err.errCode == 'maintenance': {

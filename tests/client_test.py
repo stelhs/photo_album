@@ -440,10 +440,12 @@ ck.check('the album tree page shows the counters of the opened folder '
 uploadJs = open(os.path.join(JS, 'Uploader.js'),
                 encoding='utf-8').read()
 ck.check('the page and the server agree on the date album flag (7.4)',
-         "firstFileParams(file)" in uploadJs and
-         "'createDateAlbum': 1" in uploadJs and
+         "async ensureFolder()" in uploadJs and
+         "params['dateTitle'] = true" in uploadJs and
          "createDateFolder=1" not in uploadJs and
-         "'createDateAlbum': true" in uiJs2 and
+         "args.get('createDateAlbum'," in
+         open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
+              encoding='utf-8').read() and
          "args.get('createDateAlbum'," in
          open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
               encoding='utf-8').read() and
@@ -975,13 +977,12 @@ ck.check('the album name names the folder of the upload (13.4.3)',
          'this.fieldsChain' in uploadJs and
          "await this.fieldsChain" in uploadJs and
          "'/api/folder/update'" in uploadJs and
-         "params['albumName'] = albumName" in uploadJs and
+         "params['name'] = albumName" in uploadJs and
          "'overModal': true" in uploadJs and
          "'rootSelectable': true" in uploadJs and
          'def uploadAlbumTitle' in albumsPy and
          "albumName=args.get('albumName') or None" in handlersPy and
          'uploadAlbumTitle(albumName)' in albumsPy and
-         "'createDateAlbum': true" in uiJs and
          'folderPathLabel' in uploadJs)
 ck.check('the path of the upload reads "Альбомы / Индастриал / Шабаны" '
          '(13.4.3)',
@@ -1073,7 +1074,7 @@ ck.check('a page change closes the layers and the login form stays out '
          'of the history (24.9)',
          'redirect(url, replace=false)' in uiJs and
          'window.location.replace(link)' in uiJs and
-         'this.ui.redirect("album_tree", true)' in loginJs and
+         'this.ui.redirect(this.ui.loginTarget(), true)' in loginJs and
          'this.ui.redirect("login", true)' in loginJs and
          'const href = link.getAttribute(\'href\') || \'\'' in viewerJs and
          "try { pswp.close() } catch (err) {}\n                if (href)"
@@ -1227,5 +1228,63 @@ ck.check('a slow network shows the spinner (24.10)',
          'body.busy {' in cssJs and
          "import { busyEnd, busyStart } from './Busy.js'" in shareJs and
          'busyStart(this, 250)' in shareJs)
+
+# ===== 11.12/11.11/13.4.6: the link of a photo, the columns of the cards,
+# the folder of the upload is made once =====
+
+ck.section('11.12/13.4.6: the link of a photo, the folder of the upload')
+baseJs = open(os.path.join(JS, 'ModuleBase.js'), encoding='utf-8').read()
+loginJs2 = open(os.path.join(JS, 'ModLogin.js'), encoding='utf-8').read()
+viewerTpl4 = open(os.path.join(TPL, 'photo_viewer.html'),
+                  encoding='utf-8').read()
+ck.check('the viewer copies the link of the photo in this folder (11.12)',
+         'START BLOCK: link_icon' in viewerTpl4 and
+         'link_icon' in viewerJs and
+         'export function registerLinkButton(lightbox, pswp, provider, ' \
+         'options)' in viewerJs and
+         "name: 'link-button'" in viewerJs and
+         'registerLinkButton(lightbox, pswp, provider, options)' in viewerJs and
+         'copyToClipboard(url)' in viewerJs and
+         'Ссылка скопирована' in viewerJs and
+         'if (!options || !options.photoLink || (provider && ' \
+         'provider.sharePage))' in viewerJs and
+         "'photoLink': (hash) => this.slideLinkUrl(hash)" in baseJs and
+         'slideLinkUrl(hash)' in baseJs and
+         "mklink('folder', {'path': this.path || ''" in baseJs and
+         "window.location.origin + window.location.pathname" in baseJs)
+ck.check('a link opened without a login comes back after the login '
+         '(24.11)',
+         'redirectLogin()' in uiJs and
+         'this.loginReturn' in uiJs and
+         'loginTarget()' in uiJs and
+         'this.redirectLogin()' in uiJs and
+         'if (target && target != \'login\'' in uiJs and
+         'this.ui.redirect(this.ui.loginTarget(), true)' in loginJs2 and
+         'this.loginReturn = target' in uiJs)
+ck.check('the folder cards keep one design in 1, 2 and 3 columns (11.11)',
+         'grid-template-columns: 33.33%;' in cssJs and
+         'grid-template-columns: 33.33% 33.33%;' in cssJs and
+         'grid-template-columns: 33.33% 33.33% 33.33%;' in cssJs and
+         'flex-direction: column' not in
+         cssJs[cssJs.index('.album_list.album_cols_1 {'):
+               cssJs.index('.album_card {')] and
+         '.album_list.album_cols_2 {' in cssJs and
+         '.album_list.album_cols_3 {' in cssJs and
+         '@media (min-width: 700px)' in cssJs and
+         '@media (max-width: 699px)' in cssJs)
+ck.check('the folder of the upload is made once before the first file '
+         '(13.4.6)',
+         'async ensureFolder()' in uploadJs and
+         'await this.ensureFolder()' in uploadJs and
+         "params['dateTitle'] = true" in uploadJs and
+         "params['name'] = albumName" in uploadJs and
+         'this.ui.requestPost(\'/api/folder\', params)' in uploadJs and
+         'async dropEmptyFolder()' in uploadJs and
+         "requestPost('/api/folder/delete'" in uploadJs and
+         'createDateAlbum' not in uploadJs and
+         'firstFileParams' not in uploadJs and
+         "return {'path': this.targetPath, 'name': file.name}" in uploadJs and
+         "data.get('dateTitle')" in handlersPy and
+         's.albums.defaultTitle()' in handlersPy)
 
 ck.finish('client checks')

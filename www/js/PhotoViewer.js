@@ -800,6 +800,52 @@ export function registerFoldersButton(lightbox, pswp, provider) {
 }
 
 
+// 11.12: the round button "copy the link of this photo": the address of
+// this photo in this very folder is put into the clipboard, so the person
+// who gets it opens the folder with this photo on the screen and goes on
+// looking at the neighbours (the option photoLink of the page module
+// gives the address; the share page has no such link)
+export function registerLinkButton(lightbox, pswp, provider, options) {
+    if (!options || !options.photoLink || (provider && provider.sharePage))
+        return
+    pswp.ui.registerElement({
+        name: 'link-button',
+        order: 14,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'link_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Скопировать ссылку на это фото'
+            el.setAttribute('aria-label', 'Ссылка на фото')
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                const hash = mediaHash(data)
+                if (!hash)
+                    return
+                const url = options.photoLink(hash)
+                if (!url)
+                    return
+                copyToClipboard(url).then(() => {
+                    notify('Ссылка скопирована')
+                }).catch(() => {
+                    notify('Не удалось скопировать ссылку')
+                })
+            })
+            const refresh = () => {
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                el.style.display = mediaHash(data) ? '' : 'none'
+            }
+            pswp.on('change', refresh)
+            refresh()
+        }
+    })
+}
+
+
 // 11.3.2: the pencil of the viewer: opens the card of the photo that is
 // on the screen (the option onEdit of the page module); "Отмена" of the
 // card returns to the very same photo
@@ -928,6 +974,7 @@ export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerEditButton(lightbox, pswp, provider, options)
     registerDeleteButton(lightbox, pswp, provider, options)
     registerFoldersButton(lightbox, pswp, provider)
+    registerLinkButton(lightbox, pswp, provider, options)
 }
 
 

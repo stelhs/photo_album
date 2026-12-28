@@ -211,7 +211,9 @@ textarea {
 
 /* 11.11: the folder cards of the "Albums" section: the user chooses 1, 2
    or 3 columns (the switcher is in the section title); one column is
-   the default on any screen */
+   the default on any screen. The card itself is always the same (a small
+   square cover on the left, the title and the counters on the right) -
+   only the number of cards in a row changes. */
 .album_list.album_cols_1 {
     grid-template-columns: 1fr;
 }
@@ -224,29 +226,51 @@ textarea {
     grid-template-columns: 1fr 1fr 1fr;
 }
 
-/* 11.11: in two or three columns the card is too narrow for the cover
-   on the left: the cover goes on top of the text */
-.album_list.album_cols_2 .album_card,
-.album_list.album_cols_3 .album_card {
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px;
+/* 11.11: on a wide screen the card is always A THIRD of the row - the
+   same width in one, two and three columns (требование владельца): the
+   switcher only changes how many of those cards stand in a row (and in
+   one column the card is three times narrower than the whole row) */
+@media (min-width: 700px) {
+    .album_list.album_cols_1 {
+        grid-template-columns: 33.33%;
+    }
+
+    .album_list.album_cols_2 {
+        grid-template-columns: 33.33% 33.33%;
+    }
+
+    .album_list.album_cols_3 {
+        grid-template-columns: 33.33% 33.33% 33.33%;
+    }
 }
 
-.album_list.album_cols_2 .album_card .album_cover,
-.album_list.album_cols_3 .album_card .album_cover {
-    flex: 0 0 auto;
-    width: 100%;
-    height: 110px;
-}
+/* 11.11: two or three columns on a narrow screen: the same card, only
+   the cover and the text are smaller */
+@media (max-width: 699px) {
+    .album_list.album_cols_2 .album_card,
+    .album_list.album_cols_3 .album_card {
+        gap: 6px;
+        padding: 6px;
+    }
 
-.album_list.album_cols_3 .album_card .album_title {
-    font-size: 14px;
-}
+    .album_list.album_cols_2 .album_card .album_cover,
+    .album_list.album_cols_3 .album_card .album_cover {
+        flex: 0 0 42px;
+        width: 42px;
+        height: 42px;
+    }
 
-.album_list.album_cols_3 .album_card .album_meta,
-.album_list.album_cols_3 .album_card .album_desc {
-    font-size: 11px;
+    .album_list.album_cols_2 .album_card .album_title,
+    .album_list.album_cols_3 .album_card .album_title {
+        font-size: 13px;
+    }
+
+    .album_list.album_cols_2 .album_card .album_meta,
+    .album_list.album_cols_3 .album_card .album_meta,
+    .album_list.album_cols_2 .album_card .album_desc,
+    .album_list.album_cols_3 .album_card .album_desc {
+        font-size: 11px;
+    }
 }
 
 .album_card {
