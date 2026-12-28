@@ -32,22 +32,6 @@ class AlbumsRecent():
     def name(s):
         return s._name
 
-    def userLogin(s, userId):
-        """The login of a user by its number (17.17).
-
-        Args:
-            userId (int or None): the number of the user, None when the
-                record has no author.
-        Returns:
-            str: the login of the user, '' when it is unknown.
-        """
-        if userId is None:
-            return ''
-        try:
-            return s.pa.users.userById(userId).login()
-        except Exception:
-            return ''
-
     def folders(s, limit=None, filesLimit=None, access=None):
         """The last folders that got new files (17.17).
 
@@ -111,7 +95,7 @@ class AlbumsRecent():
                                      item.get('name') or ''), reverse=True)
         newest = files[0]
         for item in files[:filesLimit]:
-            item['createdByLogin'] = s.userLogin(item.get('createdBy'))
+            item['createdByLogin'] = s.albums.userLogin(item.get('createdBy'))
             hash = item['hash']
             if item['kind'] == 'video':
                 item['poster'] = s.albums.posterUrl(hash)
@@ -126,7 +110,7 @@ class AlbumsRecent():
                 'breadcrumbs': album.breadcrumbs(),
                 'added': newest.get('added'),
                 'createdBy': newest.get('createdBy'),
-                'createdByLogin': s.userLogin(newest.get('createdBy')),
+                'createdByLogin': s.albums.userLogin(newest.get('createdBy')),
                 'photoCount': photoCount,
                 'videoCount': len(files) - photoCount,
                 'filesTotal': len(files),

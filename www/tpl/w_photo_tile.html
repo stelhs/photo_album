@@ -1,6 +1,8 @@
 <!-- ============================================================
      A photo tile for the gallery grid
-     (album page, folder page, share page).
+     (album page, folder page, share page): the photo in a frame with
+     the caption under it (11.2) - the date of the shot with the camera
+     and who added the file; the name of the file is not shown.
      The .photo_link link is used by PhotoSwipe (data-pswp-*).
      Marks: preview, original, thumb, bytes, width, height, name,
             origName, description, tags_text, tags_html, meta, date,
@@ -10,12 +12,17 @@
             original photo is loaded only on demand (button/original
             zoom), original and bytes - its url and size for that;
             meta - "1" when the file has exif/video metadata (11.3),
-            date and camera - the short caption line (11.2).
-     Blocks: description (caption), tags (tags).
+            date and camera - the short caption line of the viewer
+            (11.2; the camera is already "Olympus XZ-1"),
+            caption_meta - the line under the photo, caption_author -
+            who added it.
+     Blocks: description (caption), tags (tags), caption (the strip
+     under the photo: caption_meta and caption_author).
      Embedded into: mod_album_tree.html (photo_row block),
      mod_folder.html (photo_row block),
      share_page.html (photo_row block).
      ============================================================ -->
+<div class="photo_frame">
 <div class="photo_tile">
     <a class="photo_link" href="{preview}"
        data-pswp-width="{width}" data-pswp-height="{height}"
@@ -40,4 +47,15 @@
     <!-- START BLOCK: tags -->
         <div class="photo_tags">{tags_html}</div>
     <!-- END BLOCK: tags -->
+</div>
+<!-- 11.2: the caption of the tile: the date of the shot, the camera
+     and who added the file -->
+<!-- START BLOCK: caption -->
+    <div class="photo_caption">
+        <!-- The dates and the camera (or who added, when there is no
+             exif at all) -->
+        <div class="photo_caption_meta">{caption_meta}</div>
+        <div class="photo_caption_author">{caption_author}</div>
+    </div>
+<!-- END BLOCK: caption -->
 </div>

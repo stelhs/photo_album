@@ -121,6 +121,8 @@ class AlbumPresenter():
                'tags': meta.get('tags', []),
                'privacy': meta.get('privacy', 'public'),
                'createdBy': meta.get('createdBy'),
+               # 11.2: who added the file - the caption under the tile
+               'createdByLogin': s.albums.userLogin(meta.get('createdBy')),
                'url': '/api/media/%s' % hash,
                'thumb': thumb,
                'preview': preview}

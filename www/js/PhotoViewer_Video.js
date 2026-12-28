@@ -1,6 +1,7 @@
 import { notify, downloadBlob } from './PhotoViewer.js'
-import { captionMetaText, closeInfoPanel, infoPanelOpen,
-         syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
+import { closeInfoPanel, infoPanelOpen, syncInfoPanel,
+         toggleInfoPanel, visualRect } from './InfoPanel.js'
+import { assignTileCaption, captionMetaText } from './Caption.js'
 import { tagsHtml } from './Tags.js'
 import { layerClose, layerPush } from './NavLayers.js'
 
@@ -57,6 +58,9 @@ export function videoTileHtml(provider, row) {
     if (tagsText)
         tpl.assign('tags', {'tags_text': escapeHtml(tagsText),
                             'tags_html': tagsHtml(row['tags'] || [])})
+    // 11.2: the caption under the poster: the date of the recording, the
+    // camera and who added the file
+    assignTileCaption(tpl, row, !provider.sharePage)
     return tpl.result()
 }
 

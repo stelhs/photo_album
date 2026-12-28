@@ -127,6 +127,32 @@ function breadcrumbsHtml(provider, folder) {
 
 // Copy text to the clipboard. Over http in a local network
 // navigator.clipboard is unavailable, so there is a fallback.
+// 13.4.4: the sha256 of a file as lowercase hex, computed in the browser
+// (crypto.subtle) before the upload: the storage is asked whether it
+// already has that very file and, when it has, the body is not sent at
+// all. A file bigger than maxBytes is not hashed ('' comes back): reading
+// a whole film into memory of a phone is worse than sending it once.
+function fileSha256(file, maxBytes=64000000) {
+    return new Promise((resolve) => {
+        const subtle = window.crypto && window.crypto.subtle
+        if (!subtle || !file || file.size > maxBytes) {
+            resolve('')
+            return
+        }
+        Promise.resolve(file.arrayBuffer()).then((buffer) => {
+            return subtle.digest('SHA-256', buffer)
+        }).then((digest) => {
+            const bytes = new Uint8Array(digest)
+            let hex = ''
+            for (let i = 0; i < bytes.length; i++) {
+                const part = bytes[i].toString(16)
+                hex += part.length < 2 ? '0' + part : part
+            }
+            resolve(hex)
+        }).catch(() => resolve(''))
+    })
+}
+
 function copyToClipboard(text) {
     if (navigator.clipboard && window.isSecureContext)
         return navigator.clipboard.writeText(text)

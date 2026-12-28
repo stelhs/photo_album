@@ -3,6 +3,8 @@
      photos and videos of the current level.
      Order: the address line (breadcrumbs) -> folders, photos, videos ->
      the action buttons and the archives.
+     Marks: breadcrumbs_html, cols (how many columns of the folder cards
+            to show: 1, 2 or 3 - the choice of the user, 11.11).
      Blocks:
        folder_header       - the header of the opened folder: name,
                              description and the counters (10.4.1);
@@ -60,8 +62,41 @@
 
     <!-- Subfolders -->
     <!-- START BLOCK: folders_section -->
-        <div class="section_title">Папки</div>
-        <div class="album_list" id="folder_list">
+        <!-- 11.11: the folders section with the switcher of the columns
+             (1, 2 or 3; the choice is kept in the options of the user) -->
+        <div class="section_title section_title_row">
+            <span class="section_title_text">Папки</span>
+            <span class="cols_switch" id="folder_cols"
+                  title="Сколько колонок папок показывать">
+                <a class="cols_btn" data-cols="1"
+                   title="В одну колонку"
+                   onclick="ui.pushUiEvent('folderColumns', {cols: '1'})">
+                    <svg viewBox="0 0 24 24" width="16" height="16"
+                         fill="currentColor" aria-hidden="true">
+                        <rect x="7" y="4" width="10" height="16" rx="2"/>
+                    </svg></a>
+                <a class="cols_btn" data-cols="2"
+                   title="В две колонки"
+                   onclick="ui.pushUiEvent('folderColumns', {cols: '2'})">
+                    <svg viewBox="0 0 24 24" width="16" height="16"
+                         fill="currentColor" aria-hidden="true">
+                        <rect x="3" y="4" width="8" height="16" rx="2"/>
+                        <rect x="13" y="4" width="8" height="16" rx="2"/>
+                    </svg></a>
+                <a class="cols_btn" data-cols="3"
+                   title="В три колонки"
+                   onclick="ui.pushUiEvent('folderColumns', {cols: '3'})">
+                    <svg viewBox="0 0 24 24" width="16" height="16"
+                         fill="currentColor" aria-hidden="true">
+                        <rect x="2" y="4" width="5.5" height="16" rx="1.5"/>
+                        <rect x="9.2" y="4" width="5.5" height="16"
+                              rx="1.5"/>
+                        <rect x="16.4" y="4" width="5.5" height="16"
+                              rx="1.5"/>
+                    </svg></a>
+            </span>
+        </div>
+        <div class="album_list album_cols_{cols}" id="folder_list">
             <!-- START BLOCK: folder_row -->
                 {html}
             <!-- END BLOCK: folder_row -->

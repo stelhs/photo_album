@@ -600,6 +600,52 @@ class Album():
             row['link'] = row['name']
             return row
 
+    def linkBlob(s, hash, origName, createdBy=None):
+        """Links a blob that is already in the storage (13.4.4).
+
+        The file is not uploaded again: the client sends only the hash of
+        a file the storage already has, and the folder gets a link to
+        that very blob (17.18: one blob is linked by one symlink per
+        album).
+
+        Args:
+            hash (str): the sha256 hash of the file content.
+            origName (str): the name of the link the user wants; it is
+                cleaned to a safe link name.
+            createdBy (int or None): the id of the user who uploads (the
+                blob keeps its own author, the link has none).
+        Returns:
+            dict: the tile row of the link (AlbumPresenter.photoDict)
+                with 'link' and 'duplicate' (True: the album already had
+                this very blob).
+        Raises:
+            BlobHashError: the hash is not a sha256 hash.
+            BlobNotFound: the storage has no blob with that hash.
+            PhotoError: the link file cannot be created.
+        """
+        value = Album.Blob.Hash.parse(str(hash or '').strip().lower())
+        if value is None:
+            raise BlobHashError("not a blob hash: %s" % hash)
+        blobName = s.albums.blobs.blobNameByHash(str(value))
+        if not blobName:
+            raise BlobNotFound("blob %s is not in the storage" % value)
+        kind = s.albums.blobs.kindOfBlob(blobName)
+        linkNameOrig = s.albums.cleanLinkName(origName or 'media')
+        with s.albums.lock:
+            linkName = s.linkForBlob(blobName)
+            if linkName is None:
+                linkName = s.albums.uniqueLinkName(linkNameOrig, s.links)
+                if not s.albums._createSymlink(s, linkName, blobName):
+                    raise PhotoError("can't create link %s" % linkName)
+                s.links[linkName] = blobName
+            s.albums.saveTree()
+            s.albums.saveLinkMap()
+            s.albums.blobs.recalcMetadataFile(kind)
+            row = s.presenter().photoDict(linkName)
+            row['duplicate'] = True
+            row['link'] = row['name']
+            return row
+
     def uploadPhoto(s, origName, body, mime='', createdBy=None):
         """Puts one photo (a whole body in memory) into this album.
 

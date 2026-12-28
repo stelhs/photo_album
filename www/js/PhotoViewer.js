@@ -1,5 +1,6 @@
-import { captionMetaText, closeInfoPanel, infoPanelOpen,
-         syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
+import { closeInfoPanel, infoPanelOpen, syncInfoPanel,
+         toggleInfoPanel, visualRect } from './InfoPanel.js'
+import { captionMetaText } from './Caption.js'
 import { syncFoldersPanel, toggleFoldersPanel } from './FoldersPanel.js'
 import { layerClose, layerPush } from './NavLayers.js'
 import { tagsHtml } from './Tags.js'

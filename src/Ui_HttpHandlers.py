@@ -78,6 +78,8 @@ class UiHttpHandlers():
                                    s.userPassword)
         s.httpServer.setReqHandler("POST", "/api/user/superprivate",
                                    s.userSuperprivate)
+        s.httpServer.setReqHandler("POST", "/api/user/columns",
+                                   s.userColumns)
         s.httpServer.setReqHandler("GET", "/api/audit", s.auditList)
 
         s.httpServer.setReqHandler("GET", "/api/folders", s.albumsList)
@@ -93,6 +95,8 @@ class UiHttpHandlers():
 
         s.httpServer.setReqHandler("POST", "/api/folder/photo", s.photoUpload,
                                    errLog=True, streamBody=True)
+        s.httpServer.setReqHandler("POST", "/api/folder/photo/link",
+                                   s.photoLink)
         s.httpServer.setReqHandler("POST", "/api/folder/photo/delete",
                                    s.photoDelete)
         s.httpServer.setReqHandler("POST", "/api/folder/photos/copy",
@@ -1196,6 +1200,31 @@ class UiHttpHandlers():
         return {'userInfo': user.publicInfo()}
 
 
+    def userColumns(s, args, conn):
+        """Saves how many columns of the folder cards the user wants (11.11).
+
+        The choice lives in users.json (the options of the user), so it
+        follows the user to any device.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the number of columns that was saved.
+        """
+        user, access = s.userAccess(conn)
+        data = conn.bodyJson()
+        columns = data.get('columns', data.get('album_columns'))
+        user.setAlbumColumns(columns)
+        s.audit(user, 'userColumns', str(user.id()),
+                details={'columns': user.albumColumns()})
+        return {'columns': user.albumColumns(),
+                'userInfo': user.publicInfo()}
+
+
     def auditList(s, args, conn):
         """Writes to the audit journal: list.
 
@@ -1675,8 +1704,17 @@ class UiHttpHandlers():
         if not access.canCreate(parentPath):
             raise HttpHandlerError("access denied", "accessDenied")
         blobs = s.albums.blobs
+        # 13.4.4: the client hashed the file itself: when the storage
+        # already has that very blob, the body is not sent at all - the
+        # folder gets a link to the existing file
+        fileHash = str(data.get('hash') or '').strip()
+        duplicate = False
+        if fileHash and blobs.exists(fileHash):
+            duplicate = True
         ext = os.path.splitext(name)[1].lstrip('.').lower()
         kind = blobs.kindForExt(ext) or 'photo'
+        if duplicate:
+            kind = blobs.kindOfBlob(blobs.blobNameByHash(fileHash))
         quota = blobs.quotaLimit()
         used = blobs.videoUsed() if kind == 'video' else 0
         quotaLeft = blobs.quotaLeft() if kind == 'video' else None
@@ -1685,14 +1723,18 @@ class UiHttpHandlers():
         ok = True
         reason = ''
         message = ''
-        try:
-            blobs.checkSizeLimit(size, kind, name)
-            blobs.checkSpace(size, kind, name)
-        except UploadError as e:
-            ok = False
-            reason = e.code()
-            message = str(e)
-        return {'ok': ok, 'kind': kind, 'duplicate': False,
+        # 13.4.4: a file the storage already has is not sent again, so
+        # the space and the quota are not checked for it
+        if not duplicate:
+            try:
+                blobs.checkSizeLimit(size, kind, name)
+                blobs.checkSpace(size, kind, name)
+            except UploadError as e:
+                ok = False
+                reason = e.code()
+                message = str(e)
+        return {'ok': ok, 'kind': kind, 'duplicate': duplicate,
+                'hash': fileHash if duplicate else '',
                 'willTake': size, 'quota': quota, 'used': used,
                 'quotaLeft': quotaLeft, 'freeSpace': free,
                 'reserve': reserve, 'reason': reason,
@@ -1781,6 +1823,83 @@ class UiHttpHandlers():
                 details={'hash': media.get('hash'),
                          'size': media.get('size'),
                          'name': media.get('name')},
+                superPrivate=s.isSuperPath(folder.path()))
+        return s.uploadResult(media, folder, access)
+
+
+    def photoLink(s, args, conn):
+        """Links a blob that is already in the storage (13.4.4).
+
+        The client sends only the hash of the file (it hashed the file
+        itself and asked /api/upload/check first): the body is not sent
+        again, the folder gets a link to the existing blob. The answer
+        is the same as the answer of an upload (uploadResult).
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query
+                         string and the groups of the route) or the
+                         arguments of the call
+            conn (HttpServer.Connection): the client connection: the
+                                          request body, the cookies and
+                                          the answer
+        Returns:
+            dict: the link result: media row, path and the folder.
+        """
+        user, access = s.userAccess(conn)
+        data = conn.bodyJson()
+        name = str(data.get('name') or 'media')
+        hash = str(data.get('hash') or '').strip()
+        if not hash:
+            raise HttpHandlerError("hash is absent")
+        createDate = s.boolValue(data.get('createDateAlbum',
+                                          data.get('createDateFolder')))
+        if createDate:
+            parentPath = s.parentForCreate(
+                access, data.get('parentPath', data.get('path', '')))
+            try:
+                result = s.albums.linkDateMedia(
+                    parentPath, hash, name, createdBy=user.id(),
+                    albumName=data.get('albumName') or None)
+            except FolderNotFound as e:
+                raise HttpHandlerError(e, "notFound")
+            except CodedError as e:
+                raise HttpHandlerError(e, e.code())
+            except (BlobHashError, BlobNotFound) as e:
+                raise HttpHandlerError(e, "notFound")
+            except (UploadError, PhotoError, AlbumError) as e:
+                raise HttpHandlerError(e)
+            folder = s.albums.albumByPath(result['path'])
+            media = result['media']
+            s.audit(user, s.uploadAction(media.get('kind')), folder.path(),
+                    details={'hash': media.get('hash'),
+                             'size': media.get('size'),
+                             'name': media.get('name'),
+                             'link': True},
+                    superPrivate=s.isSuperPath(folder.path()))
+            return s.uploadResult(media, folder, access,
+                                  path=folder.path())
+        path = s.albums.normalizePath(data.get('path', ''))
+        if not path:
+            raise HttpHandlerError("access denied", "accessDenied")
+        folder = s.visibleFolder(access, path)
+        if not access.canCreate(folder.path()):
+            raise HttpHandlerError("access denied", "accessDenied")
+        try:
+            media = s.albums.linkMedia(folder.path(), hash, name,
+                                       createdBy=user.id())
+        except FolderNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except CodedError as e:
+            raise HttpHandlerError(e, e.code())
+        except (BlobHashError, BlobNotFound) as e:
+            raise HttpHandlerError(e, "notFound")
+        except (UploadError, PhotoError, AlbumError) as e:
+            raise HttpHandlerError(e)
+        s.audit(user, s.uploadAction(media.get('kind')), folder.path(),
+                details={'hash': media.get('hash'),
+                         'size': media.get('size'),
+                         'name': media.get('name'),
+                         'link': True},
                 superPrivate=s.isSuperPath(folder.path()))
         return s.uploadResult(media, folder, access)
 

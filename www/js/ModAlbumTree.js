@@ -1,5 +1,6 @@
 import { ModuleBase } from './ModuleBase.js'
 import { Ui } from './Ui.js'
+import { assignTileCaption, cameraLabel } from './Caption.js'
 import { lightboxOpen, registerViewerUi } from './PhotoViewer.js'
 import { bindVideoTiles, videoItemsFromRows, videoTileHtml }
     from './PhotoViewer_Video.js'
@@ -54,8 +55,11 @@ export class ModAlbumTree extends ModuleBase {
         const videos = folder['videos'] || []
 
         const tpl = this.ui.tplOpen('mod_album_tree.html')
+        // 11.11: how many columns of the folder cards the user chose
+        // (1 by default, kept in the options of the user in users.json)
         tpl.assign(null, {'breadcrumbs_html':
-            breadcrumbsHtml(this.ui, folder)})
+            breadcrumbsHtml(this.ui, folder),
+            'cols': this.columns()})
         // 10.4.1: the header of the opened folder - its name, description
         // and the counters "N фото · M видео · K подпапок" (the same line
         // as on the folder page); the root level has no header
@@ -135,6 +139,7 @@ export class ModAlbumTree extends ModuleBase {
         setTimeout(() => {
             this.initLightbox(openIndex)
             this.initVideos(videos, shareMaxSize)
+            this.syncColumns()
             this.watchMore()
             if (inProgress) {
                 const boxEl = $$('archive_status')
@@ -219,8 +224,8 @@ export class ModAlbumTree extends ModuleBase {
             'canEdit': photo['canEdit'] ? '1' : '',
             'canDelete': photo['canDelete'] ? '1' : '',
             'date': escapeHtml(photo['dateTaken'] || ''),
-            'camera': escapeHtml(photo['cameraModel'] ||
-                                 photo['cameraMake'] || '')})
+            'camera': escapeHtml(cameraLabel(photo['cameraMake'],
+                                             photo['cameraModel']))})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText) {
@@ -228,7 +233,52 @@ export class ModAlbumTree extends ModuleBase {
                        {'tags_text': escapeHtml(tagsText),
                         'tags_html': tagsHtml(photo['tags'] || [])})
         }
+        // 11.2: the caption under the photo: the date of the shot, the
+        // camera and who added the file
+        assignTileCaption(tpl, photo)
         return tpl.result()
+    }
+
+    // 11.11: the number of columns of the folder cards (1, 2 or 3)
+    columns() {
+        const info = this.ui.userInfo || {}
+        const cols = Number(info['columns'] || 1)
+        return (cols >= 1 && cols <= 3) ? cols : 1
+    }
+
+    // Marks the button of the current number of columns
+    syncColumns() {
+        const box = $$('folder_cols')
+        if (!box)
+            return
+        const cols = this.columns()
+        for (let btn of box.querySelectorAll('.cols_btn')) {
+            const active = Number(btn.dataset['cols'] || 0) == cols
+            btn.classList.toggle('active', active)
+        }
+    }
+
+    // 11.11: the columns of the folder cards are a choice of the user:
+    // it is saved in users.json (the options of the user) and works on
+    // every device of that user
+    async onFolderColumns(evData={}) {
+        const cols = Number(evData['cols'] || 1)
+        try {
+            const resp = await this.ui.requestPost('/api/user/columns',
+                                                   {'columns': cols})
+            if (this.ui.userInfo)
+                this.ui.userInfo['columns'] = resp['columns']
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            return
+        }
+        const list = $$('folder_list')
+        if (list) {
+            for (let n = 1; n <= 3; n++)
+                list.classList.toggle('album_cols_' + n, n == this.columns())
+        }
+        this.syncColumns()
     }
 
     stopLightbox() {
@@ -596,6 +646,8 @@ export class ModAlbumTree extends ModuleBase {
             return this.loadMore()
         case 'folderCreate':
             return this.onFolderCreate()
+        case 'folderColumns':
+            return this.onFolderColumns(evData)
         case 'folderDelete':
             return this.onFolderDelete()
         case 'downloadPhotos':

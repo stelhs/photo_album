@@ -1,9 +1,10 @@
 import { ModuleBase } from './ModuleBase.js'
 import { Ui } from './Ui.js'
+import { assignTileCaption, cameraLabel } from './Caption.js'
 import { FolderPicker } from './FolderPicker.js'
 import { applyViewerMeta, lightboxOpen, mediaHashOfUrl, previewSizeText,
          priorityUrl, registerViewerUi } from './PhotoViewer.js'
-import { captionMetaText } from './InfoPanel.js'
+import { captionMetaText } from './Caption.js'
 import { layerClose, layerPush } from './NavLayers.js'
 import { bindVideoTiles, videoItemsFromRows, videoTileHtml,
          openVideoViewer, fmtDuration } from './PhotoViewer_Video.js'
@@ -334,14 +335,17 @@ export class ModFolder extends ModuleBase {
             'canEdit': photo['canEdit'] ? '1' : '',
             'canDelete': photo['canDelete'] ? '1' : '',
             'date': escapeHtml(photo['dateTaken'] || ''),
-            'camera': escapeHtml(photo['cameraModel'] ||
-                                 photo['cameraMake'] || '')})
+            'camera': escapeHtml(cameraLabel(photo['cameraMake'],
+                                             photo['cameraModel']))})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)
             tpl.assign('tags',
                        {'tags_text': escapeHtml(tagsText),
                         'tags_html': tagsHtml(photo['tags'] || [])})
+        // 11.2: the caption under the photo: the date of the shot, the
+        // camera and who added the file
+        assignTileCaption(tpl, photo)
         return tpl.result()
     }
 

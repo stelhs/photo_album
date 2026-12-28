@@ -1165,6 +1165,13 @@ ck.check('public share navigates into a subfolder',
          'Подпапка', (st, out))
 # 13.4: the shared folder tells how many subfolders it has (the share
 # page shows "N фото · M видео · K подпапок" in the header)
+ck.check('the public folder rows keep the author of the file private '
+         '(11.2)',
+         st == 200 and shareRoot.get('photos') and
+         all('createdByLogin' not in row
+             for row in (shareRoot.get('photos') or []) +
+             (shareRoot.get('videos') or [])),
+         (shareRoot.get('photos') or [])[:1])
 ck.check('the public folder JSON carries the number of subfolders',
          shareRoot.get('childCount') == len(shareRoot.get('folders') or []) and
          shareRoot.get('childCount', 0) >= 1 and
@@ -1846,6 +1853,134 @@ ck.check('a warning file outside the storage is refused (17.10.1)',
          (out.get('reason') or '') and os.path.isfile('/etc/hosts'),
          (st, out))
 rightsAlbum.delete()
+
+# ===== 13.4.4: a file the storage already has is not sent again =====
+
+ck.section('13.4.4: a file with a known hash is only linked')
+st, out = admin.json('POST', '/api/folder', {'name': 'Хэши'})
+hashPath = out.get('path')
+body = photoBytes('hashfile')
+fileHash = sha(body)
+st, out = upload(admin, hashPath, 'first.png', body)
+ck.check('the first upload stores the file',
+         st == 200 and out.get('hash') == fileHash and
+         not out.get('duplicate'), (st, out))
+st, out = admin.json('GET', '/api/status')
+looseBefore = (out.get('summary') or {}).get('blobs', {})
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'first.png', 'size': len(body),
+                      'parentPath': hashPath, 'folder': hashPath,
+                      'hash': fileHash})
+ck.check('the check tells that the storage already has this very file',
+         st == 200 and out.get('ok') is True and
+         out.get('duplicate') is True and out.get('hash') == fileHash and
+         out.get('kind') == 'photo', (st, out))
+st, out = admin.json('POST', '/api/upload/check',
+                     {'name': 'fresh.png', 'size': len(body),
+                      'parentPath': hashPath, 'hash': '0' * 64})
+ck.check('an unknown hash is not a duplicate',
+         st == 200 and out.get('ok') is True and
+         not out.get('duplicate'), (st, out))
+# the same file into the same folder: no second link (17.18)
+st, out = admin.json('POST', '/api/folder/photo/link',
+                     {'path': hashPath, 'name': 'second.png',
+                      'hash': fileHash})
+ck.check('a link to the known file makes no second link in the folder',
+         st == 200 and out.get('duplicate') is True and
+         out.get('link') == 'first.png' and out.get('hash') == fileHash and
+         names((getFolder(admin, hashPath)[1]).get('photos')) ==
+         ['first.png'], (st, out))
+# the same file into another folder: only a link, the blob is not stored
+# twice and the body is not sent at all
+st, out = admin.json('POST', '/api/folder', {'name': 'Хэши-2'})
+hashPath2 = out.get('path')
+st, out = admin.json('POST', '/api/folder/photo/link',
+                     {'path': hashPath2, 'name': 'via_link.png',
+                      'hash': fileHash})
+ck.check('the link of a known file is made without the file body',
+         st == 200 and out.get('hash') == fileHash and
+         out.get('duplicate') is True and out.get('kind') == 'photo' and
+         out.get('path') == hashPath2 and
+         names((getFolder(admin, hashPath2)[1]).get('photos')) ==
+         ['via_link.png'], (st, out))
+st, out = admin.json('GET', '/api/status')
+looseAfter = (out.get('summary') or {}).get('blobs', {})
+ck.check('the linked file takes no new place in the blob storage',
+         looseAfter.get('photo') == looseBefore.get('photo') and
+         looseAfter.get('video') == looseBefore.get('video'),
+         (looseBefore, looseAfter))
+# the folder of the upload is made the same way (name or date)
+st, out = admin.json('POST', '/api/folder/photo/link',
+                     {'createDateAlbum': True, 'parentPath': hashPath,
+                      'name': 'dated.png', 'hash': fileHash,
+                      'albumName': 'Хэш-папка'})
+ck.check('a link into a new folder names the folder like an upload',
+         st == 200 and out.get('duplicate') is True and
+         (out.get('folder') or {}).get('name') == 'Хэш-папка' and
+         out.get('path', '').startswith(hashPath + '/') and
+         out.get('kind') == 'photo', (st, out))
+st, out = admin.json('POST', '/api/folder/photo/link',
+                     {'path': hashPath, 'name': 'bad.png',
+                      'hash': 'f' * 64})
+ck.check('a link to a file the storage has not is notFound',
+         st == 404, (st, out))
+st, out = admin.json('POST', '/api/folder/photo/link',
+                     {'path': hashPath, 'name': 'none.png'})
+ck.check('a link without a hash is refused',
+         out.get('status') == 'error' and 'hash' in (out.get('reason') or ''),
+         (st, out))
+st, out = admin.json('GET', urlFolder(hashPath))
+rows = (out.get('folder') or {}).get('photos') or []
+ck.check('a row of a photo tells who added the file (11.2)',
+         st == 200 and rows and rows[0].get('createdByLogin') == 'admin',
+         rows[:1])
+# another file with a name that is already taken in the folder gets its
+# own link name
+st, out = admin.json('POST', '/api/folder', {'name': 'Хэши-3'})
+hashPath3 = out.get('path')
+otherBody = photoBytes('hashfileother')
+st, out = upload(admin, hashPath3, 'other.png', otherBody)
+otherHash = out.get('hash')
+st, out = admin.json('POST', '/api/folder/photo/link',
+                     {'path': hashPath, 'name': 'first.png',
+                      'hash': otherHash})
+ck.check('a link with a taken name gets a link name of its own',
+         st == 200 and out.get('link') and
+         out.get('link') != 'first.png' and
+         out.get('hash') == otherHash and
+         sorted(names((getFolder(admin, hashPath)[1]).get('photos'))) ==
+         sorted(['first.png', out.get('link')]), (st, out))
+
+# ===== 11.11: the columns of the folder cards live in users.json =====
+
+ck.section('11.11: the columns of the folder cards are a user option')
+st, out = admin.json('GET', '/api/user')
+ck.check('the user info tells the columns (1 by default)',
+         st == 200 and out.get('userInfo', {}).get('columns') == 1,
+         out.get('userInfo'))
+st, out = admin.json('POST', '/api/user/columns', {'columns': 3})
+ck.check('the columns are saved in the options of the user',
+         st == 200 and out.get('columns') == 3 and
+         out.get('userInfo', {}).get('columns') == 3, (st, out))
+st, out = admin.json('GET', '/api/setup')
+ck.check('the setup carries the columns of the user',
+         st == 200 and (out.get('userInfo') or {}).get('columns') == 3,
+         out.get('userInfo'))
+with open(os.path.join(STORAGE, 'users.json'), encoding='utf-8') as fh:
+    usersJson = json.load(fh)
+adminRow = [u for u in usersJson.get('users', [])
+            if u.get('login') == 'admin'][0]
+ck.check('the choice is kept in users.json',
+         (adminRow.get('options') or {}).get('album_columns') == 3,
+         adminRow.get('options'))
+st, out = admin.json('POST', '/api/user/columns', {'columns': 9})
+ck.check('an unknown number of columns is not saved (1 is kept)',
+         st == 200 and out.get('columns') == 1, (st, out))
+st, out = admin.json('GET', '/api/audit?action=userColumns&limit=5')
+rows = out.get('entries') or []
+ck.check('the choice of the columns goes into the audit (27.4)',
+         st == 200 and rows and
+         all(r.get('action') == 'userColumns' for r in rows), rows[:3])
 
 # ===== final =====
 

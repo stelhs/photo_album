@@ -4,8 +4,9 @@
      used. Inside: a title, the common progress bar, the line
      "uploaded / speed / time left", the file list (rows from
      w_upload_row.html), the summary and the free video space,
-     an error and buttons: "Cancel" while uploading (stops it)
-     or "Close" after it is over.
+     an error and buttons: "Отмена" while uploading (stops it)
+     or "Далее" after it is over (the name and the path are applied,
+     then the folder opens in edit mode - 13.4.3).
      Above the progress there are two fields of the folder of the
      upload (7.4): the name of the album (empty - the folder with the
      date and the time, as by default) and the path where the folder is
@@ -48,9 +49,12 @@
             <a class="btn btn_small btn_red" id="upload_cancel_btn"
                onclick="ui.uploader.cancel()">Отмена</a>
         <!-- END BLOCK: cancel_btn -->
+        <!-- 13.4.3: "Далее" - the files are already in the folder, the
+             name and the path of the fields are applied and the folder
+             opens in edit mode (tags, description and the rest) -->
         <!-- START BLOCK: close_btn -->
-            <a class="btn btn_small btn_gray" id="upload_close_btn"
-               onclick="ui.uploader.closePanel()">Закрыть</a>
+            <a class="btn btn_small" id="upload_close_btn"
+               onclick="ui.uploader.onNext()">Далее</a>
         <!-- END BLOCK: close_btn -->
     </div>
 </div>

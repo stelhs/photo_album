@@ -178,7 +178,8 @@ export class ModStatus extends ModuleBase {
             return
         this.refreshing = true
         try {
-            const state = await this.ui.requestGet('/api/status')
+            // 24.10: the poll of the page is not a click: no spinner
+            const state = await this.ui.requestGet('/api/status', {}, true)
             this.state = state
             this.renderState(state)
             this.scheduleBusy(state)

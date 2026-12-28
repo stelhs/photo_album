@@ -61,6 +61,9 @@ export class Uploader {
         this.folderPathText = '/'
         this.fieldsChain = Promise.resolve()
         this.picker = null
+        // 13.4.4: the upload stands still while the folder picker above
+        // the window is loading (the picker gets the channel first)
+        this.pauseCount = 0
     }
 
     // Pauses between the tries of one file
@@ -215,6 +218,10 @@ export class Uploader {
             this.picker = new FolderPicker(this.ui)
         this.picking = true
         let target = null
+        // 13.4.4: the picker must draw at once even on a slow mobile
+        // link: the upload stops for a moment and gets the channel back
+        // after the folder list is on the screen
+        this.pauseForPicker()
         try {
             target = await this.picker.open({
                 'title': 'Куда положить папку',
@@ -223,6 +230,7 @@ export class Uploader {
                 'overModal': true})
         } finally {
             this.picking = false
+            this.resumeAfterPicker()
         }
         if (!target)
             return
@@ -234,6 +242,27 @@ export class Uploader {
         this.queueFieldChange(() => this.applyFolderPath())
     }
 
+    // 13.4.4: the upload is put on hold while the folder picker loads
+    // its list: the file that is on its way is stopped and goes into the
+    // queue again (the bytes already sent are lost, one file only), the
+    // next files wait for resumeAfterPicker
+    pauseForPicker() {
+        this.pauseCount += 1
+        const control = this.current
+        if (!control || !control.abort)
+            return
+        const row = this.rows[control.index]
+        if (row)
+            row.paused = true
+        try { control.abort() } catch (err) {}
+    }
+
+    resumeAfterPicker() {
+        this.pauseCount = Math.max(0, this.pauseCount - 1)
+        if (!this.pauseCount)
+            this.runQueue()
+    }
+
     // The changes of the two fields go one after another and never
     // while a file is on its way (uploadAttempt waits for this chain)
     queueFieldChange(fn) {
@@ -242,6 +271,31 @@ export class Uploader {
                 return
             this.panelError(err && err.message ? err.message : String(err))
         })
+    }
+
+    // 13.4.3: the folder of the upload gets the name and the place that
+    // the two fields say right now; waits for both requests and returns
+    // the final path of the folder
+    async applyFields() {
+        if (this.nameTimer) {
+            clearTimeout(this.nameTimer)
+            this.nameTimer = null
+        }
+        this.queueFieldChange(() => this.applyAlbumName())
+        this.queueFieldChange(() => this.applyFolderPath())
+        try {
+            await this.fieldsChain
+        } catch (err) {}
+        return this.targetPath
+    }
+
+    // 13.4.3: a file has just made the folder: the name and the path
+    // typed earlier could not be applied (the folder did not exist yet)
+    // - they are applied now, so the folder is right before "Далее"
+    applyFieldsLater() {
+        if (String(this.albumName || '').trim())
+            this.queueFieldChange(() => this.applyAlbumName())
+        this.queueFieldChange(() => this.applyFolderPath())
     }
 
     // The folder of the first uploaded file is renamed to the typed name
@@ -494,14 +548,28 @@ export class Uploader {
         this.runQueue()
     }
 
+    // 13.4.3: "Далее" of the finished upload (13.4.3): the name and the
+    // path of the fields are applied to the folder first (the user may
+    // have typed them after the last file), then the window is closed
+    // and the folder opens in edit mode. Everything is saved at this
+    // very moment: "Сохранить" there only adds tags and a description.
+    async onNext() {
+        if (this.uploading)
+            return
+        const path = await this.applyFields()
+        this.panelHide()
+        if (path !== null && path !== undefined && this.uploadedCount > 0)
+            await this.openUploaded(path)
+    }
+
     // The window may be closed only after the upload is over
     async closePanel() {
         if (this.uploading)
             return
+        const path = await this.applyFields()
         this.panelHide()
-        if (this.targetPath !== null && this.targetPath !== undefined &&
-                this.uploadedCount > 0)
-            await this.openUploaded(this.targetPath)
+        if (path !== null && path !== undefined && this.uploadedCount > 0)
+            await this.openUploaded(path)
     }
 
     // 6.5.4: after the upload - the folder in edit mode
@@ -516,11 +584,18 @@ export class Uploader {
     async checkFile(index) {
         const row = this.rows[index]
         const file = row.file
+        // 13.4.4: the hash of the file is computed in the browser: the
+        // storage says whether it already has that very file, and then
+        // the body is not sent at all
+        if (row.hash === undefined)
+            row.hash = await fileSha256(file)
+        const params = {'name': file.name, 'size': file.size,
+                        'parentPath': this.folderPath,
+                        'folder': this.folderPath}
+        if (row.hash)
+            params['hash'] = row.hash
         try {
-            return await this.ui.requestPost('/api/upload/check', {
-                'name': file.name, 'size': file.size,
-                'parentPath': this.folderPath,
-                'folder': this.folderPath})
+            return await this.ui.requestPost('/api/upload/check', params)
         } catch (err) {
             if (err instanceof Ui.AuthError)
                 throw err
@@ -528,22 +603,41 @@ export class Uploader {
         }
     }
 
+    // 7.4: the first file makes the new folder: its name is the typed
+    // album name or, when it is empty, the date and time; the folder is
+    // put into the chosen path
+    firstFileParams(file) {
+        const params = {'createDateAlbum': 1,
+                        'parentPath': this.folderPath,
+                        'name': file.name}
+        const albumName = String(this.albumName || '').trim()
+        if (albumName)
+            params['albumName'] = albumName
+        return params
+    }
+
+    // The parameters of one file: the first one makes the folder, the
+    // rest go into the folder that is already there
+    fileParams(file) {
+        if (this.targetPath === null || this.targetPath === undefined)
+            return this.firstFileParams(file)
+        return {'path': this.targetPath, 'name': file.name}
+    }
+
     fileUrl(file) {
-        if (this.targetPath === null || this.targetPath === undefined) {
-            // 7.4: the first file makes the new folder: its name is the
-            // typed album name or, when it is empty, the date and time;
-            // the folder is put into the chosen path
-            let url = '/api/folder/photo?createDateAlbum=1&parentPath=' +
-                      encodeURIComponent(this.folderPath) +
-                      '&name=' + encodeURIComponent(file.name)
-            const albumName = String(this.albumName || '').trim()
-            if (albumName)
-                url += '&albumName=' + encodeURIComponent(albumName)
-            return url
-        }
-        return '/api/folder/photo?path=' +
-               encodeURIComponent(this.targetPath) +
-               '&name=' + encodeURIComponent(file.name)
+        const params = this.fileParams(file)
+        const parts = []
+        for (let key of Object.keys(params))
+            parts.push(key + '=' + encodeURIComponent(params[key]))
+        return '/api/folder/photo?' + parts.join('&')
+    }
+
+    // 13.4.4: the same parameters for the link of a file the storage
+    // already has (the body is not sent at all)
+    linkParams(file, hash) {
+        const params = this.fileParams(file)
+        params['hash'] = hash
+        return params
     }
 
     // 13.4.1: a network failure means the connection broke or the server
@@ -566,6 +660,12 @@ export class Uploader {
         if (check && check['ok'] === false) {
             this.rowSet(index, 'error', 'отклонён: ' +
                         (check['message'] || 'файл не принят'))
+            return
+        }
+        // 13.4.4: the storage already has this very file: nothing is
+        // sent, the folder gets a link to it
+        if (check && check['duplicate'] && check['hash']) {
+            await this.linkRow(index, check['hash'])
             return
         }
         if (check && check['kind'] == 'video' && check['quota']) {
@@ -600,6 +700,39 @@ export class Uploader {
             pluralRu(Uploader.TRIES, 'попытка', 'попытки', 'попыток')))
     }
 
+    // 13.4.4: the file is already in the storage - only a link is made
+    async linkRow(index, hash) {
+        const row = this.rows[index]
+        const file = row.file
+        try {
+            await this.fieldsChain
+        } catch (err) {}
+        this.rowSet(index, 'upload', 'уже в хранилище — делаю ссылку…')
+        try {
+            const resp = await this.ui.requestPost(
+                '/api/folder/photo/link', this.linkParams(file, hash))
+            if (this.targetPath === null || this.targetPath === undefined) {
+                this.targetPath = resp['path']
+                this.applyFieldsLater()
+            }
+            row.loaded = row.size
+            this.rowSet(index, 'done', 'уже есть — ссылка создана')
+            this.progressRefresh()
+            return 'done'
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            if (row.cancelled || (err && err.errCode == 'aborted')) {
+                this.rowSet(index, 'cancelled', 'отменён')
+                return 'stop'
+            }
+            this.rowSet(index, 'error', 'ошибка: ' +
+                        (err.message || String(err)))
+            this.progressRefresh()
+            return 'stop'
+        }
+    }
+
     // One try to send the file: 'done', 'stop' (cancelled, refused) or
     // 'retry' (the connection broke: the file goes again)
     async uploadAttempt(index) {
@@ -630,14 +763,26 @@ export class Uploader {
                     this.rowSet(index, 'upload', text)
                     this.progressRefresh()
                 }, control)
-            if (this.targetPath === null || this.targetPath === undefined)
+            if (this.targetPath === null || this.targetPath === undefined) {
                 this.targetPath = resp['path']
+                this.applyFieldsLater()
+            }
             row.loaded = row.size
             this.rowSet(index, 'done', 'готово')
             return 'done'
         } catch (err) {
             if (err instanceof Ui.AuthError)
                 throw err
+            // 13.4.4: the file was stopped for the folder picker, not
+            // cancelled: it goes back into the queue and is sent again
+            // when the picker is closed
+            if (row.paused && err && err.errCode == 'aborted') {
+                row.paused = false
+                row.loaded = 0
+                this.rowSet(index, 'wait', 'в очереди')
+                this.pending.unshift(index)
+                return 'stop'
+            }
             if (row.cancelled || (err && err.errCode == 'aborted')) {
                 this.rowSet(index, 'cancelled', 'отменён')
                 return 'stop'
@@ -665,6 +810,9 @@ export class Uploader {
         this.uploading = true
         try {
             while (this.pending.length) {
+                // 13.4.4: the folder picker is loading its list now
+                while (this.pauseCount > 0)
+                    await sleep(100)
                 const index = this.pending.shift()
                 const row = this.rows[index]
                 if (!row || row.cancelled || row.state == 'done')
@@ -713,6 +861,7 @@ export class Uploader {
         this.uploadedCount = 0
         this.quotaText = ''
         this.fieldsChain = Promise.resolve()
+        this.pauseCount = 0
         this.startedAt = Date.now()
         this.rows = []
         this.pending = []

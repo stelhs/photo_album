@@ -421,7 +421,8 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   ensureAdmin. UsersUser (src/Users_User.py) — пользователь: логин,
   хеш пароля, имя, включён/заблокирован, сессии (несколько устройств
   сразу: code + срок), права (Options: админ, приватные, read_only,
-  доступные папки, суперприватные). Публичное и администраторское
+  доступные папки, суперприватные) и настройки вида (album_columns —
+  сколько колонок карточек альбомов, 1/2/3, по умолчанию 1; 11.11). Публичное и администраторское
   представление — publicInfo()/adminInfo(). Допустимые альбомы
   пользователя — UsersUser.Scope (src/Users_User_Scope.py): user.
   folderScope()/user.folders(), user.scope().
@@ -813,7 +814,12 @@ START BLOCK / END BLOCK).
       них — класс fp_over_modal; после создания новой папки дерево
       прокручивается к ней — scrollSelectedIntoView, 9.2.1), NavLayers
       (24.9: слои сайта и история браузера — layerPush/layerClose/
-      layerTop), ArchiveBox (архив), PhotoViewer/VideoViewer
+      layerTop), Caption (Caption.js: fmtShortDate, cameraLabel
+      «Olympus XZ-1», captionMetaText, tileCaption/assignTileCaption —
+      подписи плиток, просмотрщика, правки и «Сведений», 11.2.1), Busy
+      (Busy.js: busyStart/busyEnd/busyShown — спиннер медленной сети,
+      24.10; его же зовут Ui.request и Ui.render, а фоновые опросы идут
+      с quiet=true), ArchiveBox (архив), PhotoViewer/VideoViewer
       (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
       FoldersPanel (11.10: панель «Где ещё лежит это фото» в
       просмотрщике — круглая кнопка с папкой рядом с HD; правая колонка
@@ -951,6 +957,34 @@ START BLOCK / END BLOCK).
       отмечает фото, не открывая его. Кнопки «Назад» на страницах нет;
       правка папки, начатая из раздела «Альбомы» (&from=album_tree),
       после «Сохранить»/«Отмена» возвращает туда же (ModFolder.cancelLink).
+  Плитка и её подпись (11.2): photoTileHtml в ModFolder/ModAlbumTree и
+      Share.js отдаёт photo['createdByLogin'] (Album.Presenter.photoDict,
+      Albums.userLogin) в assignTileCaption — под фото/видео появляется
+      полоса .photo_caption: «23.10.2017 · Olympus XZ-1» и ниже «stelhs»
+      (имя файла не печатается; на публичной странице автора нет).
+      Фотография лежит в рамке .photo_frame (w_photo_tile.html), сетка
+      плиток minmax(140px, 1fr) — подпись переносится, а не обрезается.
+      Дата и камера считаются одним модулем Caption.js (cameraLabel:
+      «OLYMPUS IMAGING CORP.» + «XZ-1» → «Olympus XZ-1»), им же
+      пользуются подпись просмотрщика и «Сведения» (cameraText).
+  Карточки альбомов в разделе «Альбомы» (11.11): ModAlbumTree.columns()
+      читает ui.userInfo['columns'] (1/2/3, по умолчанию 1), шаблон
+      mod_album_tree.html ставит класс album_cols_N на #folder_list, а в
+      строке «Папки» справа показывает переключатель .cols_switch
+      (folderColumns → onFolderColumns → POST /api/user/columns →
+      Options.album_columns, users.json, publicInfo «columns»).
+  Кнопка «Далее» окна загрузки (13.4.3): Uploader.onNext →
+      applyFields() (гасит таймер набора, дожидается applyAlbumName и
+      applyFolderPath через fieldsChain) → panelHide → openUploaded
+      (#folder?path=...&edit=1). После первого файла то же делает
+      applyFieldsLater(), если имя и путь ввели раньше, чем появилась
+      папка.
+  Спиннер медленной сети (24.10): Ui.request/requestRaw и Ui.render
+      считают busyStart/busyEnd (Busy.js, шаблон w_busy.html), появляется
+      через 250 мс (Ui.BUSY_DELAY); фоновые опросы (TaskWindow long-poll,
+      ModStatus.refresh, Share.checkJson на публичной странице) идут
+      quiet=true и спиннер не показывают. Ui.renderSeq/contentSetPage не
+      дают ответу старого клика перерисовать страницу поверх новой.
   Миниатюры: в шаблонах плиток и карточек у картинки нет src — адрес в
       data-thumb (w_photo_tile, w_photo_edit_tile, w_video_tile,
       w_video_edit_tile, w_photo_result, w_video_result, w_folder_card,
@@ -1019,6 +1053,15 @@ value-помощники), где это не вредит скорости и �
   лимиты и место) -> albums._createSymlink -> Link.create -> обновление
   s.albums и снимка tree.json -> audit('photoUpload') -> ответ: строка
   плитки (folder.presenter().photoDict).
+
+  Файл, который уже есть в хранилище (13.4.4): Uploader.checkFile перед
+  каждым файлом считает sha256 в браузере (common.js fileSha256) и
+  отправляет его в POST /api/upload/check; при duplicate: true тело не
+  уходит вовсе — Uploader.linkRow зовёт POST /api/folder/photo/link ->
+  UiHttpHandlers.photoLink -> albums.linkMedia (Album.linkBlob) или
+  albums.linkDateMedia (новая папка) -> ссылка на существующий блоб
+  (blobs.blobNameByHash) -> ответ тот же uploadResult, строка плитки
+  «уже есть — ссылка создана».
 
 8.2. Открытие папки.
   hash #folder?path=a/b -> ModFolder.html -> GET /api/folder?path=a/b ->
@@ -1203,6 +1246,15 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
         'indastrial', 'море.jpg', readChunk, contentLength=len(data),
         mime='image/jpeg', albumName='Отпуск 2024')
     res['path']                              # 'indastrial/otpusk-2024'
+    # файл, который уже есть в хранилище: ссылка без второй загрузки (13.4.4)
+    h = res['hash']                          # sha256 содержимого
+    row = album.linkBlob(h, 'ещё-раз.jpg')   # строка плитки, duplicate=True
+    row['link']                              # имя ссылки в папке
+    album.linkForBlob(row['blob'])           # та же ссылка (17.18)
+    res2 = pa.albums.linkDateMedia(
+        'indastrial', h, 'море.jpg', albumName='Ещё папка')
+    res2['path']                             # 'indastrial/eshche-papka'
+    pa.albums.userLogin(1)                   # 'admin' (кто добавил файл)
     Вид (фото или видео) определяется по содержимому файла, файл читается
     кусками (большое видео не грузится в память целиком), лимиты квоты и
     свободного места проверяются как при загрузке из браузера. Повторная
@@ -1441,6 +1493,9 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     admin.name(), admin.login(), admin.id()
     admin.isAdmin(), admin.readOnly()
     admin.options()                     # Options: права пользователя
+    admin.albumColumns()                # 1 — колонки карточек альбомов
+    admin.setAlbumColumns(3)            # сохраняется в users.json
+    admin.options().albumColumns()      # 3
     user = pa.users.register('Иван', 'ivan', 'пароль')
     pa.users.updateUser(user.id(), name='Иван Петров')
     pa.users.deleteUser(user.id())

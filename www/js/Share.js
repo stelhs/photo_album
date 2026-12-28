@@ -4,7 +4,9 @@ import { bindVideoTiles, videoItemsFromRows, videoTileHtml }
     from './PhotoViewer_Video.js'
 import { ArchiveBox } from './Archives_UI.js'
 import { tagsHtml } from './Tags.js'
+import { assignTileCaption, cameraLabel } from './Caption.js'
 import { ThumbQueue } from './ThumbQueue.js'
+import { busyEnd, busyStart } from './Busy.js'
 
 // 21.4: the share page keeps the same long-poll of the task state
 const WAIT_SECONDS = 25
@@ -207,7 +209,17 @@ class SharePage {
         return new StrontiumTpl(this.templates[fName], marks)
     }
 
+    // 24.10: a slow answer shows the spinner here too
     async checkJson(url, opts={}) {
+        busyStart(this, 250)
+        try {
+            return await this.checkJsonRaw(url, opts)
+        } finally {
+            busyEnd()
+        }
+    }
+
+    async checkJsonRaw(url, opts={}) {
         const resp = await fetch(url, opts)
         let data = null
         try {
@@ -508,13 +520,17 @@ class SharePage {
             'meta': '',
             'canEdit': '',
             'canDelete': '',
-            'date': '',
-            'camera': ''})
+            'date': escapeHtml(photo.dateTaken || ''),
+            'camera': escapeHtml(cameraLabel(photo.cameraMake,
+                                             photo.cameraModel))})
         if (desc)
             tpl.assign('description', {'description': escapeHtml(desc)})
         if (tagsText)
             tpl.assign('tags', {'tags_text': escapeHtml(tagsText),
                                 'tags_html': tagsHtml(photo.tags || [])})
+        // 11.2: the caption under the photo: the date of the shot and
+        // the camera; a stranger does not see who uploaded the file
+        assignTileCaption(tpl, photo, false)
         return tpl.result()
     }
 

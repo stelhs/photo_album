@@ -1,4 +1,5 @@
 import { layerClose, layerPush } from './NavLayers.js'
+import { cameraLabel, fmtShortDate } from './Caption.js'
 // The "Info" panel of the photo and video viewers (11.5): the exif
 // of a photo or the metadata of a video. On a desktop it is a column on
 // the right, on a phone - a sheet from below (styles in ui.css:
@@ -51,29 +52,6 @@ export function fmtLongDate(iso) {
 }
 
 
-// "2017-10-23T20:16:54" -> "23.10.2017"
-export function fmtShortDate(iso) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''))
-    if (!m)
-        return ''
-    return m[3] + '.' + m[2] + '.' + m[1]
-}
-
-
-// The short line under a photo or a video (10.5):
-// "23.10.2017 · OLYMPUS XZ-1" or "20.12.2015 · iPhone 8"
-export function captionMetaText(dateIso, make, model) {
-    const parts = []
-    const date = fmtShortDate(dateIso)
-    if (date)
-        parts.push(date)
-    const camera = String(model || make || '').trim()
-    if (camera)
-        parts.push(camera)
-    return parts.join(' · ')
-}
-
-
 function pad2(n) {
     return n < 10 ? '0' + n : '' + n
 }
@@ -120,15 +98,10 @@ function fmtChannels(count) {
 }
 
 
+// 11.2: the same camera name as in the caption of the viewer
+// ("Olympus XZ-1")
 function cameraText(info) {
-    const make = String(info['cameraMake'] || '').trim()
-    const model = String(info['cameraModel'] || '').trim()
-    if (make && model) {
-        if (model.indexOf(make) == 0)
-            return model
-        return make + ' ' + model
-    }
-    return model || make
+    return cameraLabel(info['cameraMake'], info['cameraModel'])
 }
 
 

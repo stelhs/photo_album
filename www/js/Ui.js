@@ -12,6 +12,7 @@ import { PhotoCard } from './PhotoCard.js'
 import { ThumbQueue } from './ThumbQueue.js'
 import { startTaskWatch, taskStateNow, taskWindowState }
     from './TaskWindow.js'
+import { busyEnd, busyStart } from './Busy.js'
 
 // 17.9: the text shown on the page while a long task closes the site
 function maintenanceText() {
@@ -43,6 +44,10 @@ export class Ui {
     // while a file is on its way to the server (ms): then the upload
     // is aborted as a network failure and the file is sent again
     static STALL_MS = 45000
+
+    // 24.10: how long a request may take before the spinner appears
+    // (ms): a fast answer never flashes it
+    static BUSY_DELAY = 250
 
     constructor() {
         this.templates = {}
@@ -156,7 +161,29 @@ export class Ui {
         }, 1500)
     }
 
+    // 24.10: a page change on a slow network: the spinner is on the
+    // screen while the new page is on its way
     async render(retried=false) {
+        const seq = (this.renderSeq = (this.renderSeq || 0) + 1)
+        busyStart(this, Ui.BUSY_DELAY)
+        try {
+            await this.renderPage(seq, retried)
+        } finally {
+            busyEnd()
+        }
+    }
+
+    // 24.10: a page is put on the screen only when it is the page of the
+    // last render: the slow answer of an old click does not replace the
+    // page the user asked for later
+    contentSetPage(seq, html) {
+        if (seq != this.renderSeq)
+            return false
+        this.contentSet(html)
+        return true
+    }
+
+    async renderPage(seq, retried=false) {
         // 21.3: the page is being changed: the thumbnails of the old
         // one let their connections go, so the request of the new page
         // does not wait behind the pictures
@@ -167,7 +194,7 @@ export class Ui {
 
         if (!module) {
             tpl.assign('page_404')
-            this.contentSet(tpl.result())
+            this.contentSetPage(seq, tpl.result())
             return
         }
 
@@ -176,7 +203,7 @@ export class Ui {
                 const html = await module.html(args)
                 tpl.assign('page', {'topbar_title': 'Фотоальбом'})
                 tpl.assign('module_html', {'html': html})
-                this.contentSet(tpl.result())
+                this.contentSetPage(seq, tpl.result())
                 return
             }
 
@@ -189,7 +216,7 @@ export class Ui {
             tpl.assign('logout_btn',
                        {'user_name': escapeHtml(this.userInfo.name)})
             tpl.assign('module_html', {'html': html})
-            this.contentSet(tpl.result())
+            this.contentSetPage(seq, tpl.result())
         } catch (err) {
             switch(true) {
             case err instanceof Ui.AuthError:
@@ -203,17 +230,17 @@ export class Ui {
                 const state = await taskStateNow()
                 if (!state.maintenance && !retried) {
                     // the task ended while the page was loading
-                    return await this.render(true)
+                    return await this.renderPage(seq, true)
                 }
                 tpl.assign('page_maintenance',
                            {'message': escapeHtml(maintenanceText())})
-                this.contentSet(tpl.result())
+                this.contentSetPage(seq, tpl.result())
                 return
             }
             case err instanceof Ui.Error:
             case err instanceof ModuleBase.Error:
                 tpl.assign('page_500', {'msg': escapeHtml(err)})
-                this.contentSet(tpl.result())
+                this.contentSetPage(seq, tpl.result())
                 return
             default:
                 throw err;
@@ -239,7 +266,24 @@ export class Ui {
         module.uiEventHandler(evType, evData, args)
     }
 
-    async request(url, opts={}) {
+    // 24.10: every request of the site goes through here: while it is
+    // on its way (a slow mobile link) the spinner tells that the click
+    // went through
+    // quiet: a background request of the page (the long-poll of the
+    // task state, the poll of the "Status" page): it must not show the
+    // spinner - it is not a click of the user
+    async request(url, opts={}, quiet=false) {
+        if (quiet)
+            return await this.requestRaw(url, opts)
+        busyStart(this, Ui.BUSY_DELAY)
+        try {
+            return await this.requestRaw(url, opts)
+        } finally {
+            busyEnd()
+        }
+    }
+
+    async requestRaw(url, opts={}) {
         let resp = null
         try {
             resp = await fetch(url, opts)
@@ -282,24 +326,24 @@ export class Ui {
         return data
     }
 
-    async requestGet(url, params={}) {
+    async requestGet(url, params={}, quiet=false) {
         if (Object.keys(params).length) {
             const urlParams = new URLSearchParams(params)
             url += sprintf("?%s", urlParams)
         }
-        return this.request(url, {credentials: 'same-origin'})
+        return this.request(url, {credentials: 'same-origin'}, quiet)
     }
 
-    async requestPost(url, params={}) {
+    async requestPost(url, params={}, quiet=false) {
         return this.request(url, {method: 'POST',
                                   credentials: 'same-origin',
                                   headers: {'Content-Type': 'application/json',
                                             'X-Requested-With':
                                                 'XMLHttpRequest'},
-                                  body: JSON.stringify(params)})
+                                  body: JSON.stringify(params)}, quiet)
     }
 
-    async requestDelete(url, params={}) {
+    async requestDelete(url, params={}, quiet=false) {
         let query = ''
         if (Object.keys(params).length) {
             const urlParams = new URLSearchParams(params)

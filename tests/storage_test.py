@@ -2927,6 +2927,86 @@ dupC.delete()
 dupD.delete()
 dupHashD = None
 
+# ===== 13.4.4: a blob the storage already has is linked, not stored ====
+
+ck.section('13.4.4: linkBlob links a blob that is already in the storage')
+linkA = albums.createAlbum('', 'Ссылки A', createdBy=1)
+linkB = albums.createAlbum('', 'Ссылки B', createdBy=1)
+linkA.uploadPhoto('pic.png', PNG + b'link-blob', 'image/png', createdBy=1)
+linkBlobName = list(linkA.links.values())[0]
+linkHash = linkBlobName.split('.')[0]
+linkRow = linkB.linkBlob(linkHash, 'pic.png', createdBy=1)
+ck.check('13.4.4: Album.linkBlob links the existing blob',
+         linkBlobName in linkB.links.values() and
+         linkRow.get('hash') == linkHash and
+         linkRow.get('duplicate') is True and
+         linkRow.get('link') == 'pic.png' and
+         linkB.linkForBlob(linkBlobName) == 'pic.png', linkRow)
+linkRow2 = linkB.linkBlob(linkHash, 'other.png', createdBy=1)
+ck.check('13.4.4: a second link into the same folder adds nothing (17.18)',
+         linkRow2.get('link') == 'pic.png' and
+         sorted(linkB.links.keys()) == ['pic.png'],
+         sorted(linkB.links.keys()))
+linkRow3 = linkB.linkBlob(linkHash.upper(), 'pic-upper.png')
+ck.check('13.4.4: the hash is compared without the case',
+         linkRow3.get('link') == 'pic.png' and
+         sorted(linkB.links.keys()) == ['pic.png'], linkRow3)
+try:
+    linkB.linkBlob('f' * 64, 'none.png')
+    linkErr = None
+except Exception as e:
+    linkErr = e
+names = [type(e).__name__ for e in (linkErr,)]
+ck.check('13.4.4: a hash the storage has not is BlobNotFound',
+         names == ['BlobNotFound'], linkErr)
+try:
+    linkB.linkBlob('not-a-hash', 'none.png')
+    linkErr2 = None
+except Exception as e:
+    linkErr2 = e
+ck.check('13.4.4: a broken hash is BlobHashError',
+         type(linkErr2).__name__ == 'BlobHashError', linkErr2)
+ck.check('13.4.4: a row of a photo tells who added the file (11.2)',
+         linkRow.get('createdByLogin') == 'admin', linkRow)
+beforeLink = len(blobs.physical)
+linkDate = albums.linkDateMedia('', linkHash, 'dated.png', createdBy=1,
+                                albumName='Ссылки Дата')
+ck.check('13.4.4: a link into a new folder names it by the album name',
+         (linkDate.get('folder') or {}).get('name') == 'Ссылки Дата' and
+         linkDate.get('path', '').endswith('ssylki-data') and
+         len(blobs.physical) == beforeLink, linkDate)
+datedAlbum = albums.albumByPath(linkDate['path'])
+ck.check('13.4.4: the new folder has the link to the known blob',
+         datedAlbum.linkForBlob(linkBlobName) == 'dated.png',
+         sorted(datedAlbum.links.keys()))
+ck.check('13.4.4: Albums.userLogin knows the login of the author',
+         albums.userLogin(1) == 'admin' and albums.userLogin(None) == '' and
+         albums.userLogin(9999) == '',
+         (albums.userLogin(1), albums.userLogin(None),
+          albums.userLogin(9999)))
+datedAlbum.delete()
+linkA.delete()
+linkB.delete()
+
+# ===== 11.11: the columns of the folder cards are an option of the user ====
+
+ck.section('11.11: the columns of the folder cards')
+opt = Options({})
+ck.check('11.11: one column of the folder cards by default',
+         opt.albumColumns() == 1, opt.albumColumns())
+ck.check('11.11: the option takes 1, 2 or 3 columns',
+         opt.setAlbumColumns(3).albumColumns() == 3 and
+         opt.setAlbumColumns('2').albumColumns() == 2 and
+         opt.setAlbumColumns(9).albumColumns() == 1 and
+         opt.setAlbumColumns('').albumColumns() == 1,
+         (opt.setAlbumColumns(3).albumColumns(),
+          opt.setAlbumColumns(9).albumColumns()))
+ck.check('11.11: the option survives the JSON of the options',
+         Options(opt.setAlbumColumns(2).toJson()).albumColumns() == 2 and
+         opt.updated({'album_columns': 3}).albumColumns() == 3 and
+         opt.updated({'read_only': True}).albumColumns() == 1,
+         opt.toJson())
+
 # ===== final: summary after all operations =====
 
 ck.section('final state')

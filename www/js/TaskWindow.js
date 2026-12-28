@@ -61,7 +61,7 @@ export async function taskStateNow() {
     let data = null
     const seq = ui.authSeq || 0
     try {
-        data = await ui.requestGet('/api/task')
+        data = await ui.requestGet('/api/task', {}, true)
     } catch (err) {
         return lastState
     }
@@ -97,8 +97,9 @@ async function runLoop() {
         let data = null
         const seq = ui.authSeq || 0
         try {
+            // 24.10: the long-poll is not a click of the user: no spinner
             data = await ui.requestGet('/api/task',
-                                       {'wait': WAIT_SECONDS})
+                                       {'wait': WAIT_SECONDS}, true)
             retryIndex = 0
         } catch (err) {
             data = null
@@ -205,7 +206,7 @@ function clockText(seconds) {
 async function pollOnce() {
     let data = null
     try {
-        data = await ui.requestGet('/api/task')
+        data = await ui.requestGet('/api/task', {}, true)
     } catch (err) {
         return lastState
     }

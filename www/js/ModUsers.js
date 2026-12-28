@@ -24,6 +24,7 @@ const AUDIT_ACTIONS = [
     ['userDelete', 'Удаление пользователя'],
     ['userPassword', 'Смена пароля'],
     ['userSuperprivate', 'Показ суперприватного'],
+    ['userColumns', 'Колонки альбомов'],
     ['taskStart', 'Запуск задачи'],
     ['taskDone', 'Завершение задачи']
 ]

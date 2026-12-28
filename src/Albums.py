@@ -2035,6 +2035,88 @@ class Albums():
         return s.albumByPath(path).uploadPhoto(origName, body, mime,
                                                 createdBy)
 
+    def linkMedia(s, path, hash, origName, createdBy=None):
+        """Links an existing blob to an album (Album.linkBlob, 13.4.4).
+
+        Args:
+            path (str): the slug path of the album.
+            hash (str): the sha256 hash of the file content.
+            origName (str): the name of the link the user wants.
+            createdBy (int or None): the id of the user who links it.
+        Returns:
+            dict: the tile row of the new link plus 'link' and
+                'duplicate'.
+        """
+        return s.albumByPath(path).linkBlob(hash, origName, createdBy)
+
+    def linkDateMedia(s, parentPath, hash, origName, createdBy=None,
+                      albumName=None):
+        """Links an existing blob inside a NEW folder (13.4.4).
+
+        The folder is made the same way as the folder of an upload
+        (uploadDateMedia): its name is the name typed by the user or the
+        date and the time; the file body is not sent again.
+
+        Args:
+            parentPath (str): the slug path of the parent album ("" for
+                the storage root).
+            hash (str): the sha256 hash of the file content.
+            origName (str): the name of the link the user wants.
+            createdBy (int or None): the id of the user who links it.
+            albumName (str or None): the name of the new folder; None or
+                empty makes the folder with today's date and time.
+        Returns:
+            dict: the photo row, the folder brief and the path.
+        """
+        parentPath = s.normalizePath(parentPath)
+        linkNameOrig = Albums.cleanLinkName(origName or 'media')
+        value = Album.Blob.Hash.parse(str(hash or '').strip().lower())
+        if value is None:
+            raise BlobHashError("not a blob hash: %s" % hash)
+        with s.lock:
+            if parentPath:
+                s.albumByPath(parentPath)
+            blobName = s.blobs.blobNameByHash(str(value))
+            if not blobName:
+                raise BlobNotFound("blob %s is not in the storage" % value)
+            kind = s.blobs.kindOfBlob(blobName)
+            title = s.uniqueTitle(s.uploadAlbumTitle(albumName),
+                                  parentPath)
+            folder = s.createAlbum(parentPath, title,
+                                   createdBy=createdBy)
+            # 17.18: one blob - one link per folder
+            linkName = folder.linkForBlob(blobName)
+            if linkName is None:
+                linkName = Albums.uniqueLinkName(linkNameOrig, folder.links)
+                if not s._createSymlink(folder, linkName, blobName):
+                    raise PhotoError("can't create link %s" % linkName)
+                folder.links[linkName] = blobName
+            s.saveTree()
+            s.saveLinkMap()
+            s.blobs.recalcMetadataFile(kind)
+            row = s.photoDict(folder, linkName)
+            row['duplicate'] = True
+            row['link'] = row['name']
+            return {'photo': row, 'media': row,
+                    'folder': s.albumBrief(folder),
+                    'path': folder.path()}
+
+    def userLogin(s, userId):
+        """The login of a user by its number (17.17, 13.4.4).
+
+        Args:
+            userId (int or None): the number of the user, None when the
+                record has no author.
+        Returns:
+            str: the login of the user, '' when it is unknown.
+        """
+        if userId is None:
+            return ''
+        try:
+            return s.pa.users.userById(userId).login()
+        except Exception:
+            return ''
+
     def uploadDateMedia(s, parentPath, origName, readChunk,
                         contentLength=0, mime='', createdBy=None,
                         albumName=None):
@@ -3044,6 +3126,9 @@ class Albums():
             for linkName in Album.Presenter.sliceRows(linkNames, offset,
                                                       limit):
                 row = s.photoDict(current, linkName, compact=True)
+                # 11.2: a stranger does not need to know who uploaded the
+                # file: the author stays in the private API only
+                row.pop('createdByLogin', None)
                 hash = row['hash']
                 suffix = ('?path=%s' % photoPath) if photoPath else ''
                 sep = '&' if suffix else '?'

@@ -440,9 +440,9 @@ ck.check('the album tree page shows the counters of the opened folder '
 uploadJs = open(os.path.join(JS, 'Uploader.js'),
                 encoding='utf-8').read()
 ck.check('the page and the server agree on the date album flag (7.4)',
-         "createDateAlbum=1&parentPath=" in uploadJs and
+         "firstFileParams(file)" in uploadJs and
+         "'createDateAlbum': 1" in uploadJs and
          "createDateFolder=1" not in uploadJs and
-         "'createDateAlbum': true" in uploadJs and
          "'createDateAlbum': true" in uiJs2 and
          "args.get('createDateAlbum'," in
          open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
@@ -975,7 +975,7 @@ ck.check('the album name names the folder of the upload (13.4.3)',
          'this.fieldsChain' in uploadJs and
          "await this.fieldsChain" in uploadJs and
          "'/api/folder/update'" in uploadJs and
-         "'&albumName=' + encodeURIComponent(albumName)" in uploadJs and
+         "params['albumName'] = albumName" in uploadJs and
          "'overModal': true" in uploadJs and
          "'rootSelectable': true" in uploadJs and
          'def uploadAlbumTitle' in albumsPy and
@@ -1079,5 +1079,153 @@ ck.check('a page change closes the layers and the login form stays out '
          "try { pswp.close() } catch (err) {}\n                if (href)"
          not in viewerJs and
          "window.location.hash = href" in viewerJs)
+
+# ===== 13.4.4/11.2/11.11/13.4.5/24.10: hashes, captions, columns,
+# the picker priority, "Далее" and the spinner of a slow network =====
+
+ck.section('13.4.4/11.2/11.11/24.10: hashes, captions, columns, "Далее"')
+captionJs = open(os.path.join(JS, 'Caption.js'), encoding='utf-8').read()
+busyJs = open(os.path.join(JS, 'Busy.js'), encoding='utf-8').read()
+busyTpl = open(os.path.join(TPL, 'w_busy.html'), encoding='utf-8').read()
+treeJs3 = open(os.path.join(JS, 'ModAlbumTree.js'),
+               encoding='utf-8').read()
+photoTileTpl = open(os.path.join(TPL, 'w_photo_tile.html'),
+                    encoding='utf-8').read()
+videoTileTpl = open(os.path.join(TPL, 'w_video_tile.html'),
+                    encoding='utf-8').read()
+shareJs = open(os.path.join(JS, 'Share.js'), encoding='utf-8').read()
+optionsPy = open(os.path.join(ROOT, 'src', 'Options.py'),
+                 encoding='utf-8').read()
+userPy = open(os.path.join(ROOT, 'src', 'Users_User.py'),
+              encoding='utf-8').read()
+commonJs = open(os.path.join(JS, 'common.js'), encoding='utf-8').read()
+ck.check('a file the storage already has is only linked (13.4.4)',
+         'function fileSha256(file, maxBytes=64000000)' in commonJs and
+         "subtle.digest('SHA-256', buffer)" in commonJs and
+         "row.hash = await fileSha256(file)" in uploadJs and
+         "if (row.hash)" in uploadJs and
+         "params['hash'] = row.hash" in uploadJs and
+         "check['duplicate'] && check['hash']" in uploadJs and
+         "'/api/folder/photo/link'" in uploadJs and
+         'linkParams(file, hash)' in uploadJs and
+         'async linkRow(index, hash)' in uploadJs and
+         'уже есть — ссылка создана' in uploadJs and
+         'def photoLink' in handlersPy and
+         'def linkBlob' in open(os.path.join(ROOT, 'src', 'Album.py'),
+                                encoding='utf-8').read() and
+         'def linkMedia' in albumsPy and
+         'def linkDateMedia' in albumsPy and
+         '/api/folder/photo/link' in handlersPy and
+         "duplicate = True" in handlersPy)
+ck.check('the camera name is "Olympus XZ-1" (11.2)',
+         'export function cameraLabel(make, model)' in captionJs and
+         'function makeLabel(make)' in captionJs and
+         "return brand + ' ' + name" in captionJs and
+         "if (name.toLowerCase().startsWith(brand.toLowerCase()))" in
+         captionJs and
+         'export function captionMetaText(dateIso, make, model)' in
+         captionJs and
+         'export function fmtShortDate(iso)' in captionJs and
+         "from './Caption.js'" in viewerJs and
+         'cameraLabel(info[\'cameraMake\'], info[\'cameraModel\'])' in
+         infoPanelJs and
+         "'camera': escapeHtml(cameraLabel(photo['cameraMake']," in folderJs2 and
+         "'camera': escapeHtml(cameraLabel(photo['cameraMake']," in treeJs3 and
+         "'camera': escapeHtml(cameraLabel(photo.cameraMake," in shareJs)
+ck.check('a tile of a photo or of a video has its caption under it '
+         '(11.2)',
+         'export function tileCaption(row, withAuthor=true)' in captionJs and
+         'export function assignTileCaption(tpl, row, withAuthor=true)' in
+         captionJs and
+         'START BLOCK: caption' in photoTileTpl and
+         'photo_caption_meta' in photoTileTpl and
+         'photo_caption_author' in photoTileTpl and
+         'START BLOCK: caption' in videoTileTpl and
+         'photo_caption_meta' in videoTileTpl and
+         'photo_caption_author' in videoTileTpl and
+         'video_name' not in videoTileTpl and
+         'video_size' not in videoTileTpl and
+         'assignTileCaption(tpl, photo)' in folderJs2 and
+         'assignTileCaption(tpl, photo)' in treeJs3 and
+         'assignTileCaption(tpl, photo, false)' in shareJs and
+         'assignTileCaption(tpl, row, !provider.sharePage)' in videoViewerJs and
+         "'createdByLogin': s.albums.userLogin(" in
+         open(os.path.join(ROOT, 'src', 'Album_Presenter.py'),
+              encoding='utf-8').read() and
+         '.photo_frame {' in cssJs and
+         '.photo_caption {' in cssJs and
+         '.photo_caption_meta,' in cssJs)
+ck.check('the caption of a tile never shows the name of the file (11.2)',
+         'photo_caption_name' not in photoTileTpl and
+         'photo_caption_name' not in videoTileTpl and
+         "caption['name']" not in captionJs and
+         'и ещё' not in photoTileTpl)
+ck.check('the folder cards show 1, 2 or 3 columns (11.11)',
+         'album_cols_{cols}' in open(os.path.join(TPL,
+                                                  'mod_album_tree.html'),
+                                     encoding='utf-8').read() and
+         'folder_cols' in open(os.path.join(TPL, 'mod_album_tree.html'),
+                               encoding='utf-8').read() and
+         "ui.pushUiEvent('folderColumns'" in
+         open(os.path.join(TPL, 'mod_album_tree.html'),
+              encoding='utf-8').read() and
+         'columns()' in treeJs3 and
+         'syncColumns()' in treeJs3 and
+         'onFolderColumns(evData={})' in treeJs3 and
+         "case 'folderColumns':" in treeJs3 and
+         "'/api/user/columns'" in treeJs3 and
+         "'cols': this.columns()" in treeJs3 and
+         '.album_list.album_cols_1 {' in cssJs and
+         '.album_list.album_cols_2 {' in cssJs and
+         '.album_list.album_cols_3 {' in cssJs and
+         '.cols_btn {' in cssJs and
+         'COLUMNS_DEFAULT = 1' in optionsPy and
+         'def albumColumns(s)' in optionsPy and
+         'def setAlbumColumns(s, columns)' in optionsPy and
+         "'album_columns'" in optionsPy and
+         'def albumColumns(s)' in userPy and
+         'def setAlbumColumns(s, columns)' in userPy and
+         "'columns': s.albumColumns()" in userPy and
+         'def userColumns' in handlersPy and
+         '/api/user/columns' in handlersPy)
+ck.check('the folder picker takes the channel from the upload (13.4.4)',
+         'pauseForPicker()' in uploadJs and
+         'resumeAfterPicker()' in uploadJs and
+         'this.pauseForPicker()' in uploadJs and
+         'this.resumeAfterPicker()' in uploadJs and
+         'while (this.pauseCount > 0)' in uploadJs and
+         "row.paused && err && err.errCode == 'aborted'" in uploadJs and
+         'this.pending.unshift(index)' in uploadJs and
+         "'title': 'Куда положить папку'" in uploadJs)
+ck.check('"Далее" applies the name and the path before the folder opens '
+         '(13.4.3)',
+         '>Далее</a>' in uploadPanelTpl and
+         "onclick=\"ui.uploader.onNext()\"" in uploadPanelTpl and
+         'Закрыть</a>' not in uploadPanelTpl and
+         'async onNext()' in uploadJs and
+         'async applyFields()' in uploadJs and
+         'applyFieldsLater()' in uploadJs and
+         'const path = await this.applyFields()' in uploadJs and
+         'this.applyFieldsLater()' in uploadJs and
+         'Ещё раз' not in uploadJs)
+ck.check('a slow network shows the spinner (24.10)',
+         'export function busyStart' in busyJs and
+         'export function busyEnd' in busyJs and
+         'export function busyShown' in busyJs and
+         'busy_spinner' in busyTpl and
+         'busy_ring' in busyTpl and
+         "state.provider.tplOpen('w_busy.html')" in busyJs and
+         "import { busyEnd, busyStart } from './Busy.js'" in uiJs and
+         'static BUSY_DELAY = 250' in uiJs and
+         'busyStart(this, Ui.BUSY_DELAY)' in uiJs and
+         'busyStart(this, Ui.BUSY_DELAY)' in uiJs and
+         'this.requestRaw(url, opts)' in uiJs and
+         'this.renderSeq' in uiJs and
+         'contentSetPage(seq, html)' in uiJs and
+         '.busy_spinner {' in cssJs and
+         '@keyframes busy_spin' in cssJs and
+         'body.busy {' in cssJs and
+         "import { busyEnd, busyStart } from './Busy.js'" in shareJs and
+         'busyStart(this, 250)' in shareJs)
 
 ck.finish('client checks')

@@ -4,13 +4,17 @@
      A click on the tile opens the video viewer (PhotoViewer_Video.js
      handles clicks on .video_tile by data attributes).
      Marks: hash, url, poster, poster_url, duration, duration_text,
-            name, size_text, description, tags_text, tags_html.
+            name, size_text, description, tags_text, tags_html,
+            caption_meta (the date of the recording and the camera),
+            caption_author (who added the file).
      Blocks:
        poster_img         - the video poster (when present)
        poster_placeholder - a stub with the play icon (no poster)
        duration           - the video duration
        description        - video description (when set)
        tags               - video tags (when set)
+       caption            - the strip under the poster (11.2): the date,
+                            the camera and who added the video
      Embedded into: mod_album_tree.html (video_tile block),
      mod_folder.html (video_row block), share_page.html (video_tile).
      ============================================================ -->
@@ -30,8 +34,6 @@
             <span class="video_duration">{duration_text}</span>
         <!-- END BLOCK: duration -->
     </div>
-    <div class="video_name">{name}</div>
-    <div class="video_size">{size_text}</div>
     <!-- Video description (when set) -->
     <!-- START BLOCK: description -->
         <div class="photo_desc">{description}</div>
@@ -40,4 +42,13 @@
     <!-- START BLOCK: tags -->
         <div class="photo_tags">{tags_html}</div>
     <!-- END BLOCK: tags -->
+    <!-- 11.2: the caption of the tile: the date of the recording, the
+         camera and who added the file (the name of the file is not
+         shown) -->
+    <!-- START BLOCK: caption -->
+        <div class="photo_caption">
+            <div class="photo_caption_meta">{caption_meta}</div>
+            <div class="photo_caption_author">{caption_author}</div>
+        </div>
+    <!-- END BLOCK: caption -->
 </div>
