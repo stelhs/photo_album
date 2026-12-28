@@ -12,11 +12,7 @@ class Options(dict):
     """
 
     KEYS = ('is_admin', 'can_view_private', 'read_only', 'folders',
-            'show_superprivate', 'album_columns')
-    # 11.11: how many columns of the folder cards the "Albums" section
-    # shows: 1 by default, the user chooses 1, 2 or 3
-    COLUMNS = (1, 2, 3)
-    COLUMNS_DEFAULT = 1
+            'show_superprivate')
 
     def __init__(s, data=None):
         """Normalizes the options of a user.
@@ -38,26 +34,7 @@ class Options(dict):
             'can_view_private': bool(data.get('can_view_private', False)),
             'read_only': bool(data.get('read_only', False)),
             'folders': UsersUserScope(folders),
-            'show_superprivate': bool(data.get('show_superprivate', True)),
-            'album_columns': Options.columnsValue(
-                data.get('album_columns', Options.COLUMNS_DEFAULT))})
-
-    @staticmethod
-    def columnsValue(value):
-        """The number of columns of the folder cards (11.11).
-
-        Args:
-            value (any): the value from users.json or from a request.
-        Returns:
-            int: 1, 2 or 3; 1 when the value is not understood.
-        """
-        try:
-            columns = int(value)
-        except (TypeError, ValueError):
-            columns = Options.COLUMNS_DEFAULT
-        if columns not in Options.COLUMNS:
-            columns = Options.COLUMNS_DEFAULT
-        return columns
+            'show_superprivate': bool(data.get('show_superprivate', True))})
 
     def name(s):
         """The identifier of the user options.
@@ -112,25 +89,6 @@ class Options(dict):
         """
         return s['folders']
 
-    def albumColumns(s):
-        """How many columns of the folder cards the user wants (11.11).
-
-        Returns:
-            int: 1, 2 or 3 (1 by default).
-        """
-        return int(s['album_columns'])
-
-    def setAlbumColumns(s, columns):
-        """Changes the number of columns of the folder cards (11.11).
-
-        Args:
-            columns (any): the number asked by the client: 1, 2 or 3.
-        Returns:
-            Options: a new object with the changed value.
-        """
-        current = dict(s)
-        current['album_columns'] = Options.columnsValue(columns)
-        return Options(current)
 
     def updated(s, data):
         """Applies the changed fields of a form.
@@ -148,8 +106,6 @@ class Options(dict):
                     continue
                 if key == 'folders':
                     current['folders'] = data['folders']
-                elif key == 'album_columns':
-                    current[key] = Options.columnsValue(data[key])
                 else:
                     current[key] = bool(data[key])
         return Options(current)

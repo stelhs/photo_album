@@ -2988,24 +2988,14 @@ datedAlbum.delete()
 linkA.delete()
 linkB.delete()
 
-# ===== 11.11: the columns of the folder cards are an option of the user ====
+# ===== 11.13: the direct address of a blob =====
 
-ck.section('11.11: the columns of the folder cards')
-opt = Options({})
-ck.check('11.11: one column of the folder cards by default',
-         opt.albumColumns() == 1, opt.albumColumns())
-ck.check('11.11: the option takes 1, 2 or 3 columns',
-         opt.setAlbumColumns(3).albumColumns() == 3 and
-         opt.setAlbumColumns('2').albumColumns() == 2 and
-         opt.setAlbumColumns(9).albumColumns() == 1 and
-         opt.setAlbumColumns('').albumColumns() == 1,
-         (opt.setAlbumColumns(3).albumColumns(),
-          opt.setAlbumColumns(9).albumColumns()))
-ck.check('11.11: the option survives the JSON of the options',
-         Options(opt.setAlbumColumns(2).toJson()).albumColumns() == 2 and
-         opt.updated({'album_columns': 3}).albumColumns() == 3 and
-         opt.updated({'read_only': True}).albumColumns() == 1,
-         opt.toJson())
+ck.section('11.13: the direct address of a blob')
+ck.check('11.13: a row of a photo carries its direct address',
+         str(linkRow.get('blobUrl', '')).startswith('/photos/') and
+         linkHash in str(linkRow.get('blobUrl', '')) and
+         str(linkRow.get('blobUrl', '')).endswith('.png'),
+         linkRow.get('blobUrl'))
 
 # ===== final: summary after all operations =====
 

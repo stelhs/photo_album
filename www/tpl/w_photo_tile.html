@@ -15,7 +15,8 @@
             date and camera - the short caption line of the viewer
             (11.2; the camera is already "Olympus XZ-1"),
             caption_meta - the line under the photo, caption_author -
-            who added it.
+            who added it, blobUrl - the direct address of the file
+            (/photos/<hash>.<ext>, 11.13).
      Blocks: description (caption), tags (tags), caption (the strip
      under the photo: caption_meta and caption_author).
      Embedded into: mod_album_tree.html (photo_row block),
@@ -32,6 +33,7 @@
        data-photo-bytes="{bytes}"
        data-photo-can-edit="{canEdit}"
        data-photo-can-delete="{canDelete}"
+       data-photo-blob="{blobUrl}"
        data-pswp-caption="{description}"
        data-pswp-tags="{tags_text}"
        data-pswp-meta="{meta}"

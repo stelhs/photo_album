@@ -319,23 +319,6 @@ class UsersUser():
         return s._options.showSuperprivate()
 
 
-    def albumColumns(s):
-        """How many columns of the folder cards the user wants (11.11).
-
-        Returns:
-            int: 1, 2 or 3 (1 by default).
-        """
-        return s._options.albumColumns()
-
-    def setAlbumColumns(s, columns):
-        """Changes the number of columns of the folder cards (11.11).
-
-        Args:
-            columns (any): the number asked by the client: 1, 2 or 3.
-        """
-        s._options = s._options.setAlbumColumns(columns)
-        s.users.save()
-
     def setShowSuperprivate(s, value):
         """Sets the show superprivate.
 
@@ -359,8 +342,7 @@ class UsersUser():
                 'read_only': s.readOnly(),
                 'folders': s.folders(),
                 'can_view_private': s.canViewPrivate(),
-                'show_superprivate': s.showSuperprivate(),
-                'columns': s.albumColumns()}
+                'show_superprivate': s.showSuperprivate()}
 
 
     def adminInfo(s):

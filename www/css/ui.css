@@ -2428,9 +2428,10 @@ body.video_viewer_open {
     margin-top: 6px;
 }
 
-/* 11.10: the panel "Где ещё лежит это фото" of the photo viewer: every
-   folder is a chain of links (breadcrumbs) that opens the folder in a
-   new tab */
+/* 11.10: the block "Где ещё лежит это фото" at the bottom of the "Info"
+   panel of the photo and video viewers (it was a panel of its own): every
+   folder is one link with its whole path that opens the folder in a new
+   tab */
 .folders_panel_count {
     padding: 0px 0px 8px 0px;
     font-size: 12px;

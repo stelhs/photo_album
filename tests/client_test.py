@@ -871,44 +871,45 @@ ck.check('the path of a video in the status page is a chain of links '
          "item['breadcrumbs']" in statusJs and
          "tplRender('w_breadcrumbs.html', 'crumb_link'" in statusJs and
          'crumb_sep' in statusJs)
-foldersPanelJs = open(os.path.join(JS, 'FoldersPanel.js'),
-                      encoding='utf-8').read()
-foldersPanelTpl = open(os.path.join(TPL, 'w_folders_panel.html'),
-                       encoding='utf-8').read()
 cardTpl = open(os.path.join(TPL, 'w_photo_card.html'),
                encoding='utf-8').read()
 cardJs = open(os.path.join(JS, 'PhotoCard.js'), encoding='utf-8').read()
-ck.check('the viewer has the panel "где ещё лежит это фото" (11.10)',
-         'folders_icon' in open(os.path.join(TPL, 'photo_viewer.html'),
-                                encoding='utf-8').read() and
-         'registerFoldersButton' in viewerJs and
-         'folders-button' in viewerJs and
-         'FoldersPanel.js' in viewerJs and
-         'toggleFoldersPanel(provider, hash)' in viewerJs and
-         'syncFoldersPanel(provider, hash)' in viewerJs and
-         'folders_panel' in foldersPanelTpl and
-         'provider.sharePage' in viewerJs and
-         'this.sharePage = true' in
-         open(os.path.join(JS, 'Share.js'), encoding='utf-8').read() and
-         '/api/photo/' in foldersPanelJs and
-         "'/folders'" in foldersPanelJs and
-         'crumb_link_blank' in foldersPanelJs)
-ck.check('every folder of the panel is ONE link in a new tab (11.10)',
+foldersTpl = open(os.path.join(TPL, 'w_info_folders.html'),
+                  encoding='utf-8').read()
+infoPanelJs2 = open(os.path.join(JS, 'InfoPanel.js'),
+                    encoding='utf-8').read()
+ck.check('the folders of a file are at the bottom of the "Info" panel '
+         '(11.10)',
+         'registerFoldersButton' not in viewerJs and
+         'folders-button' not in viewerJs and
+         'folders_icon' not in open(os.path.join(TPL, 'photo_viewer.html'),
+                                    encoding='utf-8').read() and
+         not os.path.isfile(os.path.join(JS, 'FoldersPanel.js')) and
+         not os.path.isfile(os.path.join(TPL, 'w_folders_panel.html')) and
+         'info_panel_folders' in foldersTpl and
+         'function loadInfoFolders' in infoPanelJs2 and
+         'function foldersBlockHtml' in infoPanelJs2 and
+         'loadInfoFolders(provider, fresh, hash, token, kind)' in
+         infoPanelJs2 and
+         '/api/photo/' in infoPanelJs2 and
+         "'/folders'" in infoPanelJs2 and
+         'crumb_link_blank' in infoPanelJs2 and
+         'Где ещё лежит это ' in infoPanelJs2 and
+         'Фотография есть в папках' in infoPanelJs2 and
+         'Видео есть в папках' in infoPanelJs2 and
+         'Ни в одной папке не упоминается' in infoPanelJs2)
+ck.check('every folder of the list is ONE link in a new tab (11.10)',
          'target="_blank"' in open(os.path.join(TPL, 'w_breadcrumbs.html'),
                                    encoding='utf-8').read() and
          'crumb_link_blank' in open(os.path.join(TPL, 'w_breadcrumbs.html'),
                                     encoding='utf-8').read() and
-         "mklink('folder'" in foldersPanelJs and
-         'Фотография есть в папках' in foldersPanelJs and
+         "mklink('folder'" in infoPanelJs2 and
          '.folders_panel_row .breadcrumb {' in cssJs)
-ck.check('the path of the panel starts with "Альбомы / " and has no '
-         'crumbs (11.10, требование владельца)',
-         'function pathLinkHtml' in foldersPanelJs and
-         'crumbsHtml' not in foldersPanelJs and
-         "const names = ['Альбомы']" in foldersPanelJs and
-         'names.join(\' / \')' in foldersPanelJs and
-         'crumb_sep' not in foldersPanelJs and
-         "pathLinkHtml(provider, row)" in foldersPanelJs)
+ck.check('the path of the folder list starts with "Альбомы / " (11.10)',
+         'function pathLinkHtml' in infoPanelJs2 and
+         "const names = ['Альбомы']" in infoPanelJs2 and
+         "names.join(' / ')" in infoPanelJs2 and
+         "pathLinkHtml(provider, row)" in infoPanelJs2)
 ck.check('the card takes input and can move the photo (11.9)',
          "el.addEventListener('focusin', (e) => e.stopPropagation(), true)"
          in cardJs and
@@ -1061,8 +1062,6 @@ ck.check('every layer closes by the Back button of the browser (24.9)',
          "layerPush('photoCard'" in cardJs and
          'close(fromHistory=false)' in cardJs and
          "layerClose('photoCard')" in cardJs and
-         "layerPush('foldersPanel'" in foldersPanelJs and
-         'closeFoldersPanel(fromHistory=false)' in foldersPanelJs and
          "layerPush('infoPanel'" in infoPanelJs and
          'closeInfoPanel(fromHistory=false)' in infoPanelJs and
          "layerPush('folderPicker'" in pickerJs and
@@ -1174,21 +1173,21 @@ ck.check('the folder cards show 1, 2 or 3 columns (11.11)',
          'syncColumns()' in treeJs3 and
          'onFolderColumns(evData={})' in treeJs3 and
          "case 'folderColumns':" in treeJs3 and
-         "'/api/user/columns'" in treeJs3 and
          "'cols': this.columns()" in treeJs3 and
          '.album_list.album_cols_1 {' in cssJs and
          '.album_list.album_cols_2 {' in cssJs and
          '.album_list.album_cols_3 {' in cssJs and
-         '.cols_btn {' in cssJs and
-         'COLUMNS_DEFAULT = 1' in optionsPy and
-         'def albumColumns(s)' in optionsPy and
-         'def setAlbumColumns(s, columns)' in optionsPy and
-         "'album_columns'" in optionsPy and
-         'def albumColumns(s)' in userPy and
-         'def setAlbumColumns(s, columns)' in userPy and
-         "'columns': s.albumColumns()" in userPy and
-         'def userColumns' in handlersPy and
-         '/api/user/columns' in handlersPy)
+         '.cols_btn {' in cssJs)
+ck.check('the columns of the folder cards belong to the browser, not to '
+         'the user (11.11)',
+         "COLUMNS_KEY = 'pa_album_columns'" in treeJs3 and
+         'window.localStorage.getItem(' in treeJs3 and
+         'window.localStorage.setItem(ModAlbumTree.COLUMNS_KEY' in treeJs3 and
+         '/api/user/columns' not in treeJs3 and
+         'album_columns' not in optionsPy and
+         'albumColumns' not in userPy and
+         'userColumns' not in handlersPy and
+         '/api/user/columns' not in handlersPy)
 ck.check('the folder picker takes the channel from the upload (13.4.4)',
          'pauseForPicker()' in uploadJs and
          'resumeAfterPicker()' in uploadJs and
@@ -1286,5 +1285,62 @@ ck.check('the folder of the upload is made once before the first file '
          "return {'path': this.targetPath, 'name': file.name}" in uploadJs and
          "data.get('dateTitle')" in handlersPy and
          's.albums.defaultTitle()' in handlersPy)
+
+# ===== 11.12/11.13: two copy buttons (the page of the site and the file
+# itself) in the photo and in the video viewer =====
+
+ck.section('11.12/11.13: the two copy buttons')
+viewerTpl5 = open(os.path.join(TPL, 'photo_viewer.html'),
+                  encoding='utf-8').read()
+commonJs2 = open(os.path.join(JS, 'common.js'), encoding='utf-8').read()
+videoJs2 = open(os.path.join(JS, 'PhotoViewer_Video.js'),
+                encoding='utf-8').read()
+ck.check('the clipboard keeps the focus while copying (11.12)',
+         'const holdFocus = (e) => e.stopPropagation()' in commonJs2 and
+         "document.addEventListener('focusin', holdFocus, true)" in commonJs2 and
+         "document.removeEventListener('focusin', holdFocus, true)" in
+         commonJs2 and
+         'area.focus()' in commonJs2 and
+         'trapFocus' in commonJs2 and
+         'navigator.clipboard && window.isSecureContext' in commonJs2)
+ck.check('the photo viewer has both copy buttons (11.12/11.13)',
+         'START BLOCK: link_icon' in viewerTpl5 and
+         'START BLOCK: blob_icon' in viewerTpl5 and
+         'folders_icon' not in viewerTpl5 and
+         'registerLinkButton(lightbox, pswp, provider, options)' in viewerJs and
+         'registerBlobLinkButton(lightbox, pswp, provider)' in viewerJs and
+         "name: 'link-button'" in viewerJs and
+         "name: 'blob-link-button'" in viewerJs and
+         'export function blobAddress(data)' in viewerJs and
+         "itemData['blobUrl'] = linkEl.dataset.photoBlob || ''" in viewerJs and
+         'export function copyLinkOrShow(url, title)' in viewerJs and
+         'window.location.origin + blobUrl' in viewerJs and
+         'data-photo-blob="{blobUrl}"' in open(
+             os.path.join(TPL, 'w_photo_tile.html'), encoding='utf-8').read() and
+         "'blobUrl': escapeHtml(photo['blobUrl'] || '')" in folderJs2 and
+         "'blobUrl': escapeHtml(photo['blobUrl'] || '')" in treeJs3 and
+         'window.prompt(title, url)' in viewerJs)
+ck.check('the video viewer has both copy buttons (11.12/11.13)',
+         'START BLOCK: link_btn' in viewerTpl5 and
+         'START BLOCK: blob_btn' in viewerTpl5 and
+         'video_viewer_link' in viewerTpl5 and
+         'video_viewer_blob' in viewerTpl5 and
+         'export function videoSiteAddress(item)' in videoJs2 and
+         'export function videoBlobAddress(item)' in videoJs2 and
+         "mklink('folder', {'path': path, 'video': item.hash})" in videoJs2 and
+         "window.location.origin + blobUrl" in videoJs2 and
+         "'blobUrl': row['blobUrl'] || ''" in videoJs2 and
+         "'folderPath': folderPath || firstFolder" in videoJs2 and
+         'if (!(provider && provider.sharePage)) {' in videoJs2 and
+         'copyLinkOrShow(videoSiteAddress(item)' in videoJs2 and
+         'copyLinkOrShow(videoBlobAddress(item)' in videoJs2)
+ck.check('the server answers the direct address of a blob (11.13)',
+         'setReqHandler("GET", "/photos/{name}", s.photoAddress,' in handlersPy
+         and 'retJson=False)' in handlersPy and
+         "'/photos/{name}'" in handlersPy and
+         "cacheControl='public, max-age=31536000, immutable'" in handlersPy and
+         "'blobUrl': '/photos/%s' % blobName," in
+         open(os.path.join(ROOT, 'src', 'Album_Presenter.py'),
+              encoding='utf-8').read())
 
 ck.finish('client checks')

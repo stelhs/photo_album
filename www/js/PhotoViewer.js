@@ -1,7 +1,6 @@
 import { closeInfoPanel, infoPanelOpen, syncInfoPanel,
          toggleInfoPanel, visualRect } from './InfoPanel.js'
 import { captionMetaText } from './Caption.js'
-import { syncFoldersPanel, toggleFoldersPanel } from './FoldersPanel.js'
 import { layerClose, layerPush } from './NavLayers.js'
 import { tagsHtml } from './Tags.js'
 import { ThumbQueue } from './ThumbQueue.js'
@@ -385,6 +384,8 @@ export async function lightboxOpen(gallery, onRegister=null) {
             // are shown only to those the server allows it
             itemData.photoCanEdit = linkEl.dataset.photoCanEdit == '1'
             itemData.photoCanDelete = linkEl.dataset.photoCanDelete == '1'
+            // 11.13: the direct address of the file (its blob name)
+            itemData['blobUrl'] = linkEl.dataset.photoBlob || ''
             // 11.6: the tile of this slide is the placeholder of the
             // viewer when it was not loaded by the queue yet: the photo
             // that the user swipes to loads its tile at once
@@ -758,67 +759,41 @@ export function registerShareButton(lightbox, pswp, provider) {
 }
 
 
-// 11.10: the round button of the viewer "Где ещё лежит это фото": the
-// panel on the right with every folder that holds this photo (the path
-// of a folder is a chain of links, a click opens the folder in a new tab)
-export function registerFoldersButton(lightbox, pswp, provider) {
-    // 11.10: on the public share page there are no folders of a photo
-    if (provider && provider.sharePage) {
-        return
-    }
-    pswp.ui.registerElement({
-        name: 'folders-button',
-        order: 13,
-        isButton: true,
-        tagName: 'a',
-        html: provider.tplRender('photo_viewer.html', 'folders_icon'),
-        onInit: (el, pswp) => {
-            el.style.color = '#fff'
-            el.style.padding = '8px'
-            el.title = 'Где ещё лежит это фото'
-            el.setAttribute('aria-label', 'Папки с фотографией')
-            el.addEventListener('click', (e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                const data = pswp.currSlide ? pswp.currSlide.data : null
-                const hash = mediaHash(data)
-                if (!hash)
-                    return
-                closeInfoPanel()
-                toggleFoldersPanel(provider, hash)
-            })
-            const refresh = () => {
-                const data = pswp.currSlide ? pswp.currSlide.data : null
-                const hash = mediaHash(data)
-                el.style.display = hash ? '' : 'none'
-                syncFoldersPanel(provider, hash)
-            }
-            pswp.on('change', refresh)
-            refresh()
+// 11.12: copies the address into the clipboard; when the browser refuses
+// the clipboard, the address is shown to be copied by hand (never a
+// silent nothing)
+export function copyLinkOrShow(url, title) {
+    copyToClipboard(url).then(() => {
+        notify('Ссылка скопирована')
+    }).catch(() => {
+        try {
+            window.prompt(title, url)
+        } catch (err) {
+            notify('Не удалось скопировать ссылку')
         }
     })
 }
 
 
 // 11.12: the round button "copy the link of this photo": the address of
-// this photo in this very folder is put into the clipboard, so the person
-// who gets it opens the folder with this photo on the screen and goes on
-// looking at the neighbours (the option photoLink of the page module
-// gives the address; the share page has no such link)
+// the site page that opens this very folder with this very photo on the
+// screen (the option photoLink of the page module gives the address; the
+// share page has no such page)
 export function registerLinkButton(lightbox, pswp, provider, options) {
     if (!options || !options.photoLink || (provider && provider.sharePage))
         return
     pswp.ui.registerElement({
         name: 'link-button',
-        order: 14,
+        order: 13,
         isButton: true,
         tagName: 'a',
         html: provider.tplRender('photo_viewer.html', 'link_icon'),
         onInit: (el, pswp) => {
             el.style.color = '#fff'
             el.style.padding = '8px'
-            el.title = 'Скопировать ссылку на это фото'
-            el.setAttribute('aria-label', 'Ссылка на фото')
+            el.title = 'Скопировать ссылку на сайт: откроется эта папка ' +
+                       'с этим фото'
+            el.setAttribute('aria-label', 'Ссылка на фото на сайте')
             el.addEventListener('click', (e) => {
                 e.preventDefault()
                 e.stopPropagation()
@@ -827,13 +802,8 @@ export function registerLinkButton(lightbox, pswp, provider, options) {
                 if (!hash)
                     return
                 const url = options.photoLink(hash)
-                if (!url)
-                    return
-                copyToClipboard(url).then(() => {
-                    notify('Ссылка скопирована')
-                }).catch(() => {
-                    notify('Не удалось скопировать ссылку')
-                })
+                if (url)
+                    copyLinkOrShow(url, 'Ссылка на фото:')
             })
             const refresh = () => {
                 const data = pswp.currSlide ? pswp.currSlide.data : null
@@ -843,6 +813,50 @@ export function registerLinkButton(lightbox, pswp, provider, options) {
             refresh()
         }
     })
+}
+
+
+// 11.13: the round button "copy the direct address of the file": the
+// address is the name of the blob itself (/photos/<hash>.<ext>), it
+// opens the file without a session and never expires
+export function registerBlobLinkButton(lightbox, pswp, provider) {
+    pswp.ui.registerElement({
+        name: 'blob-link-button',
+        order: 14,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'blob_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Скопировать прямой адрес файла (/photos/...)'
+            el.setAttribute('aria-label', 'Прямой адрес файла')
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                const url = blobAddress(data)
+                if (url)
+                    copyLinkOrShow(url, 'Адрес файла:')
+            })
+            const refresh = () => {
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                el.style.display = blobAddress(data) ? '' : 'none'
+            }
+            pswp.on('change', refresh)
+            refresh()
+        }
+    })
+}
+
+
+// 11.13: the absolute address of the blob of the slide:
+// <origin>/photos/<hash>.<ext> (the server gives it as blobUrl)
+export function blobAddress(data) {
+    const blobUrl = data && data['blobUrl'] ? String(data['blobUrl']) : ''
+    if (!blobUrl)
+        return ''
+    return window.location.origin + blobUrl
 }
 
 
@@ -973,8 +987,8 @@ export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerOriginalButton(lightbox, pswp, provider)
     registerEditButton(lightbox, pswp, provider, options)
     registerDeleteButton(lightbox, pswp, provider, options)
-    registerFoldersButton(lightbox, pswp, provider)
     registerLinkButton(lightbox, pswp, provider, options)
+    registerBlobLinkButton(lightbox, pswp, provider)
 }
 
 

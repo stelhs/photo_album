@@ -1,0 +1,32 @@
+<!-- ============================================================
+     11.10: the list of the folders that hold this very file - the
+     bottom of the "Info" panel of the photo and video viewers
+     (InfoPanel.js): after the exif of a photo or the metadata of a
+     video. Every folder is ONE link with its whole path
+     ("Альбомы / Индастриал / Шабаны") that opens the folder in a new
+     tab.
+     Marks (folders): title, count_text, rows_html.
+     Blocks:
+       row   - one folder (mark: link_html - the link of the path)
+       empty - a message instead of the rows (mark: empty_text)
+     Embedded into: w_info_panel.html (#info_panel_body, the last block).
+     ============================================================ -->
+
+<!-- The block of the folders -->
+<!-- START BLOCK: folders -->
+<div class="info_panel_group info_panel_folders" id="info_panel_folders">
+    <div class="info_panel_group_title">{title}</div>
+    <div class="folders_panel_count">{count_text}</div>
+    {rows_html}
+</div>
+<!-- END BLOCK: folders -->
+
+<!-- One folder of the list -->
+<!-- START BLOCK: row -->
+<div class="folders_panel_row">{link_html}</div>
+<!-- END BLOCK: row -->
+
+<!-- No folders or an error -->
+<!-- START BLOCK: empty -->
+<div class="info_panel_empty">{empty_text}</div>
+<!-- END BLOCK: empty -->

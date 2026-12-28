@@ -124,6 +124,8 @@ class AlbumPresenter():
                # 11.2: who added the file - the caption under the tile
                'createdByLogin': s.albums.userLogin(meta.get('createdBy')),
                'url': '/api/media/%s' % hash,
+               # 11.13: the direct address of the file (its blob name)
+               'blobUrl': '/photos/%s' % blobName,
                'thumb': thumb,
                'preview': preview}
         if kind == 'video':

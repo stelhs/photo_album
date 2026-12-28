@@ -41,7 +41,8 @@ class UiHttpHandlers():
     the site for everybody but the initiator of the task.
     """
     MAINTENANCE_OPEN = ('/api/setup', '/api/user', '/api/login',
-                        '/api/logout', '/api/task', '/api/task/stop')
+                        '/api/logout', '/api/task', '/api/task/stop',
+                        '/photos/{name}')
 
     def __init__(s, ui):
         """Creates the object.
@@ -78,8 +79,6 @@ class UiHttpHandlers():
                                    s.userPassword)
         s.httpServer.setReqHandler("POST", "/api/user/superprivate",
                                    s.userSuperprivate)
-        s.httpServer.setReqHandler("POST", "/api/user/columns",
-                                   s.userColumns)
         s.httpServer.setReqHandler("GET", "/api/audit", s.auditList)
 
         s.httpServer.setReqHandler("GET", "/api/folders", s.albumsList)
@@ -137,6 +136,9 @@ class UiHttpHandlers():
                                    s.uploadCheck)
         s.httpServer.setReqHandler("GET", "/api/media/{hash}/info",
                                    s.mediaInfo)
+        # 11.13: the direct address of a blob: <origin>/photos/<hash>.<ext>
+        s.httpServer.setReqHandler("GET", "/photos/{name}", s.photoAddress,
+                                   retJson=False)
         s.httpServer.setReqHandler("GET", "/api/media/{hash}", s.media,
                                    retJson=False)
         s.httpServer.setReqHandler("GET", "/api/poster/{hash}", s.poster,
@@ -1200,31 +1202,6 @@ class UiHttpHandlers():
         return {'userInfo': user.publicInfo()}
 
 
-    def userColumns(s, args, conn):
-        """Saves how many columns of the folder cards the user wants (11.11).
-
-        The choice lives in users.json (the options of the user), so it
-        follows the user to any device.
-
-        Args:
-            args (dict): the parameters of the HTTP request (the query string
-                         and the groups of the route) or the arguments of the
-                         call
-            conn (HttpServer.Connection): the client connection: the request
-                                          body, the cookies and the answer
-        Returns:
-            dict: the number of columns that was saved.
-        """
-        user, access = s.userAccess(conn)
-        data = conn.bodyJson()
-        columns = data.get('columns', data.get('album_columns'))
-        user.setAlbumColumns(columns)
-        s.audit(user, 'userColumns', str(user.id()),
-                details={'columns': user.albumColumns()})
-        return {'columns': user.albumColumns(),
-                'userInfo': user.publicInfo()}
-
-
     def auditList(s, args, conn):
         """Writes to the audit journal: list.
 
@@ -1934,6 +1911,42 @@ class UiHttpHandlers():
         # 21.5.5: the file is streamed, not read into memory
         return s.mediaResponse(hash, args)
 
+
+    def photoAddress(s, args, conn):
+        """The direct address of a blob: /photos/<hash>.<ext> (11.13).
+
+        The address is the name of the blob itself (the sha256 of its
+        content and the extension of the file), so it never changes and
+        never expires; the answer is the file itself (a photo or a video,
+        a video with Range) with the type of the file, so the browser
+        opens it. No session is asked: the 256-bit hash is the secret of
+        the link (the same rule as the public link of a folder). The
+        extension in the address is cosmetic - the blob is found by the
+        hash.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query
+                         string and the groups of the route) or the
+                         arguments of the call
+            conn (HttpServer.Connection): the client connection: the
+                                          request body, the cookies and
+                                          the answer
+        Returns:
+            HttpServer.FileResponse: the blob file.
+        """
+        name = str(args.get('name') or '')
+        hash = name.split('.')[0].strip().lower()
+        blobs = s.albums.blobs
+        blobName = blobs.blobNameByHash(hash) if hash else None
+        if not blobName:
+            raise HttpHandlerError("file is not found", "notFound")
+        path = blobs.blobPath(blobName)
+        if not path or not os.path.isfile(path):
+            raise HttpHandlerError("file is not found", "notFound")
+        kind = blobs.kindOfBlob(blobName)
+        return FileResponse(
+            path, s.blobMime(path, kind),
+            cacheControl='public, max-age=31536000, immutable')
 
     # ----- media: photos and videos (10.8, 15.2) -----
 

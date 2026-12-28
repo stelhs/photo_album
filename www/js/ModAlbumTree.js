@@ -18,6 +18,10 @@ import { ThumbQueue } from './ThumbQueue.js'
 export class ModAlbumTree extends ModuleBase {
     // 21.3: the rows of a long folder come in portions of PAGE rows
     static PAGE = 100
+    // 11.11: how many columns of the folder cards THIS browser shows
+    // (a computer may want three, a phone one): it is the storage of the
+    // browser, not of the user
+    static COLUMNS_KEY = 'pa_album_columns'
 
     constructor(ui) {
         super(ui, 'album_tree', 'Альбомы')
@@ -223,6 +227,8 @@ export class ModAlbumTree extends ModuleBase {
             'meta': photo['hasMeta'] ? '1' : '',
             'canEdit': photo['canEdit'] ? '1' : '',
             'canDelete': photo['canDelete'] ? '1' : '',
+            // 11.13: the direct address of the file (its blob name)
+            'blobUrl': escapeHtml(photo['blobUrl'] || ''),
             'date': escapeHtml(photo['dateTaken'] || ''),
             'camera': escapeHtml(cameraLabel(photo['cameraMake'],
                                              photo['cameraModel']))})
@@ -239,10 +245,16 @@ export class ModAlbumTree extends ModuleBase {
         return tpl.result()
     }
 
-    // 11.11: the number of columns of the folder cards (1, 2 or 3)
+    // 11.11: the number of columns of the folder cards (1, 2 or 3) of
+    // this browser
     columns() {
-        const info = this.ui.userInfo || {}
-        const cols = Number(info['columns'] || 1)
+        let cols = 1
+        try {
+            cols = Number(window.localStorage.getItem(
+                ModAlbumTree.COLUMNS_KEY) || 1)
+        } catch (err) {
+            cols = 1
+        }
         return (cols >= 1 && cols <= 3) ? cols : 1
     }
 
@@ -258,20 +270,18 @@ export class ModAlbumTree extends ModuleBase {
         }
     }
 
-    // 11.11: the columns of the folder cards are a choice of the user:
-    // it is saved in users.json (the options of the user) and works on
-    // every device of that user
-    async onFolderColumns(evData={}) {
+    // 11.11: the columns of the folder cards are a choice of THIS browser
+    // (localStorage): the same user may want three columns on a computer
+    // and one on a phone
+    onFolderColumns(evData={}) {
         const cols = Number(evData['cols'] || 1)
+        const value = (cols >= 1 && cols <= 3) ? cols : 1
         try {
-            const resp = await this.ui.requestPost('/api/user/columns',
-                                                   {'columns': cols})
-            if (this.ui.userInfo)
-                this.ui.userInfo['columns'] = resp['columns']
+            window.localStorage.setItem(ModAlbumTree.COLUMNS_KEY,
+                                        String(value))
         } catch (err) {
-            if (err instanceof Ui.AuthError)
-                throw err
-            return
+            // a browser without localStorage: the choice lives until the
+            // page is reloaded
         }
         const list = $$('folder_list')
         if (list) {
@@ -328,7 +338,7 @@ export class ModAlbumTree extends ModuleBase {
         if (!grid || !videos.length)
             return
         this.videoBinder = bindVideoTiles(
-            grid, videoItemsFromRows(videos), this.ui,
+            grid, videoItemsFromRows(videos, this.path || ''), this.ui,
             {'shareMaxSize': shareMaxSize})
     }
 

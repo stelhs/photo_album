@@ -311,6 +311,94 @@ function videoGroups(info) {
 }
 
 
+// 11.10: the whole path of one folder as ONE link that opens that folder
+// in a new tab: "Альбомы / Индастриал / Шабаны"
+function pathLinkHtml(provider, row) {
+    const crumbs = row['breadcrumbs'] || []
+    const names = ['Альбомы']
+    for (let crumb of crumbs) {
+        const name = String((crumb && crumb['name']) || '').trim()
+        if (name)
+            names.push(name)
+    }
+    if (names.length == 1 && row['name'])
+        names.push(String(row['name']))
+    const link = mklink('folder', {'path': row['path'] || ''})
+    return provider.tplRender('w_breadcrumbs.html', 'crumb_link_blank',
+                              {'link': escapeHtml(link),
+                               'title': escapeHtml(names.join(' / '))})
+}
+
+
+// 11.10: the block of the folders that hold this file (the bottom of the
+// panel). kind - "photo" or "video": the words of the count line.
+function foldersBlockHtml(provider, rows, emptyText, kind='photo') {
+    const tpl = provider.tplOpen('w_info_folders.html')
+    tpl.assign(null)
+    const countText = rows.length ?
+        sprintf(kind == 'video' ? 'Видео есть в папках: %d'
+                                : 'Фотография есть в папках: %d',
+                rows.length) : ''
+    let rowsHtml = ''
+    if (!rows.length) {
+        const rowTpl = provider.tplOpen('w_info_folders.html')
+        rowTpl.assign(null)
+        rowTpl.assign('empty', {'empty_text': escapeHtml(emptyText)})
+        rowsHtml = rowTpl.result()
+    } else {
+        for (let row of rows) {
+            const rowTpl = provider.tplOpen('w_info_folders.html')
+            rowTpl.assign(null)
+            rowTpl.assign('row',
+                          {'link_html': pathLinkHtml(provider, row)})
+            rowsHtml += rowTpl.result()
+        }
+    }
+    tpl.assign('folders', {'title': 'Где ещё лежит это ' +
+                                    (kind == 'video' ? 'видео' : 'фото'),
+                           'count_text': escapeHtml(countText),
+                           'rows_html': rowsHtml})
+    return tpl.result()
+}
+
+
+// 11.10: the list of the folders is loaded after the exif and put at the
+// bottom of the open panel; the panel keeps its "closed" state only (the
+// token of the panel tells that the panel is still about this very file)
+async function loadInfoFolders(provider, el, hash, token, kind) {
+    const body = el ? el.querySelector('#info_panel_body') : null
+    if (!body)
+        return
+    let rows = []
+    let emptyText = 'Ни в одной папке не упоминается (сирота)'
+    try {
+        const resp = await fetch('/api/photo/' + encodeURIComponent(hash) +
+                                 '/folders',
+                                 {credentials: 'same-origin'})
+        if (!resp.ok)
+            throw new Error('HTTP ' + resp.status)
+        const data = await resp.json()
+        rows = data['folders'] || []
+    } catch (err) {
+        emptyText = 'Не удалось получить список папок'
+    }
+    if (token != state.token)
+        return
+    const holder = document.createElement('div')
+    holder.innerHTML = foldersBlockHtml(provider, rows, emptyText, kind)
+    const fresh = holder.firstElementChild
+    if (!fresh)
+        return
+    const old = body.querySelector('#info_panel_folders')
+    if (old && old.parentNode)
+        old.parentNode.removeChild(old)
+    body.appendChild(fresh)
+    const panel = $$('info_panel')
+    if (panel)
+        fitPanel(panel)
+}
+
+
 function rowsHtml(provider, rows) {
     let html = ''
     for (let i = 0; i < rows.length; i++) {
@@ -372,29 +460,15 @@ function plainText(groups) {
 }
 
 
+// 11.12: the same clipboard helper as everywhere (it holds the focus
+// while the hidden textarea is copied: the viewer takes the focus back)
 async function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        try {
-            await navigator.clipboard.writeText(text)
-            return true
-        } catch (err) {
-            // the next variant
-        }
-    }
-    const area = document.createElement('textarea')
-    area.value = text
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    document.body.appendChild(area)
-    area.select()
-    let done = false
     try {
-        done = document.execCommand('copy')
+        await copyToClipboard(text)
+        return true
     } catch (err) {
-        done = false
+        return false
     }
-    document.body.removeChild(area)
-    return done
 }
 
 
@@ -556,8 +630,12 @@ export async function openInfoPanel(provider, hash, kind='photo') {
                                              : photoGroups(info)
     state.groups = groups
     const title = info['origName'] || info['name'] || 'Сведения'
-    setPanelHtml(provider, el, title, groups,
-                 'У этого файла нет подробных данных')
+    const fresh = setPanelHtml(provider, el, title, groups,
+                               'У этого файла нет подробных данных')
+    // 11.10: after the exif - where else this very file lies (the share
+    // page does not ask: strangers do not see the folders)
+    if (fresh && !(provider && provider.sharePage))
+        loadInfoFolders(provider, fresh, hash, token, kind)
 }
 
 
@@ -569,9 +647,10 @@ function setPanelHtml(provider, el, title, groups, emptyText) {
     holder.innerHTML = html['html']
     const fresh = holder.firstElementChild
     if (!fresh)
-        return
+        return null
     document.body.appendChild(fresh)
     bindPanel(provider, fresh)
+    return fresh
 }
 
 

@@ -9,10 +9,13 @@
        original_icon - the "Original" button (HD) of the photo viewer
        edit_icon     - the pencil in a circle: the photo card (11.3.2)
        delete_icon   - the bin in a circle: delete the photo (11.3.2)
-       folders_icon  - the folder in a circle: the panel "Где ещё лежит
-                       это фото" (11.10)
-       link_icon     - the two sheets in a circle: copy the link of this
-                       photo in this folder (11.12)
+       link_icon     - the chain links in a circle: copy the address of
+                       the site page with this photo in this folder (11.12)
+       blob_icon     - the page with a folded corner in a circle: copy
+                       the direct address of the file (/photos/<hash>.ext,
+                       11.13)
+       link_btn / blob_btn - the same two buttons of the video viewer
+                       (the video viewer has no circles: plain buttons)
        caption       - the caption under a photo; subblocks:
          caption_text       - "Name - description" (line breaks kept)
          caption_tags       - photo tags
@@ -84,30 +87,31 @@
     </span>
 <!-- END BLOCK: edit_icon -->
 
-<!-- 11.10: the round button "Где ещё лежит это фото": the panel with
-     all folders that hold the same photo -->
-<!-- START BLOCK: folders_icon -->
+<!-- 11.13: the round button "copy the direct address of the file": the
+     address is the name of the blob itself (/photos/<hash>.<ext>) -->
+<!-- START BLOCK: blob_icon -->
     <span class="viewer_circle">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
              width="17" height="17" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round"
              stroke-linejoin="round">
-            <path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-            <path d="M3 12h18"/>
+            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
+            <path d="M14 3v5h5"/>
+            <path d="M8.5 17l2.5-3 2 2 1.5-1.5 1.5 2.5"/>
         </svg>
     </span>
-<!-- END BLOCK: folders_icon -->
+<!-- END BLOCK: blob_icon -->
 
-<!-- 11.12: the round button "copy the link of this photo": the copied
-     address opens this folder with this very photo in the viewer -->
+<!-- 11.12: the round button "copy the link of this photo": the address of
+     the page of the site that opens this folder with this photo -->
 <!-- START BLOCK: link_icon -->
     <span class="viewer_circle">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
              width="17" height="17" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round"
              stroke-linejoin="round">
-            <rect x="9" y="9" width="11" height="11" rx="2"/>
-            <path d="M5 15V5a2 2 0 0 1 2-2h10"/>
+            <path d="M10 13a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"/>
+            <path d="M14 11a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>
         </svg>
     </span>
 <!-- END BLOCK: link_icon -->
@@ -162,6 +166,16 @@
             <a class="viewer_btn" id="video_viewer_download"
                title="Скачать" aria-label="Скачать">{download_icon}</a>
         <!-- END BLOCK: download_btn -->
+        <!-- START BLOCK: link_btn -->
+            <a class="viewer_btn viewer_btn_link" id="video_viewer_link"
+               title="Скопировать ссылку на сайт"
+               aria-label="Ссылка на видео на сайте">{link_icon}</a>
+        <!-- END BLOCK: link_btn -->
+        <!-- START BLOCK: blob_btn -->
+            <a class="viewer_btn" id="video_viewer_blob"
+               title="Скопировать прямой адрес файла"
+               aria-label="Прямой адрес файла">{blob_icon}</a>
+        <!-- END BLOCK: blob_btn -->
         <a class="viewer_btn viewer_btn_close" id="video_viewer_close"
            title="Закрыть" aria-label="Закрыть">&#10005;</a>
     </div>

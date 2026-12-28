@@ -1995,36 +1995,58 @@ ck.check('the folder is renamed and the next files land in it, not in a '
               if re.match(r'^\d\d\.\d\.\d{4}', f.get('name') or '')],
          (renamed, [f.get('name') for f in folderRows]))
 
-# ===== 11.11: the columns of the folder cards live in users.json =====
+# ===== 11.13/11.12: the direct address of a blob and the address of the
+# page with the photo =====
 
-ck.section('11.11: the columns of the folder cards are a user option')
-st, out = admin.json('GET', '/api/user')
-ck.check('the user info tells the columns (1 by default)',
-         st == 200 and out.get('userInfo', {}).get('columns') == 1,
-         out.get('userInfo'))
-st, out = admin.json('POST', '/api/user/columns', {'columns': 3})
-ck.check('the columns are saved in the options of the user',
-         st == 200 and out.get('columns') == 3 and
-         out.get('userInfo', {}).get('columns') == 3, (st, out))
-st, out = admin.json('GET', '/api/setup')
-ck.check('the setup carries the columns of the user',
-         st == 200 and (out.get('userInfo') or {}).get('columns') == 3,
-         out.get('userInfo'))
-with open(os.path.join(STORAGE, 'users.json'), encoding='utf-8') as fh:
-    usersJson = json.load(fh)
-adminRow = [u for u in usersJson.get('users', [])
-            if u.get('login') == 'admin'][0]
-ck.check('the choice is kept in users.json',
-         (adminRow.get('options') or {}).get('album_columns') == 3,
-         adminRow.get('options'))
-st, out = admin.json('POST', '/api/user/columns', {'columns': 9})
-ck.check('an unknown number of columns is not saved (1 is kept)',
-         st == 200 and out.get('columns') == 1, (st, out))
-st, out = admin.json('GET', '/api/audit?action=userColumns&limit=5')
-rows = out.get('entries') or []
-ck.check('the choice of the columns goes into the audit (27.4)',
-         st == 200 and rows and
-         all(r.get('action') == 'userColumns' for r in rows), rows[:3])
+ck.section('11.13: the direct address of a blob (/photos/<hash>.<ext>)')
+st, out = admin.json('POST', '/api/folder', {'name': 'Адреса'})
+addrPath = out.get('path')
+photoBody = photoBytes('addressfile')
+st, out = upload(admin, addrPath, 'address.png', photoBody)
+addrHash = out.get('hash')
+blobUrl = (out.get('media') or {}).get('blobUrl') or ''
+ck.check('a row of a photo carries its direct address (11.13)',
+         st == 200 and blobUrl.startswith('/photos/') and
+         blobUrl.endswith('.png') and
+         addrHash in blobUrl, blobUrl)
+# the address opens the file without any session (it is what a copied
+# link is for) and answers with the type of the file
+anonAddr = Client(PORT)
+st, out = anonAddr.json('GET', '/api/setup')
+st, hdrs, data = anonAddr.req('GET', blobUrl, csrf=False)
+ck.check('the direct address gives the file without a session',
+         st == 200 and data == photoBody and
+         (hdrs.get('content-type') or '').startswith('image/png'),
+         (st, hdrs.get('content-type'), len(data)))
+ck.check('the direct address is cached forever (it is the content hash)',
+         'immutable' in (hdrs.get('cache-control') or '') and
+         'public' in (hdrs.get('cache-control') or ''),
+         hdrs.get('cache-control'))
+st, hdrs, data = anonAddr.req('GET', '/photos/' + addrHash, csrf=False)
+ck.check('the address works without the extension too',
+         st == 200 and data == photoBody, (st, len(data)))
+st, hdrs, data = anonAddr.req('GET', '/photos/' + ('0' * 64) + '.jpg',
+                              csrf=False)
+ck.check('an address of a blob the storage has not is 404', st == 404,
+         (st, data[:120]))
+# a video goes through the same address
+st, out = admin.json('POST', '/api/folder', {'name': 'Адреса видео'})
+addrVideoPath = out.get('path')
+st, out = admin.json(
+    'POST', '/api/folder/photo?path=%s&name=clip.mp4' % quote(addrVideoPath),
+    CLIP, headers={'Content-Type': 'video/mp4'})
+videoBlobUrl = (out.get('media') or {}).get('blobUrl') or ''
+st, hdrs, data = anonAddr.req('GET', videoBlobUrl, csrf=False)
+ck.check('the direct address of a video gives the mp4 without a session',
+         st == 200 and videoBlobUrl.endswith('.mp4') and
+         (hdrs.get('content-type') or '').startswith('video/mp4') and
+         len(data) > 1000, (st, hdrs.get('content-type'), len(data)))
+# the page with the photo: the address a copied link opens
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(addrPath))
+rows = (out.get('folder') or {}).get('photos') or []
+ck.check('the row of a photo keeps the address of the page (11.12)',
+         st == 200 and rows and rows[0].get('hash') == addrHash and
+         'blobUrl' in rows[0], rows[:1])
 
 # ===== final =====
 

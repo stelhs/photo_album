@@ -421,8 +421,7 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   ensureAdmin. UsersUser (src/Users_User.py) — пользователь: логин,
   хеш пароля, имя, включён/заблокирован, сессии (несколько устройств
   сразу: code + срок), права (Options: админ, приватные, read_only,
-  доступные папки, суперприватные) и настройки вида (album_columns —
-  сколько колонок карточек альбомов, 1/2/3, по умолчанию 1; 11.11). Публичное и администраторское
+  доступные папки, суперприватные). Публичное и администраторское
   представление — publicInfo()/adminInfo(). Допустимые альбомы
   пользователя — UsersUser.Scope (src/Users_User_Scope.py): user.
   folderScope()/user.folders(), user.scope().
@@ -820,14 +819,12 @@ START BLOCK / END BLOCK).
       (Busy.js: busyStart/busyEnd/busyShown — спиннер медленной сети,
       24.10; его же зовут Ui.request и Ui.render, а фоновые опросы идут
       с quiet=true), ArchiveBox (архив), PhotoViewer/VideoViewer
-      (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
-      FoldersPanel (11.10: панель «Где ещё лежит это фото» в
-      просмотрщике — круглая кнопка с папкой рядом с HD; правая колонка
-      .info_panel .folders_panel, запрос GET /api/photo/<hash>/folders
-      только по нажатию, каждая папка — ОДНА ссылка на эту папку, текст
-      начинается с «Альбомы / » и содержит весь путь (pathLinkHtml, блок
-      crumb_link_blank, target="_blank"), панель следует за слайдом),
-      PhotoCard
+      (просмотрщики), InfoPanel (панель «Сведения» + visualRect; внизу
+      панели — блок «Где ещё лежит это фото»/«… это видео», 11.10: запрос
+      GET /api/photo/<hash>/folders после сведений, каждая папка — ОДНА
+      ссылка «Альбомы / …» (pathLinkHtml, crumb_link_blank,
+      target="_blank"); отдельной панели FoldersPanel и кнопки с папкой
+      больше нет), PhotoCard
       (11.9: карточка фото поверх всего; гасит focusin/keydown
       просмотрщика, поэтому поля набираются; «Перенести в папку…»/
       «Добавить в папку…» через FolderPicker и /api/folder/photos/move|
@@ -967,19 +964,30 @@ START BLOCK / END BLOCK).
       Дата и камера считаются одним модулем Caption.js (cameraLabel:
       «OLYMPUS IMAGING CORP.» + «XZ-1» → «Olympus XZ-1»), им же
       пользуются подпись просмотрщика и «Сведения» (cameraText).
-  Ссылка на фотографию (11.12): круглая кнопка .viewer_circle в панели
-      просмотрщика (photo_viewer.html блок link_icon, PhotoViewer
-      .registerLinkButton) копирует адрес ModuleBase.slideLinkUrl:
-      <origin><путь>#folder?path=<путь>&photo=<hash> (option photoLink
-      в ModuleBase.viewerOptions). Открывший ссылку сначала входит
+  Две кнопки «скопировать» (11.12/11.13): в панели просмотрщика фото
+      (.viewer_circle) и видео (.viewer_btn) рядом стоят:
+      link_icon / link_btn — ссылка на сайт (PhotoViewer
+      .registerLinkButton, video_viewer_link, ModuleBase.slideLinkUrl и
+      PhotoViewer_Video.videoSiteAddress): <origin><путь>#folder?path=…&
+      photo=<hash> (или &video=<hash>); открывший её сначала входит
       (Ui.redirectLogin -> Ui.loginReturn -> ModLogin -> Ui.loginTarget,
-      24.11), а потом попадает в ту же папку с просмотрщиком на этом фото.
+      24.11), а потом попадает в ту же папку с просмотрщиком на этом
+      файле; на публичной странице этой кнопки нет. blob_icon / blob_btn —
+      прямой адрес файла (PhotoViewer.registerBlobLinkButton,
+      video_viewer_blob, PhotoViewer.blobAddress/videoBlobAddress):
+      <origin>/photos/<hash>.<ext>, адрес приходит в строке файла полем
+      blobUrl (Album.Presenter.photoDict) и открывается сервером без
+      входа (UiHttpHandlers.photoAddress, 11.13). Копирует общий
+      common.js copyToClipboard (на http — скрытая textarea с удержанием
+      фокуса, иначе PhotoSwipe забирает фокус и буфер остаётся пустым), а
+      PhotoViewer.copyLinkOrShow при отказе браузера показывает адрес в
+      prompt.
   Карточки альбомов в разделе «Альбомы» (11.11): ModAlbumTree.columns()
-      читает ui.userInfo['columns'] (1/2/3, по умолчанию 1), шаблон
-      mod_album_tree.html ставит класс album_cols_N на #folder_list, а в
-      строке «Папки» справа показывает переключатель .cols_switch
-      (folderColumns → onFolderColumns → POST /api/user/columns →
-      Options.album_columns, users.json, publicInfo «columns»).
+      читает localStorage браузера (ключ pa_album_columns, 1/2/3, по
+      умолчанию 1), шаблон mod_album_tree.html ставит класс album_cols_N на
+      #folder_list, а в строке «Папки» справа показывает переключатель
+      .cols_switch (folderColumns → onFolderColumns → запись в тот же
+      localStorage; сервер о настройке не знает).
   Папка загрузки (13.4.6): Uploader.ensureFolder перед первым файлом
       делает папку (POST /api/folder {parentPath, name} или {parentPath,
       dateTitle: true} — UiHttpHandlers.folderCreate + Albums.uniqueTitle)
@@ -1506,9 +1514,6 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     admin.name(), admin.login(), admin.id()
     admin.isAdmin(), admin.readOnly()
     admin.options()                     # Options: права пользователя
-    admin.albumColumns()                # 1 — колонки карточек альбомов
-    admin.setAlbumColumns(3)            # сохраняется в users.json
-    admin.options().albumColumns()      # 3
     user = pa.users.register('Иван', 'ivan', 'пароль')
     pa.users.updateUser(user.id(), name='Иван Петров')
     pa.users.deleteUser(user.id())

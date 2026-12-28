@@ -520,6 +520,8 @@ class SharePage {
             'meta': '',
             'canEdit': '',
             'canDelete': '',
+            // 11.13: the direct address of the file (its blob name)
+            'blobUrl': escapeHtml(photo.blobUrl || ''),
             'date': escapeHtml(photo.dateTaken || ''),
             'camera': escapeHtml(cameraLabel(photo.cameraMake,
                                              photo.cameraModel))})

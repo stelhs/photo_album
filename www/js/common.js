@@ -153,28 +153,48 @@ function fileSha256(file, maxBytes=64000000) {
     })
 }
 
+// 11.12: the clipboard. On a secure origin (https, localhost) the
+// browser API does it; on the plain http of the home server the API is
+// absent, so the text goes through a hidden textarea and execCommand.
+// The viewer of PhotoSwipe takes the focus back on every focusin outside
+// its own element (trapFocus): without holding the focus the textarea
+// loses its selection and the clipboard stays empty - that is why the
+// "copy" button of the viewer did nothing. The focus is held for the
+// moment of the copy only.
 function copyToClipboard(text) {
     if (navigator.clipboard && window.isSecureContext)
         return navigator.clipboard.writeText(text)
     return new Promise((resolve, reject) => {
+        const holdFocus = (e) => e.stopPropagation()
+        document.addEventListener('focusin', holdFocus, true)
+        let area = null
         try {
-            const ta = document.createElement('textarea')
-            ta.value = text
-            ta.setAttribute('readonly', '')
-            ta.style.position = 'fixed'
-            ta.style.top = '-1000px'
-            ta.style.opacity = '0'
-            document.body.appendChild(ta)
-            ta.select()
-            ta.setSelectionRange(0, text.length)
+            area = document.createElement('textarea')
+            area.value = text
+            area.setAttribute('readonly', '')
+            area.style.position = 'fixed'
+            area.style.top = '0px'
+            area.style.left = '0px'
+            area.style.width = '1px'
+            area.style.height = '1px'
+            area.style.opacity = '0'
+            document.body.appendChild(area)
+            area.focus()
+            area.select()
+            area.setSelectionRange(0, text.length)
             const ok = document.execCommand('copy')
-            document.body.removeChild(ta)
+            document.body.removeChild(area)
+            area = null
             if (ok)
                 resolve()
             else
                 reject(new Error('copy failed'))
         } catch (err) {
             reject(err)
+        } finally {
+            if (area && area.parentNode)
+                area.parentNode.removeChild(area)
+            document.removeEventListener('focusin', holdFocus, true)
         }
     })
 }

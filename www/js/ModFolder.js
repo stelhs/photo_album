@@ -334,6 +334,8 @@ export class ModFolder extends ModuleBase {
             'meta': photo['hasMeta'] ? '1' : '',
             'canEdit': photo['canEdit'] ? '1' : '',
             'canDelete': photo['canDelete'] ? '1' : '',
+            // 11.13: the direct address of the file (its blob name)
+            'blobUrl': escapeHtml(photo['blobUrl'] || ''),
             'date': escapeHtml(photo['dateTaken'] || ''),
             'camera': escapeHtml(cameraLabel(photo['cameraMake'],
                                              photo['cameraModel']))})
@@ -420,7 +422,8 @@ export class ModFolder extends ModuleBase {
         const grid = $$('video_grid')
         if (!grid || !videos.length)
             return
-        const items = videoItemsFromRows(videos)
+        // 11.12: the address of the site page needs the folder of the page
+        const items = videoItemsFromRows(videos, this.path || '')
         this.videoBinder = bindVideoTiles(grid, items, this.ui,
                                           {'shareMaxSize': shareMaxSize})
         if (openVideoHash) {

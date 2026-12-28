@@ -1,4 +1,4 @@
-import { notify, downloadBlob } from './PhotoViewer.js'
+import { copyLinkOrShow, notify, downloadBlob } from './PhotoViewer.js'
 import { closeInfoPanel, infoPanelOpen, syncInfoPanel,
          toggleInfoPanel, visualRect } from './InfoPanel.js'
 import { assignTileCaption, captionMetaText } from './Caption.js'
@@ -65,14 +65,18 @@ export function videoTileHtml(provider, row) {
 }
 
 
-// The video list for the viewer from the API answer rows (folder.videos)
-export function videoItemsFromRows(rows) {
+// The video list for the viewer from the API answer rows (folder.videos).
+// folderPath - the folder of the page (11.12: the address of the site page
+// with this video); the rows of the "Status" page carry their own folders
+export function videoItemsFromRows(rows, folderPath='') {
     const items = []
     for (let row of rows || []) {
         if (!row || !row['hash'])
             continue
         if (row['kind'] && row['kind'] != 'video')
             continue
+        const rowFolders = row['folders'] || []
+        const firstFolder = (rowFolders[0] || {})['path'] || ''
         items.push({
             'hash': row['hash'],
             'name': row['name'] || '',
@@ -86,7 +90,10 @@ export function videoItemsFromRows(rows) {
             'hasMeta': !!row['hasMeta'],
             'dateRecorded': row['dateRecorded'] || '',
             'cameraMake': row['cameraMake'] || '',
-            'cameraModel': row['cameraModel'] || ''})
+            'cameraModel': row['cameraModel'] || '',
+            // 11.13: the direct address of the file (/photos/<hash>.<ext>)
+            'blobUrl': row['blobUrl'] || '',
+            'folderPath': folderPath || firstFolder})
     }
     return items
 }
@@ -113,7 +120,35 @@ function videoViewerHtml(provider, multi) {
                                             'download_icon')})
     tpl.assign('share_btn', {
         'share_icon': provider.tplRender('photo_viewer.html', 'share_icon')})
+    // 11.12/11.13: the two copy buttons: the address of the site page with
+    // this video and the direct address of the file; the share page has no
+    // page of the site, so it gets the direct address only
+    if (!(provider && provider.sharePage)) {
+        tpl.assign('link_btn', {
+            'link_icon': provider.tplRender('photo_viewer.html',
+                                            'link_icon')})
+    }
+    tpl.assign('blob_btn', {
+        'blob_icon': provider.tplRender('photo_viewer.html', 'blob_icon')})
     return tpl.result()
+}
+
+
+// 11.12: the address of the site page that opens this folder with this
+// video on the screen
+export function videoSiteAddress(item) {
+    const path = String((item && item.folderPath) || '')
+    return window.location.origin + window.location.pathname +
+           mklink('folder', {'path': path, 'video': item.hash})
+}
+
+
+// 11.13: the direct address of the file (/photos/<hash>.<ext>)
+export function videoBlobAddress(item) {
+    const blobUrl = item && item.blobUrl ? String(item.blobUrl) : ''
+    if (!blobUrl)
+        return ''
+    return window.location.origin + blobUrl
 }
 
 
@@ -154,6 +189,8 @@ class VideoViewer {
         this.info = $$('video_viewer_info')
         this.download = $$('video_viewer_download')
         this.share = $$('video_viewer_share')
+        this.link = $$('video_viewer_link')
+        this.blobLink = $$('video_viewer_blob')
         this.note = $$('video_viewer_note')
         this.stage = $$('video_viewer_stage')
         this.touch = null
@@ -220,6 +257,27 @@ class VideoViewer {
             this.share.addEventListener('click', (e) => {
                 e.preventDefault()
                 this.shareCurrent()
+            })
+        // 11.12: the address of the site page: this folder with this video
+        if (this.link)
+            this.link.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const item = this.items[this.index]
+                if (!item)
+                    return
+                copyLinkOrShow(videoSiteAddress(item),
+                               'Ссылка на видео:')
+            })
+        // 11.13: the direct address of the file
+        if (this.blobLink)
+            this.blobLink.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const item = this.items[this.index]
+                if (!item)
+                    return
+                copyLinkOrShow(videoBlobAddress(item), 'Адрес файла:')
             })
         if (this.video)
             this.video.addEventListener('error', () => this.showError())
