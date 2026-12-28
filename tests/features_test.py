@@ -146,6 +146,11 @@ ck.check('anonymous "recently added" is 401 (17.17)',
 st, out = admin.json('GET', '/api/recent')
 ck.check('the "recently added" page answers with a list (17.17)',
          st == 200 and isinstance(out.get('folders'), list), (st, out))
+# 11.10: the panel "где ещё лежит это фото" - the folders of a file with
+# their paths as breadcrumbs
+st, out = anon.json('GET', '/api/photo/%s/folders' % ('a' * 64))
+ck.check('the folders of a photo need a session (11.10)',
+         st == 401 and out.get('errCode') == 'authErr', (st, out))
 st, out = anon.json('GET', '/api/task')
 ck.check('task state is open without auth',
          st == 200 and out.get('maintenance') is False, (st, out))
@@ -872,6 +877,13 @@ st, out = admin.json('GET', '/api/photo/%s/folders' % metaHash)
 ck.check('photo folders endpoint lists the folder',
          st == 200 and any(f.get('path') == otherPath
                            for f in out.get('folders', [])), (st, out))
+ck.check('every folder of the panel carries its breadcrumbs (11.10)',
+         all(isinstance(f.get('breadcrumbs'), list) and
+             f['breadcrumbs'] and
+             f['breadcrumbs'][-1].get('path') == f['path'] and
+             f['breadcrumbs'][-1].get('name')
+             for f in out.get('folders', [])),
+         out.get('folders'))
 st, out = admin.json('POST', '/api/photos/tags',
                      {'hashes': [metaHash, h1, 'bad'], 'tags': ['bulk']})
 ck.check('bulk tags update visible hashes and skip invalid ones',

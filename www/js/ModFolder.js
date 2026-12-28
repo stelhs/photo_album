@@ -1047,7 +1047,9 @@ export class ModFolder extends ModuleBase {
                  '?size=preview&priority=1'),
             'description': (photo && photo['description']) || '',
             'tags': (photo && photo['tags']) || []},
-            (saved) => this.onPhotoCardSaved(saved))
+            (saved) => this.onPhotoCardSaved(saved),
+            {'path': this.path,
+             'linkName': (photo && photo['name']) || evData['name'] || ''})
     }
 
     // 11.9: the photo card of a tile was saved: the page shows the new

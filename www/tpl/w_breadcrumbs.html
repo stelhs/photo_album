@@ -2,9 +2,11 @@
      Breadcrumb fragments (the path chain to the current folder).
      JS only calls tplOpen/assign/result for every block.
      Blocks:
-       crumb_link    - a link to a middle level
-       crumb_sep     - the "/" separator between levels
-       crumb_current - the last (current) level, no link
+       crumb_link       - a link to a middle level
+       crumb_link_blank - the same link in a new tab (the panel of the
+                          viewer, 11.10)
+       crumb_sep        - the "/" separator between levels
+       crumb_current    - the last (current) level, no link
      Embedded into: mod_album_tree.html ({breadcrumbs_html} mark).
      ============================================================ -->
 
@@ -12,6 +14,13 @@
 <!-- START BLOCK: crumb_link -->
     <a class="breadcrumb" href="{link}">{title}</a>
 <!-- END BLOCK: crumb_link -->
+
+<!-- 11.10: the same link opened in a new tab (the panel of the viewer
+     shows the folders of a photo and must not lose the viewer) -->
+<!-- START BLOCK: crumb_link_blank -->
+    <a class="breadcrumb" href="{link}" target="_blank"
+       rel="noopener">{title}</a>
+<!-- END BLOCK: crumb_link_blank -->
 
 <!-- Level separator -->
 <!-- START BLOCK: crumb_sep -->

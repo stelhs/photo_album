@@ -23,6 +23,8 @@ export class FolderPicker {
     open(opts={}) {
         if (this.overlay)
             this.finish(null)
+        // 11.9: above a modal window (the photo card) it was opened from
+        this.overModal = !!opts['overModal']
         this.title = opts['title'] || 'Выбор папки'
         this.selectedPath = opts['selectedPath'] || ''
         this.excluded = (opts['excludePaths'] || []).filter(x => x)
@@ -41,7 +43,8 @@ export class FolderPicker {
 
     buildOverlay() {
         const overlay = document.createElement('div')
-        overlay.className = 'modal_overlay'
+        overlay.className = this.overModal ?
+            'modal_overlay fp_over_modal' : 'modal_overlay'
         overlay.id = 'folder_picker_overlay'
         document.body.appendChild(overlay)
         this.overlay = overlay

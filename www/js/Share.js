@@ -85,6 +85,9 @@ window.shareGo = shareGo
  */
 class SharePage {
     constructor() {
+        // 11.10: the public page has no folders panel (no session, no
+        // folders of a photo for an anonymous visitor)
+        this.sharePage = true
         this.div = document.getElementById('shareContent')
         const loc = parseLocation()
         this.token = loc.token

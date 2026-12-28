@@ -807,9 +807,18 @@ START BLOCK / END BLOCK).
       крестик отмены / зелёный «▶» возобновления, повтор файла при обрыве
       связи — 13.4.1/13.4.2), ViewerLoads (порядок загрузки картинок
       просмотрщика — 21.7), FolderPicker
-      (выбор папки), ArchiveBox (архив), PhotoViewer/VideoViewer
+      (выбор папки; из карточки фото открывается поверх неё — класс
+      fp_over_modal), ArchiveBox (архив), PhotoViewer/VideoViewer
       (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
-      TaskWindow (окно задачи 760 px: общая полоса + список фаз со
+      FoldersPanel (11.10: панель «Где ещё лежит это фото» в
+      просмотрщике — круглая кнопка с папкой рядом с HD; правая колонка
+      .info_panel .folders_panel, запрос GET /api/photo/<hash>/folders
+      только по нажатию, каждая папка — крошки-ссылки в новой вкладке
+      (блок crumb_link_blank), панель следует за слайдом), PhotoCard
+      (11.9: карточка фото поверх всего; гасит focusin/keydown
+      просмотрщика, поэтому поля набираются; «Перенести в папку…»/
+      «Добавить в папку…» через FolderPicker и /api/folder/photos/move|
+      copy), TaskWindow (окно задачи 760 px: общая полоса + список фаз со
       своими полосами/счётчиками/размером/файлом/маршрутом «откуда →
       куда», сообщение только когда оно не повторяет фазу, у замка
       клиента — «Сайт откроется сам: не позднее чем через N с»; 17.5,
@@ -1374,6 +1383,8 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     pa.status.finishedTask(pa.user('admin'))   # строка задачи или None
     pa.status.taskState(pa.user('admin'))['last']
     # 17.16: троп видео и «Недавно добавленные» (17.17)
+    pa.albums.photoFolders(hash)       # папки этого фото: path, name,
+                                #   displayPath, linkName, breadcrumbs
     pa.albums.recentFolders()          # 20 папок с новыми файлами
     pa.albums.recentFolders(limit=5, filesLimit=3)
     pa.albums.overview.videosTop(5)[0]['folders']   # у папок есть breadcrumbs

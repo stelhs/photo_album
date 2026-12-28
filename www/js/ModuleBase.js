@@ -59,7 +59,9 @@ export class ModuleBase {
             'preview': data['preview'] || '',
             'description': data['caption'] || '',
             'tags': data['tags'] || []},
-            (saved) => this.onSlideCardSaved(saved))
+            (saved) => this.onSlideCardSaved(saved),
+            {'path': this.path || '',
+             'linkName': data['photoName'] || ''})
     }
 
     // 11.9: the card of a photo of the viewer was saved: the caption of

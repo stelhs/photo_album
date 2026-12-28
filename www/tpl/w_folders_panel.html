@@ -1,0 +1,34 @@
+<!-- ============================================================
+     The panel "Где ещё лежит это фото" of the photo viewer
+     (FoldersPanel.js, 11.10): every folder that holds the same
+     photo, the path of a folder is a chain of links (breadcrumbs):
+     a click on any level opens that folder in a new tab.
+     Marks: title, count_text.
+     Blocks:
+       panel - the panel itself; subblocks:
+         row   - one folder with its breadcrumbs (mark: breadcrumbs_html)
+         empty - a message instead of the rows (mark: empty_text)
+     Embedded into: document.body by FoldersPanel.js (id folders_panel).
+     ============================================================ -->
+
+<!-- The panel -->
+<!-- START BLOCK: panel -->
+<div class="info_panel folders_panel" id="folders_panel">
+    <div class="info_panel_head">
+        <span class="info_panel_title">{title}</span>
+        <a class="info_panel_close" id="folders_panel_close"
+           title="Закрыть" aria-label="Закрыть">&#10005;</a>
+    </div>
+    <div class="info_panel_body" id="folders_panel_body">
+        <div class="folders_panel_count">{count_text}</div>
+        <!-- One folder of the list -->
+        <!-- START BLOCK: row -->
+            <div class="folders_panel_row">{breadcrumbs_html}</div>
+        <!-- END BLOCK: row -->
+        <!-- No folders or an error -->
+        <!-- START BLOCK: empty -->
+            <div class="info_panel_empty">{empty_text}</div>
+        <!-- END BLOCK: empty -->
+    </div>
+</div>
+<!-- END BLOCK: panel -->

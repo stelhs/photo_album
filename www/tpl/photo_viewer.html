@@ -9,6 +9,8 @@
        original_icon - the "Original" button (HD) of the photo viewer
        edit_icon     - the pencil in a circle: the photo card (11.3.2)
        delete_icon   - the bin in a circle: delete the photo (11.3.2)
+       folders_icon  - the folder in a circle: the panel "Где ещё лежит
+                       это фото" (11.10)
        caption       - the caption under a photo; subblocks:
          caption_text       - "Name - description" (line breaks kept)
          caption_tags       - photo tags
@@ -79,6 +81,20 @@
         </svg>
     </span>
 <!-- END BLOCK: edit_icon -->
+
+<!-- 11.10: the round button "Где ещё лежит это фото": the panel with
+     all folders that hold the same photo -->
+<!-- START BLOCK: folders_icon -->
+    <span class="viewer_circle">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+             width="17" height="17" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round">
+            <path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+            <path d="M3 12h18"/>
+        </svg>
+    </span>
+<!-- END BLOCK: folders_icon -->
 
 <!-- The bin of the viewer: deletes the photo (11.3.2) -->
 <!-- START BLOCK: delete_icon -->

@@ -2302,7 +2302,11 @@ class Albums():
                                          'name': folder.title(),
                                          'displayPath':
                                              s.displayPath(folder.path()),
-                                         'linkName': linkName})
+                                         'linkName': linkName,
+                                         # 11.10: the path as a chain of
+                                         # links for the panel of the viewer
+                                         'breadcrumbs':
+                                             folder.breadcrumbs()})
                         break
             for row in rows:
                 row['displayPath'] = s.displayPath(row['path'])

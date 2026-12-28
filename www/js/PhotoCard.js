@@ -1,5 +1,6 @@
 import { Ui } from './Ui.js'
 import { TagsSuggest } from './Tags.js'
+import { FolderPicker } from './FolderPicker.js'
 
 // 11.9: the privacy values of a photo
 const PRIVACY_VALUES = ['public', 'private', 'superPrivate']
@@ -48,15 +49,40 @@ export class PhotoCard {
         this.photo = null
         this.onSaved = null
         this.tagsSuggest = null
+        // 11.9: Escape closes the card only (the viewer underneath must
+        // stay on the same photo), and while the card is open the keys
+        // do not reach the viewer: the listener is on the capture phase,
+        // so it runs before the keyboard of PhotoSwipe
         this.keyHandler = (ev) => {
-            if (ev.key == 'Escape' && this.photo)
+            if (!this.photo)
+                return
+            const picker = $$('folder_picker_overlay')
+            const inside = (el) => !!(el && ev.target &&
+                                      el.contains(ev.target))
+            if (ev.key == 'Escape') {
+                ev.preventDefault()
+                ev.stopPropagation()
+                if (picker) {
+                    // the picker of a folder is on top: it is closed
+                    // first, the card stays
+                    if (this.picker)
+                        this.picker.finish(null)
+                    return
+                }
                 this.close()
+                return
+            }
+            if (!inside($$('photo_card')) && !inside(picker))
+                ev.stopPropagation()
         }
     }
 
     // photo: {hash, name, preview, description, tags, privacy}
     // onSaved(saved) - called after the card has saved the values
-    async open(photo, onSaved=null) {
+    // context: {'path': the folder the card was opened in, 'linkName':
+    // the link of the photo in that folder} - when it is given the card
+    // can move the photo into another folder or add it to one more
+    async open(photo, onSaved=null, context=null) {
         if (!photo || !photo['hash'])
             return
         this.close()
@@ -67,9 +93,12 @@ export class PhotoCard {
             'description': photo['description'] || '',
             'tags': photo['tags'] || [],
             'privacy': photo['privacy'] || 'public'}
+        this.context = (context && context['path'] !== undefined) ? {
+            'path': String(context['path'] || ''),
+            'linkName': String(context['linkName'] || '')} : null
         this.onSaved = onSaved
         this.show()
-        document.addEventListener('keydown', this.keyHandler)
+        document.addEventListener('keydown', this.keyHandler, true)
         await this.loadInfo()
     }
 
@@ -94,12 +123,20 @@ export class PhotoCard {
                     'title': escapeHtml(privacyLabel(value))})
             }
         }
+        if (this.context && this.context['linkName'])
+            tpl.assign('folders_actions')
         const holder = document.createElement('div')
         holder.innerHTML = tpl.result()
         const el = holder.firstElementChild
         if (!el)
             return
         document.body.appendChild(el)
+        // 11.9: the card is shown above the viewer, and the viewer traps
+        // the keyboard focus and the keys (PhotoSwipe): without these
+        // two guards the fields of the card take no input at all - the
+        // focus jumps back to the viewer on the first keystroke
+        el.addEventListener('focusin', (e) => e.stopPropagation(), true)
+        el.addEventListener('keydown', (e) => e.stopPropagation())
         if (isAdmin) {
             // the select shows the value of the photo once it exists
             const privEl = $$('photo_card_privacy')
@@ -175,13 +212,82 @@ export class PhotoCard {
 
     // The card is closed: the page and the viewer stay as they were
     close() {
-        document.removeEventListener('keydown', this.keyHandler)
+        document.removeEventListener('keydown', this.keyHandler, true)
         this.photo = null
         this.onSaved = null
+        this.context = null
         this.tagsSuggest = null
         const el = $$('photo_card')
         if (el && el.parentNode)
             el.parentNode.removeChild(el)
+    }
+
+    // 11.9: "Перенести в папку…" - the photo leaves this folder
+    onMoveClick() {
+        return this.transferToFolder(true)
+    }
+
+    // 11.9: "Добавить в папку…" - one more folder gets the same photo
+    onCopyClick() {
+        return this.transferToFolder(false)
+    }
+
+    // Moves or copies the photo of the card into the folder chosen in
+    // the picker (the same API as the "Перенести"/"Скопировать" of the
+    // folder edit mode)
+    async transferToFolder(move) {
+        const photo = this.photo
+        const context = this.context
+        if (!photo || !context || !context['linkName'])
+            return
+        this.errorShow('')
+        if (!this.picker)
+            this.picker = new FolderPicker(this.ui)
+        const pending = this.picker.open({
+            'title': move ? 'Перенести в папку...' :
+                            'Добавить в папку...',
+            'selectedPath': context['path'],
+            'rootSelectable': false,
+            'overModal': true})
+        // 11.9: the keys typed in the picker do not reach the viewer
+        // under the card (its shortcuts would flip the photo)
+        const overlay = $$('folder_picker_overlay')
+        if (overlay)
+            overlay.addEventListener('keydown', (ev) => ev.stopPropagation())
+        const target = await pending
+        if (!target || target['path'] === context['path'])
+            return
+        const url = move ? '/api/folder/photos/move' :
+                           '/api/folder/photos/copy'
+        let resp = null
+        try {
+            resp = await this.ui.requestPost(url, {
+                'path': context['path'],
+                'targetPath': target['path'],
+                'linkNames': [context['linkName']]})
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            this.errorShow(err.message || err)
+            return
+        }
+        if (move) {
+            const skipped = (resp['skipped'] || []).length
+            if (skipped)
+                alert('Фотография уже есть в этой папке')
+            else
+                alert('Фотография перенесена в папку «' +
+                      (target['name'] || target['path']) + '»')
+            this.close()
+            const [mod] = this.ui.urlParse()
+            if (mod && mod.stopLightbox)
+                mod.stopLightbox()
+            await this.ui.render()
+            return
+        }
+        alert('Фотография добавлена в папку «' +
+              (target['name'] || target['path']) + '»')
+        await this.loadInfo()
     }
 
     async onSave() {

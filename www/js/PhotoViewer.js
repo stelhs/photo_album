@@ -1,5 +1,6 @@
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
          syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
+import { syncFoldersPanel, toggleFoldersPanel } from './FoldersPanel.js'
 import { tagsHtml } from './Tags.js'
 import { ThumbQueue } from './ThumbQueue.js'
 import { ViewerLoads } from './ViewerLoads.js'
@@ -741,6 +742,48 @@ export function registerShareButton(lightbox, pswp, provider) {
 }
 
 
+// 11.10: the round button of the viewer "Где ещё лежит это фото": the
+// panel on the right with every folder that holds this photo (the path
+// of a folder is a chain of links, a click opens the folder in a new tab)
+export function registerFoldersButton(lightbox, pswp, provider) {
+    // 11.10: on the public share page there are no folders of a photo
+    if (provider && provider.sharePage) {
+        return
+    }
+    pswp.ui.registerElement({
+        name: 'folders-button',
+        order: 13,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'folders_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Где ещё лежит это фото'
+            el.setAttribute('aria-label', 'Папки с фотографией')
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                const hash = mediaHash(data)
+                if (!hash)
+                    return
+                closeInfoPanel()
+                toggleFoldersPanel(provider, hash)
+            })
+            const refresh = () => {
+                const data = pswp.currSlide ? pswp.currSlide.data : null
+                const hash = mediaHash(data)
+                el.style.display = hash ? '' : 'none'
+                syncFoldersPanel(provider, hash)
+            }
+            pswp.on('change', refresh)
+            refresh()
+        }
+    })
+}
+
+
 // 11.3.2: the pencil of the viewer: opens the card of the photo that is
 // on the screen (the option onEdit of the page module); "Отмена" of the
 // card returns to the very same photo
@@ -868,6 +911,7 @@ export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerOriginalButton(lightbox, pswp, provider)
     registerEditButton(lightbox, pswp, provider, options)
     registerDeleteButton(lightbox, pswp, provider, options)
+    registerFoldersButton(lightbox, pswp, provider)
 }
 
 

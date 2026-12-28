@@ -2260,6 +2260,44 @@ body.video_viewer_open {
     margin-top: 6px;
 }
 
+/* 11.10: the panel "Где ещё лежит это фото" of the photo viewer: every
+   folder is a chain of links (breadcrumbs) that opens the folder in a
+   new tab */
+.folders_panel_count {
+    padding: 0px 0px 8px 0px;
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.folders_panel_row {
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.06);
+    font-size: 13px;
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+.folders_panel_row .breadcrumb {
+    color: #8fd0ff;
+    text-decoration: none;
+}
+
+.folders_panel_row .breadcrumb:hover {
+    text-decoration: underline;
+}
+
+.folders_panel_row .breadcrumb_sep {
+    opacity: 0.6;
+}
+
+/* 11.9: the folder picker opened from the photo card is above it (the
+   card itself is above the viewer, z-index 100200) */
+.modal_overlay.fp_over_modal {
+    z-index: 100300;
+}
+
 /* 17.16: the bin of a heaviest video row (a small square button) */
 .videos_top_del {
     display: inline-flex;

@@ -869,6 +869,51 @@ ck.check('the path of a video in the status page is a chain of links '
          "item['breadcrumbs']" in statusJs and
          "tplRender('w_breadcrumbs.html', 'crumb_link'" in statusJs and
          'crumb_sep' in statusJs)
+foldersPanelJs = open(os.path.join(JS, 'FoldersPanel.js'),
+                      encoding='utf-8').read()
+foldersPanelTpl = open(os.path.join(TPL, 'w_folders_panel.html'),
+                       encoding='utf-8').read()
+cardTpl = open(os.path.join(TPL, 'w_photo_card.html'),
+               encoding='utf-8').read()
+cardJs = open(os.path.join(JS, 'PhotoCard.js'), encoding='utf-8').read()
+ck.check('the viewer has the panel "где ещё лежит это фото" (11.10)',
+         'folders_icon' in open(os.path.join(TPL, 'photo_viewer.html'),
+                                encoding='utf-8').read() and
+         'registerFoldersButton' in viewerJs and
+         'folders-button' in viewerJs and
+         'FoldersPanel.js' in viewerJs and
+         'toggleFoldersPanel(provider, hash)' in viewerJs and
+         'syncFoldersPanel(provider, hash)' in viewerJs and
+         'folders_panel' in foldersPanelTpl and
+         'provider.sharePage' in viewerJs and
+         'this.sharePage = true' in
+         open(os.path.join(JS, 'Share.js'), encoding='utf-8').read() and
+         '/api/photo/' in foldersPanelJs and
+         "'/folders'" in foldersPanelJs and
+         'crumb_link_blank' in foldersPanelJs)
+ck.check('every folder of the panel is a chain of links in a new tab '
+         '(11.10)',
+         'target="_blank"' in open(os.path.join(TPL, 'w_breadcrumbs.html'),
+                                   encoding='utf-8').read() and
+         'crumb_link_blank' in open(os.path.join(TPL, 'w_breadcrumbs.html'),
+                                    encoding='utf-8').read() and
+         "mklink('folder'" in foldersPanelJs and
+         'Фотография есть в папках' in foldersPanelJs and
+         '.folders_panel_row .breadcrumb {' in cssJs)
+ck.check('the card takes input and can move the photo (11.9)',
+         "el.addEventListener('focusin', (e) => e.stopPropagation(), true)"
+         in cardJs and
+         "el.addEventListener('keydown', (e) => e.stopPropagation())"
+         in cardJs and
+         'onMoveClick' in cardJs and 'onCopyClick' in cardJs and
+         "this.ui.requestPost(url, {" in cardJs and
+         "'/api/folder/photos/move'" in cardJs and
+         'folders_actions' in cardTpl and
+         'Перенести в' in cardTpl and
+         'overModal' in cardJs and
+         '.modal_overlay.fp_over_modal {' in cssJs and
+         "document.addEventListener('keydown', this.keyHandler, true)"
+         in cardJs)
 ck.check('the delete button of a heaviest video is a bin (17.16)',
          'Удалить видео</a>' not in
          open(os.path.join(TPL, 'w_status_video_row.html'),

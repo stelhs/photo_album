@@ -3,12 +3,15 @@
      site (the pencil of a tile in the folder edit mode and the
      pencil of the viewer): the photo itself, larger than a tile,
      its description, tags, privacy (administrators) and the
-     folders that hold the file. A click on the shading, Escape or
+     folders that hold the file; when the card is opened from a folder
+     it can move the photo into another folder or add it to one more. A click on the shading, Escape or
      "Отмена" closes it, "Сохранить" sends POST /api/photo/update.
      Blocks:
        photo_card       - the overlay with the card; subblocks:
-         privacy_field  - the privacy select (administrators)
-         privacy_option - one option of the select
+         privacy_field    - the privacy select (administrators)
+         privacy_option   - one option of the select
+         folders_actions  - "Перенести в папку…" / "Добавить в папку…"
+                            (only when the card knows its folder)
      Marks: name, preview, description, tags_text, folders_html
      Embedded into: PhotoCard.open (www/js/PhotoCard.js).
      ============================================================ -->
@@ -44,6 +47,19 @@
             <label>Папки, в которых есть файл</label>
             <div id="photo_card_folders">{folders_html}</div>
         </div>
+        <!-- START BLOCK: folders_actions -->
+            <div class="field">
+                <label>Папка этой фотографии</label>
+                <div class="photo_card_transfer">
+                    <a class="btn btn_small" id="photo_card_move"
+                       onclick="ui.photoCard.onMoveClick()">Перенести в
+                        папку…</a>
+                    <a class="btn btn_small btn_gray" id="photo_card_copy"
+                       onclick="ui.photoCard.onCopyClick()">Добавить в
+                        папку…</a>
+                </div>
+            </div>
+        <!-- END BLOCK: folders_actions -->
         <div class="error_msg" id="photo_card_error"></div>
         <div class="toolbar photo_card_actions">
             <a class="btn btn_small"
