@@ -1,4 +1,5 @@
 import { visualRect } from './InfoPanel.js'
+import { layerClose, layerPush } from './NavLayers.js'
 
 // 11.10: the panel "Где ещё лежит это фото" of the photo viewer: every
 // folder that holds the same photo. The path of a folder is a chain of
@@ -90,7 +91,8 @@ function unwatchPanel() {
 }
 
 
-export function closeFoldersPanel() {
+export function closeFoldersPanel(fromHistory=false) {
+    const wasOpen = !!$$('folders_panel')
     const el = $$('folders_panel')
     if (el && el.parentNode)
         el.parentNode.removeChild(el)
@@ -98,34 +100,28 @@ export function closeFoldersPanel() {
     unwatchPanel()
     state.hash = ''
     state.token += 1
+    // 24.9: Back closes the panel
+    if (wasOpen && !fromHistory)
+        layerClose('foldersPanel')
 }
 
 
-// The tree of the path of one folder: every level is a link that opens
-// that folder in a new tab
-function crumbsHtml(provider, row) {
+// 11.10: the whole path of one folder as ONE link that opens that
+// folder in a new tab: "Альбомы / Индастриал / Шабаны"
+function pathLinkHtml(provider, row) {
     const crumbs = row['breadcrumbs'] || []
-    if (!crumbs.length) {
-        const path = row['path'] || ''
-        return provider.tplRender('w_breadcrumbs.html', 'crumb_link_blank',
-                                  {'link': escapeHtml(
-                                       mklink('folder', {'path': path})),
-                                   'title': escapeHtml(row['name'] || path)})
-    }
-    let html = ''
+    const names = ['Альбомы']
     for (let crumb of crumbs) {
         const name = String((crumb && crumb['name']) || '').trim()
-        if (!name)
-            continue
-        const link = mklink('folder', {'path': crumb['path'] || ''})
-        if (html)
-            html += provider.tplRender('w_breadcrumbs.html', 'crumb_sep')
-        html += provider.tplRender('w_breadcrumbs.html',
-                                   'crumb_link_blank',
-                                   {'link': escapeHtml(link),
-                                    'title': escapeHtml(name)})
+        if (name)
+            names.push(name)
     }
-    return html
+    if (names.length == 1 && row['name'])
+        names.push(String(row['name']))
+    const link = mklink('folder', {'path': row['path'] || ''})
+    return provider.tplRender('w_breadcrumbs.html', 'crumb_link_blank',
+                              {'link': escapeHtml(link),
+                               'title': escapeHtml(names.join(' / '))})
 }
 
 
@@ -141,7 +137,7 @@ function panelHtml(provider, title, rows, emptyText) {
         return tpl.result()
     }
     for (let row of rows)
-        tpl.assign('row', {'breadcrumbs_html': crumbsHtml(provider, row)})
+        tpl.assign('row', {'breadcrumbs_html': pathLinkHtml(provider, row)})
     return tpl.result()
 }
 
@@ -173,9 +169,12 @@ export async function openFoldersPanel(provider, hash) {
     state.token += 1
     const token = state.token
     state.hash = hash
+    const wasOpen = !!$$('folders_panel')
     showPanel(provider, $$('folders_panel'), 'Где ещё лежит это фото',
               [], 'Загрузка...')
     document.addEventListener('keydown', onKeyDown, true)
+    if (!wasOpen)
+        layerPush('foldersPanel', () => closeFoldersPanel(true))
     let rows = null
     try {
         const resp = await fetch('/api/photo/' + encodeURIComponent(hash) +

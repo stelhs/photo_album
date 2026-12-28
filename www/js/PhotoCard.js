@@ -1,6 +1,7 @@
 import { Ui } from './Ui.js'
 import { TagsSuggest } from './Tags.js'
 import { FolderPicker } from './FolderPicker.js'
+import { layerClose, layerPush } from './NavLayers.js'
 
 // 11.9: the privacy values of a photo
 const PRIVACY_VALUES = ['public', 'private', 'superPrivate']
@@ -98,6 +99,8 @@ export class PhotoCard {
             'linkName': String(context['linkName'] || '')} : null
         this.onSaved = onSaved
         this.show()
+        // 24.9: Back closes the card (the viewer under it stays)
+        layerPush('photoCard', () => this.close(true))
         document.addEventListener('keydown', this.keyHandler, true)
         await this.loadInfo()
     }
@@ -211,8 +214,11 @@ export class PhotoCard {
     }
 
     // The card is closed: the page and the viewer stay as they were
-    close() {
+    // fromHistory: the card is closed by the Back button of the browser
+    // (the history state is already gone, no history.back() is needed)
+    close(fromHistory=false) {
         document.removeEventListener('keydown', this.keyHandler, true)
+        const wasOpen = !!this.photo
         this.photo = null
         this.onSaved = null
         this.context = null
@@ -220,6 +226,8 @@ export class PhotoCard {
         const el = $$('photo_card')
         if (el && el.parentNode)
             el.parentNode.removeChild(el)
+        if (wasOpen && !fromHistory)
+            layerClose('photoCard')
     }
 
     // 11.9: "Перенести в папку…" - the photo leaves this folder

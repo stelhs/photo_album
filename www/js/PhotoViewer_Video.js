@@ -2,6 +2,7 @@ import { notify, downloadBlob } from './PhotoViewer.js'
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
          syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
 import { tagsHtml } from './Tags.js'
+import { layerClose, layerPush } from './NavLayers.js'
 
 // The video viewer (section 10 todo3). Photos and videos are two
 // independent streams: only the folder video files get into it.
@@ -426,7 +427,8 @@ class VideoViewer {
         notify('Файл сохранён в «Загрузки» - поделиться можно из галереи')
     }
 
-    close() {
+    // fromHistory: closed by the Back button of the browser
+    close(fromHistory=false) {
         if (this.video) {
             try {
                 this.video.pause()
@@ -440,6 +442,9 @@ class VideoViewer {
         document.body.classList.remove('video_viewer_open')
         if (this.el && this.el.parentNode)
             this.el.parentNode.removeChild(this.el)
+        // 24.9: Back closes the video viewer
+        if (!fromHistory)
+            layerClose('videoViewer')
     }
 }
 
@@ -463,6 +468,8 @@ export function openVideoViewer(items, index, provider, options={}) {
     document.body.appendChild(el)
     const viewer = new VideoViewer(el, items, index, options)
     window.videoViewer = viewer
+    // 24.9: the video viewer is a layer of the browser history
+    layerPush('videoViewer', () => viewer.close(true))
     return viewer
 }
 

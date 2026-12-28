@@ -42,7 +42,9 @@ export class ModLogin extends ModuleBase {
         }
         // 17.9: the requests made before the login are not applied
         this.ui.authSeq += 1
-        this.ui.redirect("album_tree")
+        // 24.9: the login form is not left in the history: Back from the
+        // albums does not return to the form with the password
+        this.ui.redirect("album_tree", true)
     }
 
     async onLogoutBtn() {
@@ -52,7 +54,7 @@ export class ModLogin extends ModuleBase {
         }
         this.ui.userInfo = null
         this.ui.authSeq += 1
-        this.ui.redirect("login")
+        this.ui.redirect("login", true)
     }
 
     errorMsgShow(msg) {

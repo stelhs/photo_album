@@ -805,16 +805,23 @@ START BLOCK / END BLOCK).
       что в поиске) — наследники ModuleBase.
   Вспомогательные объекты: Uploader (очередь загрузки: строки файлов,
       крестик отмены / зелёный «▶» возобновления, повтор файла при обрыве
-      связи — 13.4.1/13.4.2), ViewerLoads (порядок загрузки картинок
-      просмотрщика — 21.7), FolderPicker
-      (выбор папки; из карточки фото открывается поверх неё — класс
-      fp_over_modal), ArchiveBox (архив), PhotoViewer/VideoViewer
+      связи — 13.4.1/13.4.2; поля «Название альбома» и «Куда положить
+      папку» — uploadAlbumTitle на сервере и Uploader.applyAlbumName/
+      applyFolderPath через POST /api/folder/update, 13.4.3), ViewerLoads
+      (порядок загрузки картинок просмотрщика — 21.7), FolderPicker
+      (выбор папки; из карточки фото и из окна загрузки открывается поверх
+      них — класс fp_over_modal; после создания новой папки дерево
+      прокручивается к ней — scrollSelectedIntoView, 9.2.1), NavLayers
+      (24.9: слои сайта и история браузера — layerPush/layerClose/
+      layerTop), ArchiveBox (архив), PhotoViewer/VideoViewer
       (просмотрщики), InfoPanel (панель «Сведения» + visualRect),
       FoldersPanel (11.10: панель «Где ещё лежит это фото» в
       просмотрщике — круглая кнопка с папкой рядом с HD; правая колонка
       .info_panel .folders_panel, запрос GET /api/photo/<hash>/folders
-      только по нажатию, каждая папка — крошки-ссылки в новой вкладке
-      (блок crumb_link_blank), панель следует за слайдом), PhotoCard
+      только по нажатию, каждая папка — ОДНА ссылка на эту папку, текст
+      начинается с «Альбомы / » и содержит весь путь (pathLinkHtml, блок
+      crumb_link_blank, target="_blank"), панель следует за слайдом),
+      PhotoCard
       (11.9: карточка фото поверх всего; гасит focusin/keydown
       просмотрщика, поэтому поля набираются; «Перенести в папку…»/
       «Добавить в папку…» через FolderPicker и /api/folder/photos/move|
@@ -926,11 +933,18 @@ START BLOCK / END BLOCK).
       несёт data-hash/preview/original и по клику шлёт photoView —
       ModFolder.openEditViewer строит поверх страницы окно w_edit_viewer.html
       (#edit_viewer) с увеличенным фото (сначала preview, чип «Оригинал»
-      подменяет на оригинал) и ярлычками: чекбокс (editViewerSelect ->
-      onPhotoSelect), карандаш (editViewerEdit -> карточка фото поверх
-      окна), крестик (editViewerDelete -> onPhotoDelete, с вопросом);
-      закрытие — клик по фону, Esc, смена адреса (hashchange) или новый
-      рендер папки. Просмотрщик PhotoSwipe в режиме правки не открывается.
+      подменяет на оригинал) и ярлычками-кружками слева вверху: чекбокс
+      (editViewerSelect -> onPhotoSelect), карандаш (editViewerEdit ->
+      карточка фото поверх окна) и красная корзина (editViewerDelete ->
+      onPhotoDelete, с вопросом); справа вверху — крестик «×»
+      (editViewerClose), он ЗАКРЫВАЕТ окно, как и клик по фону, Esc, кнопка
+      «Назад» браузера (слой editViewer, 24.9), смена адреса (hashchange)
+      или новый рендер папки. Под фотографией — полоса подписи: имя, чип
+      «Оригинал», теги, «дата · камера» (captionMetaText из InfoPanel.js) и
+      размеры «превью W×H · оригинал W×H» (ModFolder.editViewerResText,
+      после «Оригинал» — «показано W×H (оригинал) · превью ...»,
+      onEditViewerOriginal). Просмотрщик PhotoSwipe в режиме правки не
+      открывается.
       Крестиков на плитках нет (11.8): фото и видео удаляются кнопкой
       «Удалить выбранные» (ModFolder.onDeleteSelected), кружок выбора
       плитки (.photo_check) принимает клик сам (pointer-events: auto) и
@@ -958,6 +972,20 @@ START BLOCK / END BLOCK).
   по крошкам. SharePage тоже опрашивает /api/task (startMaintenanceWatch)
   и показывает экран обслуживания w_maintenance.html, пока идёт чужая
   задача или синхронизация клиента.
+Слои и история браузера (24.9, www/js/NavLayers.js): страницы ходят по
+hash, поэтому переходы между ними уже дают записи истории. Слои поверх
+страницы (просмотрщик фото и видео, карточка фото, панели «Сведения» и
+«Где ещё лежит это фото», крупное фото правки папки, виджет выбора папки)
+кладут свою запись истории (layerPush) и закрываются кнопкой «Назад»
+браузера или телефона (popstate -> close(true)). Закрытие слоя своим
+способом (крестик, Esc, фон, «Отмена») снимает его запись (layerClose ->
+history.back(), этот popstate пропускается счётчиком pendingBack). Смена
+страницы (hashchange) закрывает все слои старой страницы, не трогая
+историю (layersCloseAll) — поэтому переход по тегу из просмотрщика только
+меняет адрес, а слой закрывается сам. Вход и выход идут через
+Ui.redirect(url, replace=true) (location.replace), чтобы форма входа не
+оставалась в истории.
+
 Как страница попадает на экран: смена hash -> Ui.render() -> по имени
 маршрута берётся модуль -> module.html(args) делает запрос к API
 (через Ui) и возвращает HTML по шаблонам -> Ui вставляет его в блок
@@ -973,13 +1001,21 @@ value-помощники), где это не вредит скорости и �
 8. СКВОЗНЫЕ СЦЕНАРИИ: КТО КОГО ЗОВЁТ
 ---------------------------------------------------------------------
 8.1. Загрузка фото с телефона.
-  ModFolder (кнопка «+Медиа») -> Uploader (очередь строк: pending/runQueue,
+  Ui.uploadShow/uploadTarget (путь: папка текущей страницы, путь словами
+  «Альбомы / ...») -> Uploader.open: окно загрузки с полями «Название
+  альбома» и «Куда положить папку» (FolderPicker поверх окна) — правка
+  полей на лету переименовывает/переносит папку первого файла
+  (applyAlbumName/applyFolderPath -> POST /api/folder/update, цепочка
+  fieldsChain) -> Uploader (очередь строк: pending/runQueue,
   крестик отмены у файла -> зелёный «▶» resumeFile, сетевые ошибки —
   до 5 попыток uploadRow, молчание соединения 45 с — Ui.uploadPhoto
   обрывает запрос как сетевую ошибку, control.stallMs) -> Ui.uploadPhoto
   -> POST /api/folder/photo
-  (потоковое тело) -> UiHttpHandlers.photoUpload -> albums.uploadPhoto
-  -> blobs.importStream (sniff mime, sha256, атомарная запись блоба,
+  (потоковое тело; первый файл идёт с createDateAlbum=1 и albumName=имя
+  папки или без него — тогда Albums.defaultTitle) -> UiHttpHandlers
+  .photoUpload -> albums.uploadDateMedia/uploadDatePhoto (новая папка,
+  Albums.uploadAlbumTitle) или albums.uploadPhoto -> blobs.importStream
+  (sniff mime, sha256, атомарная запись блоба,
   лимиты и место) -> albums._createSymlink -> Link.create -> обновление
   s.albums и снимка tree.json -> audit('photoUpload') -> ответ: строка
   плитки (folder.presenter().photoDict).
@@ -1160,6 +1196,13 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     links = album.addPhotos(['/tmp/a.jpg', '/tmp/b.jpg'])
     links = album.addFolder('/mnt/camera/2024-07')  # все медиа из каталога
     link = pa.upload('Отпуск 2024', '/tmp/море.jpg')  # короткая форма
+    # загрузка «как из окна загрузки»: новая папка с заданным именем
+    Albums.uploadAlbumTitle('Отпуск 2024')   # 'Отпуск 2024'
+    Albums.uploadAlbumTitle('')              # '28.12.2026 14:26' (дата)
+    res = pa.albums.uploadDateMedia(
+        'indastrial', 'море.jpg', readChunk, contentLength=len(data),
+        mime='image/jpeg', albumName='Отпуск 2024')
+    res['path']                              # 'indastrial/otpusk-2024'
     Вид (фото или видео) определяется по содержимому файла, файл читается
     кусками (большое видео не грузится в память целиком), лимиты квоты и
     свободного места проверяются как при загрузке из браузера. Повторная

@@ -1,6 +1,7 @@
 import { captionMetaText, closeInfoPanel, infoPanelOpen,
          syncInfoPanel, toggleInfoPanel, visualRect } from './InfoPanel.js'
 import { syncFoldersPanel, toggleFoldersPanel } from './FoldersPanel.js'
+import { layerClose, layerPush } from './NavLayers.js'
 import { tagsHtml } from './Tags.js'
 import { ThumbQueue } from './ThumbQueue.js'
 import { ViewerLoads } from './ViewerLoads.js'
@@ -334,6 +335,17 @@ export async function lightboxOpen(gallery, onRegister=null) {
         }
     })
 
+    // 24.9: the viewer is a layer of the browser history: Back closes
+    // the viewer and stays on the page (a closed viewer takes its
+    // history state away in its turn)
+    lightbox.on('afterInit', () => {
+        const pswp = lightbox.pswp
+        layerPush('viewer', () => {
+            try { pswp.close() } catch (err) {}
+        })
+        pswp.on('destroy', () => layerClose('viewer'))
+    })
+
     // 11.6: every slide shows its stretched tile until its preview
     // arrives (PhotoSwipe gives the thumbnail placeholder to the first
     // slide only): no grey screen while the 1280 is on its way
@@ -589,7 +601,10 @@ export function registerCaption(lightbox, pswp, provider) {
                 e.preventDefault()
                 e.stopPropagation()
                 const href = link.getAttribute('href') || ''
-                try { pswp.close() } catch (err) {}
+                // 24.9: the navigation closes the viewer itself (the
+                // layers of the old page go with the page): closing it
+                // here would take a history state away and undo the
+                // navigation
                 if (href)
                     window.location.hash = href
             })

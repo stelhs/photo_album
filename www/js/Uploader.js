@@ -1,4 +1,6 @@
 import { Ui } from './Ui.js'
+import { FolderPicker, folderPathLabel,
+         folderPathLabelFor } from './FolderPicker.js'
 
 // Time left as "0:05" or "1:20"; an empty string - no estimate
 function uploadClock(seconds) {
@@ -33,6 +35,10 @@ export class Uploader {
     // 13.4.1: the pause before the next try grows (ms): 2, 4, 6, 8
     static RETRY_DELAY = 2000
 
+    // 7.4: the pause of the typing in the field of the album name before
+    // the folder is renamed (ms)
+    static NAME_DELAY = 600
+
     constructor(ui) {
         this.ui = ui
         this.input = null
@@ -48,6 +54,13 @@ export class Uploader {
         this.quotaText = ''
         this.targetPath = null
         this.uploadedCount = 0
+        // 7.4: the folder of the upload: the name typed by the user and
+        // the parent path (the path where the new folder is put)
+        this.albumName = ''
+        this.folderPath = ''
+        this.folderPathText = '/'
+        this.fieldsChain = Promise.resolve()
+        this.picker = null
     }
 
     // Pauses between the tries of one file
@@ -86,9 +99,17 @@ export class Uploader {
             return
         }
         this.target = {'path': target['path'] || '',
-                       'createDateAlbum': !!target['createDateAlbum']}
+                       'createDateAlbum': true}
+        // 7.4: the folder of the upload starts as the date folder in
+        // the folder the upload was started from
+        this.folderPath = target['path'] || ''
+        this.folderPathText = folderPathLabel(target['displayPath'],
+                                              this.folderPath)
+        this.pathTextSeq = (this.pathTextSeq || 0) + 1
+        this.albumName = ''
         this.input.value = ''
         this.input.click()
+        this.refreshFolderPathText()
     }
 
     // ----- window -----
@@ -146,6 +167,8 @@ export class Uploader {
             'rows_html': options['rows_html'] || '',
             'footer': escapeHtml(options['footer'] || ''),
             'error': escapeHtml(options['error'] || ''),
+            'album_name': escapeHtml(this.albumName || ''),
+            'folder_path': escapeHtml(this.folderPathText || '/'),
             'error_class': options['error'] ?
                 'error_msg visible' : 'error_msg'})
         if (options['cancel'])
@@ -154,6 +177,98 @@ export class Uploader {
             tpl.assign('close_btn')
         el.innerHTML = tpl.result()
         el.style.display = 'flex'
+    }
+
+    // ----- 7.4: the folder of the upload: the name and the path -----
+
+    // The title of the folder under the field of the name of the album is
+    // the last thing on the screen: the path label is put in place while
+    // the user is choosing the files
+    async refreshFolderPathText() {
+        const seq = this.pathTextSeq
+        const path = this.folderPath
+        const text = await folderPathLabelFor(this.ui, path)
+        if (seq != this.pathTextSeq || path != this.folderPath)
+            return
+        this.folderPathText = text
+        this.panelText('upload_album_path_text', text)
+    }
+
+    // The name typed while the files are going: it becomes the name of
+    // the folder (the folder of the first file is renamed when the
+    // typing pauses for a moment)
+    onAlbumNameInput(value) {
+        this.albumName = String(value || '')
+        if (this.nameTimer)
+            clearTimeout(this.nameTimer)
+        this.nameTimer = setTimeout(() => {
+            this.nameTimer = null
+            this.queueFieldChange(() => this.applyAlbumName())
+        }, Uploader.NAME_DELAY)
+    }
+
+    // The path field opens the folder picker above this window
+    async pickFolder() {
+        if (this.picking)
+            return
+        if (!this.picker)
+            this.picker = new FolderPicker(this.ui)
+        this.picking = true
+        let target = null
+        try {
+            target = await this.picker.open({
+                'title': 'Куда положить папку',
+                'selectedPath': this.folderPath,
+                'rootSelectable': true,
+                'overModal': true})
+        } finally {
+            this.picking = false
+        }
+        if (!target)
+            return
+        this.folderPath = target['path'] || ''
+        this.pathTextSeq += 1
+        this.folderPathText = folderPathLabel(target['displayPath'],
+                                              this.folderPath)
+        this.panelText('upload_album_path_text', this.folderPathText)
+        this.queueFieldChange(() => this.applyFolderPath())
+    }
+
+    // The changes of the two fields go one after another and never
+    // while a file is on its way (uploadAttempt waits for this chain)
+    queueFieldChange(fn) {
+        this.fieldsChain = this.fieldsChain.then(fn).catch((err) => {
+            if (err && err.errCode == 'authErr')
+                return
+            this.panelError(err && err.message ? err.message : String(err))
+        })
+    }
+
+    // The folder of the first uploaded file is renamed to the typed name
+    async applyAlbumName() {
+        const path = this.targetPath
+        const name = String(this.albumName || '').trim()
+        if (!path || !name)
+            return
+        this.panelError('')
+        const resp = await this.ui.requestPost('/api/folder/update', {
+            'path': path, 'name': name})
+        if (resp && resp['path'])
+            this.targetPath = resp['path']
+    }
+
+    // The folder of the first uploaded file is moved into the path
+    async applyFolderPath() {
+        const path = this.targetPath
+        if (!path)
+            return
+        if ((path.split('/').slice(0, -1).join('/')) == this.folderPath)
+            return
+        this.panelError('')
+        const resp = await this.ui.requestPost('/api/folder/update', {
+            'path': path, 'parentPath': this.folderPath})
+        if (resp && resp['path'])
+            this.targetPath = resp['path']
     }
 
     panelText(id, text) {
@@ -404,8 +519,8 @@ export class Uploader {
         try {
             return await this.ui.requestPost('/api/upload/check', {
                 'name': file.name, 'size': file.size,
-                'parentPath': this.target['path'],
-                'folder': this.target['path']})
+                'parentPath': this.folderPath,
+                'folder': this.folderPath})
         } catch (err) {
             if (err instanceof Ui.AuthError)
                 throw err
@@ -414,16 +529,20 @@ export class Uploader {
     }
 
     fileUrl(file) {
-        if (this.targetPath === null && this.target['createDateAlbum']) {
-            // 7.4: the flag of the date album (the server reads the
-            // same name; the old createDateFolder is still accepted)
-            return '/api/folder/photo?createDateAlbum=1&parentPath=' +
-                   encodeURIComponent(this.target['path']) +
-                   '&name=' + encodeURIComponent(file.name)
+        if (this.targetPath === null || this.targetPath === undefined) {
+            // 7.4: the first file makes the new folder: its name is the
+            // typed album name or, when it is empty, the date and time;
+            // the folder is put into the chosen path
+            let url = '/api/folder/photo?createDateAlbum=1&parentPath=' +
+                      encodeURIComponent(this.folderPath) +
+                      '&name=' + encodeURIComponent(file.name)
+            const albumName = String(this.albumName || '').trim()
+            if (albumName)
+                url += '&albumName=' + encodeURIComponent(albumName)
+            return url
         }
-        const path = (this.targetPath !== null) ? this.targetPath :
-                     this.target['path']
-        return '/api/folder/photo?path=' + encodeURIComponent(path) +
+        return '/api/folder/photo?path=' +
+               encodeURIComponent(this.targetPath) +
                '&name=' + encodeURIComponent(file.name)
     }
 
@@ -486,6 +605,11 @@ export class Uploader {
     async uploadAttempt(index) {
         const row = this.rows[index]
         const file = row.file
+        // 7.4: the name or the path of the folder may be changing right
+        // now: the file waits for that to finish
+        try {
+            await this.fieldsChain
+        } catch (err) {}
         this.rowSet(index, 'upload', '0%')
         const control = {'index': index}
         this.current = control
@@ -506,7 +630,7 @@ export class Uploader {
                     this.rowSet(index, 'upload', text)
                     this.progressRefresh()
                 }, control)
-            if (this.targetPath === null)
+            if (this.targetPath === null || this.targetPath === undefined)
                 this.targetPath = resp['path']
             row.loaded = row.size
             this.rowSet(index, 'done', 'готово')
@@ -588,6 +712,7 @@ export class Uploader {
         this.targetPath = null
         this.uploadedCount = 0
         this.quotaText = ''
+        this.fieldsChain = Promise.resolve()
         this.startedAt = Date.now()
         this.rows = []
         this.pending = []

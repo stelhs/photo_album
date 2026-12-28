@@ -1,3 +1,4 @@
+import { layerClose, layerPush } from './NavLayers.js'
 // The "Info" panel of the photo and video viewers (11.5): the exif
 // of a photo or the metadata of a video. On a desktop it is a column on
 // the right, on a phone - a sheet from below (styles in ui.css:
@@ -525,7 +526,8 @@ export function infoPanelHash() {
 }
 
 
-export function closeInfoPanel() {
+export function closeInfoPanel(fromHistory=false) {
+    const wasOpen = !!$$('info_panel')
     const el = $$('info_panel')
     if (el && el.parentNode)
         el.parentNode.removeChild(el)
@@ -534,6 +536,9 @@ export function closeInfoPanel() {
     state.hash = ''
     state.kind = ''
     state.token += 1
+    // 24.9: Back closes the panel
+    if (wasOpen && !fromHistory)
+        layerClose('infoPanel')
 }
 
 
@@ -557,6 +562,7 @@ export async function openInfoPanel(provider, hash, kind='photo') {
         document.body.appendChild(el)
         bindPanel(provider, el)
         document.addEventListener('keydown', onKeyDown, true)
+        layerPush('infoPanel', () => closeInfoPanel(true))
     }
     let info = null
     try {

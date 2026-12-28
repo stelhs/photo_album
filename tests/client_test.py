@@ -441,8 +441,8 @@ uploadJs = open(os.path.join(JS, 'Uploader.js'),
                 encoding='utf-8').read()
 ck.check('the page and the server agree on the date album flag (7.4)',
          "createDateAlbum=1&parentPath=" in uploadJs and
-         "this.target['createDateAlbum']" in uploadJs and
          "createDateFolder=1" not in uploadJs and
+         "'createDateAlbum': true" in uploadJs and
          "'createDateAlbum': true" in uiJs2 and
          "args.get('createDateAlbum'," in
          open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
@@ -891,8 +891,7 @@ ck.check('the viewer has the panel "где ещё лежит это фото" (1
          '/api/photo/' in foldersPanelJs and
          "'/folders'" in foldersPanelJs and
          'crumb_link_blank' in foldersPanelJs)
-ck.check('every folder of the panel is a chain of links in a new tab '
-         '(11.10)',
+ck.check('every folder of the panel is ONE link in a new tab (11.10)',
          'target="_blank"' in open(os.path.join(TPL, 'w_breadcrumbs.html'),
                                    encoding='utf-8').read() and
          'crumb_link_blank' in open(os.path.join(TPL, 'w_breadcrumbs.html'),
@@ -900,6 +899,14 @@ ck.check('every folder of the panel is a chain of links in a new tab '
          "mklink('folder'" in foldersPanelJs and
          'Фотография есть в папках' in foldersPanelJs and
          '.folders_panel_row .breadcrumb {' in cssJs)
+ck.check('the path of the panel starts with "Альбомы / " and has no '
+         'crumbs (11.10, требование владельца)',
+         'function pathLinkHtml' in foldersPanelJs and
+         'crumbsHtml' not in foldersPanelJs and
+         "const names = ['Альбомы']" in foldersPanelJs and
+         'names.join(\' / \')' in foldersPanelJs and
+         'crumb_sep' not in foldersPanelJs and
+         "pathLinkHtml(provider, row)" in foldersPanelJs)
 ck.check('the card takes input and can move the photo (11.9)',
          "el.addEventListener('focusin', (e) => e.stopPropagation(), true)"
          in cardJs and
@@ -925,5 +932,152 @@ ck.check('the delete button of a heaviest video is a bin (17.16)',
          open(os.path.join(TPL, 'w_status_video_row.html'),
               encoding='utf-8').read() and
          '.videos_top_del {' in cssJs)
+
+# ===== 13.4.3/9.2.1/10.4/24.9: the upload fields, the picker refresh,
+# the big photo of the edit mode and the Back button of the browser =====
+
+ck.section('13.4.3/9.2.1/10.4/24.9: upload fields, edit viewer, Back button')
+uploadPanelTpl = open(os.path.join(TPL, 'w_upload_panel.html'),
+                      encoding='utf-8').read()
+editViewerTpl = open(os.path.join(TPL, 'w_edit_viewer.html'),
+                     encoding='utf-8').read()
+pickerJs = open(os.path.join(JS, 'FolderPicker.js'),
+                encoding='utf-8').read()
+navJs = open(os.path.join(JS, 'NavLayers.js'), encoding='utf-8').read()
+infoPanelJs = open(os.path.join(JS, 'InfoPanel.js'),
+                   encoding='utf-8').read()
+videoViewerJs = open(os.path.join(JS, 'PhotoViewer_Video.js'),
+                     encoding='utf-8').read()
+loginJs = open(os.path.join(JS, 'ModLogin.js'), encoding='utf-8').read()
+handlersPy = open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
+                  encoding='utf-8').read()
+albumsPy = open(os.path.join(ROOT, 'src', 'Albums.py'),
+                encoding='utf-8').read()
+ck.check('the upload window has the album name and the folder path '
+         '(13.4.3)',
+         'upload_fields' in uploadPanelTpl and
+         'upload_album_name' in uploadPanelTpl and
+         'upload_album_path' in uploadPanelTpl and
+         'Название альбома' in uploadPanelTpl and
+         'Куда положить папку' in uploadPanelTpl and
+         '{album_name}' in uploadPanelTpl and
+         '{folder_path}' in uploadPanelTpl and
+         "oninput=\"ui.uploader.onAlbumNameInput(this.value)\"" in
+         uploadPanelTpl and
+         'onclick="ui.uploader.pickFolder()"' in uploadPanelTpl and
+         "this.panelText('upload_album_path_text'" in uploadJs)
+ck.check('the album name names the folder of the upload (13.4.3)',
+         'onAlbumNameInput(value)' in uploadJs and
+         'static NAME_DELAY = 600' in uploadJs and
+         'applyAlbumName()' in uploadJs and
+         'applyFolderPath()' in uploadJs and
+         'queueFieldChange(fn)' in uploadJs and
+         'this.fieldsChain' in uploadJs and
+         "await this.fieldsChain" in uploadJs and
+         "'/api/folder/update'" in uploadJs and
+         "'&albumName=' + encodeURIComponent(albumName)" in uploadJs and
+         "'overModal': true" in uploadJs and
+         "'rootSelectable': true" in uploadJs and
+         'def uploadAlbumTitle' in albumsPy and
+         "albumName=args.get('albumName') or None" in handlersPy and
+         'uploadAlbumTitle(albumName)' in albumsPy and
+         "'createDateAlbum': true" in uiJs and
+         'folderPathLabel' in uploadJs)
+ck.check('the path of the upload reads "Альбомы / Индастриал / Шабаны" '
+         '(13.4.3)',
+         'export function folderPathLabel' in pickerJs and
+         'export async function folderPathLabelFor' in pickerJs and
+         "return 'Альбомы' + " not in pickerJs and
+         "return 'Альбомы / ' + text" in pickerJs and
+         "text = path ? String(path) : ''" in pickerJs and
+         "'/api/folders'" in pickerJs)
+ck.check('the folder picker shows a just created folder at once (9.2.1)',
+         'this.scrollToSelected = true' in pickerJs and
+         'scrollSelectedIntoView()' in pickerJs and
+         "row.scrollIntoView({'block': 'center'})" in pickerJs and
+         'this.scrollSelectedIntoView()' in pickerJs and
+         'this.render()' in pickerJs)
+ck.check('the big photo of the edit mode: bin on the left, the cross '
+         'closes (10.4)',
+         'edit_viewer_del' in editViewerTpl and
+         'edit_viewer_close' in editViewerTpl and
+         '<svg' in editViewerTpl and
+         "ui.pushUiEvent('editViewerClose')" in editViewerTpl and
+         "case 'editViewerClose':" in folderJs2 and
+         'return this.closeEditViewer()' in folderJs2 and
+         '.edit_viewer_box .edit_viewer_del {' in cssJs and
+         '.edit_viewer_box .edit_viewer_close {' in cssJs and
+         cssJs[cssJs.index('.edit_viewer_box .edit_viewer_del {'):
+              cssJs.index('.edit_viewer_del:hover')].find('left: 92px') >= 0
+         and
+         '.edit_viewer_box .edit_viewer_close {\n    right: 8px;' in
+         cssJs)
+ck.check('the big photo of the edit mode tells the date, the camera and '
+         'the sizes (10.4)',
+         '{meta_text}' in editViewerTpl and
+         '{res_text}' in editViewerTpl and
+         'edit_viewer_meta' in editViewerTpl and
+         'edit_viewer_res' in editViewerTpl and
+         'editViewerResText(data, originalShown)' in folderJs2 and
+         'captionMetaText(' in folderJs2 and
+         'previewSizeText(data, previewSize)' in folderJs2 and
+         'export function previewSizeText' in viewerJs and
+         "res.textContent = this.editViewerResText(data, true)" in folderJs2
+         and
+         "'width': (photo && photo['width']) || 0" in folderJs2 and
+         "'dateTaken': (photo && photo['dateTaken']) || ''" in folderJs2 and
+         '.edit_viewer_meta,' in cssJs and
+         'показано ' in folderJs2 and
+         '(оригинал)' in folderJs2)
+ck.check('the caption of the edit viewer is a strip under the photo '
+         '(10.4)',
+         'flex-direction: column' in
+         cssJs[cssJs.index('.edit_viewer_box {'):
+              cssJs.index('.edit_viewer_img {')] and
+         'position: absolute' not in
+         cssJs[cssJs.index('.edit_viewer_bar {'):
+              cssJs.index('.edit_viewer_name {')] and
+         'max-height: 78vh' in
+         cssJs[cssJs.index('.edit_viewer_img {'):
+              cssJs.index('.edit_viewer_box .edit_viewer_check,')])
+ck.check('the layers of the site live in NavLayers (24.9)',
+         'export function layerPush' in navJs and
+         'export function layerClose' in navJs and
+         'export function layerTop' in navJs and
+         'history.pushState' in navJs and
+         'history.back()' in navJs and
+         'pendingBack' in navJs and
+         "window.addEventListener('popstate'" in navJs and
+         "window.addEventListener('hashchange'" in navJs and
+         'function layersCloseAll' in navJs and
+         'NavLayers.js' in viewerJs)
+ck.check('every layer closes by the Back button of the browser (24.9)',
+         "layerPush('viewer'" in viewerJs and
+         "pswp.on('destroy', () => layerClose('viewer'))" in viewerJs and
+         "layerPush('videoViewer'" in videoViewerJs and
+         'close(fromHistory=false)' in videoViewerJs and
+         "layerClose('videoViewer')" in videoViewerJs and
+         "layerPush('photoCard'" in cardJs and
+         'close(fromHistory=false)' in cardJs and
+         "layerClose('photoCard')" in cardJs and
+         "layerPush('foldersPanel'" in foldersPanelJs and
+         'closeFoldersPanel(fromHistory=false)' in foldersPanelJs and
+         "layerPush('infoPanel'" in infoPanelJs and
+         'closeInfoPanel(fromHistory=false)' in infoPanelJs and
+         "layerPush('folderPicker'" in pickerJs and
+         'finish(result, fromHistory=false)' in pickerJs and
+         "layerPush('editViewer'" in folderJs2 and
+         'closeEditViewer(resume=true, fromHistory=false)' in folderJs2 and
+         'if (wasOpen && !fromHistory)' in folderJs2)
+ck.check('a page change closes the layers and the login form stays out '
+         'of the history (24.9)',
+         'redirect(url, replace=false)' in uiJs and
+         'window.location.replace(link)' in uiJs and
+         'this.ui.redirect("album_tree", true)' in loginJs and
+         'this.ui.redirect("login", true)' in loginJs and
+         'const href = link.getAttribute(\'href\') || \'\'' in viewerJs and
+         "try { pswp.close() } catch (err) {}\n                if (href)"
+         not in viewerJs and
+         "window.location.hash = href" in viewerJs)
 
 ck.finish('client checks')

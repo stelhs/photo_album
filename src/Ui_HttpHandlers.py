@@ -1733,9 +1733,12 @@ class UiHttpHandlers():
             parentPath = s.parentForCreate(
                 access, args.get('parentPath', args.get('path', '')))
             try:
+                # 7.4: the folder of the upload is named by the user;
+                # an empty name makes the folder with the date and time
                 result = s.albums.uploadDateMedia(
                     parentPath, name, conn.readChunk, contentLength, mime,
-                    createdBy=user.id())
+                    createdBy=user.id(),
+                    albumName=args.get('albumName') or None)
             except FolderNotFound as e:
                 raise HttpHandlerError(e, "notFound")
             except CodedError as e:

@@ -1,8 +1,10 @@
 import { ModuleBase } from './ModuleBase.js'
 import { Ui } from './Ui.js'
 import { FolderPicker } from './FolderPicker.js'
-import { applyViewerMeta, lightboxOpen, mediaHashOfUrl, priorityUrl,
-         registerViewerUi } from './PhotoViewer.js'
+import { applyViewerMeta, lightboxOpen, mediaHashOfUrl, previewSizeText,
+         priorityUrl, registerViewerUi } from './PhotoViewer.js'
+import { captionMetaText } from './InfoPanel.js'
+import { layerClose, layerPush } from './NavLayers.js'
 import { bindVideoTiles, videoItemsFromRows, videoTileHtml,
          openVideoViewer, fmtDuration } from './PhotoViewer_Video.js'
 import { ArchiveBox, assignArchiveButtons, buildingArchive }
@@ -662,7 +664,12 @@ export class ModFolder extends ModuleBase {
             'original': (evData && evData['original']) ||
                 (photo && photo['url']) || '',
             'tags': (photo && photo['tags']) || [],
-            'size': (photo && photo['size']) || 0})
+            'size': (photo && photo['size']) || 0,
+            'dateTaken': (photo && photo['dateTaken']) || '',
+            'cameraMake': (photo && photo['cameraMake']) || '',
+            'cameraModel': (photo && photo['cameraModel']) || '',
+            'width': (photo && photo['width']) || 0,
+            'height': (photo && photo['height']) || 0})
     }
 
     // Builds the overlay and adds it to the document
@@ -678,7 +685,12 @@ export class ModFolder extends ModuleBase {
         tpl.assign('edit_viewer', {
             'name': escapeHtml(data['name']),
             'preview': escapeHtml(priorityUrl(data['preview'])),
-            'tags_html': tagsHtml(data['tags'] || [])})
+            'tags_html': tagsHtml(data['tags'] || []),
+            // 11.7: the date with the camera and the sizes of the image
+            // on the screen and of the original one
+            'meta_text': escapeHtml(captionMetaText(
+                data['dateTaken'], data['cameraMake'], data['cameraModel'])),
+            'res_text': escapeHtml(this.editViewerResText(data, false))})
         if (data['original'] && data['original'] != data['preview'])
             tpl.assign('original_btn')
         const holder = document.createElement('div')
@@ -687,12 +699,15 @@ export class ModFolder extends ModuleBase {
         if (!el)
             return
         document.body.appendChild(el)
+        // 24.9: Back closes the big photo of the edit mode
+        layerPush('editViewer', () => this.closeEditViewer(false, true))
         this.applySelectionDom()
     }
 
     // 21.7: resume - False when the page is being rebuilt or another
     // photo is opened at once (the tiles must not start loading)
-    closeEditViewer(resume=true) {
+    // fromHistory: closed by the Back button of the browser
+    closeEditViewer(resume=true, fromHistory=false) {
         const wasOpen = !!this.editViewer
         this.editViewer = null
         const el = $$('edit_viewer')
@@ -700,6 +715,34 @@ export class ModFolder extends ModuleBase {
             el.parentNode.removeChild(el)
         if (wasOpen && resume)
             ThumbQueue.resume()
+        if (wasOpen && !fromHistory)
+            layerClose('editViewer')
+    }
+
+    // 11.7: "превью 1280×853 · оригинал 4032×2720"; when the original is
+    // on the screen the line starts with it: "показано 4032×2720
+    // (оригинал) · превью 1280×853"
+    editViewerResText(data, originalShown) {
+        const previewSize = (this.ui.config || {})['previewSize']
+        const preview = previewSizeText(data, previewSize)
+        const original = (Number(data['width']) && Number(data['height'])) ?
+            (Number(data['width']) + '\u00d7' + Number(data['height'])) : ''
+        const bytes = Number(data['size'] || 0) ?
+            formatSize(data['size']) : ''
+        const parts = []
+        if (originalShown) {
+            if (original)
+                parts.push('показано ' + original + ' (оригинал)')
+            if (preview)
+                parts.push('превью ' + preview)
+            return parts.join(' \u00b7 ')
+        }
+        parts.push(preview ? 'превью ' + preview : 'превью')
+        if (original)
+            parts.push('оригинал ' + original)
+        else if (bytes)
+            parts.push('оригинал ' + bytes)
+        return parts.join(' \u00b7 ')
     }
 
     // 11.7: the "Original" chip loads the full-size photo in place
@@ -713,6 +756,9 @@ export class ModFolder extends ModuleBase {
         const chip = $$('edit_viewer_orig')
         if (chip && chip.parentNode)
             chip.parentNode.removeChild(chip)
+        const res = $$('edit_viewer_res')
+        if (res)
+            res.textContent = this.editViewerResText(data, true)
     }
 
     onEditViewerSelect() {

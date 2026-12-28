@@ -111,17 +111,19 @@ export class Ui {
     // The "+Media" button in the top bar works from any section: in a
     // folder into that folder, in "Albums" and other sections into a
     // folder named by today date (6.5)
+    // 7.4: the upload always makes a new folder inside this path
+    // (its name is typed in the upload window or is the date and time)
     uploadTarget() {
         const [module, args] = this.urlParse()
-        if (module && module.name() == 'folder') {
-            return {'path': args['path'] || '',
-                    'createDateAlbum': false}
-        }
-        if (module && module.name() == 'album_tree') {
-            return {'path': args['path'] || '',
-                    'createDateAlbum': true}
-        }
-        return {'path': '', 'createDateAlbum': true}
+        let path = ''
+        if (module && (module.name() == 'folder' ||
+                       module.name() == 'album_tree'))
+            path = args['path'] || ''
+        let pathText = 'Альбомы'
+        if (path)
+            pathText += ' / ' + path
+        return {'path': path, 'pathText': pathText,
+                'createDateAlbum': true}
     }
 
     uploadShow() {
@@ -480,8 +482,18 @@ export class Ui {
         return resp['userInfo']
     }
 
-    redirect(url) {
-        window.location.hash = "#" + url
+    // replace: the new address takes the place of the current one in the
+    // history (after a login the Back button must not return to the
+    // login form)
+    redirect(url, replace=false) {
+        const link = "#" + url
+        if (replace) {
+            try {
+                window.location.replace(link)
+                return
+            } catch (err) {}
+        }
+        window.location.hash = link
     }
 
     contentSet(html) {

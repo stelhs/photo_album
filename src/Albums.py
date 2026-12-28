@@ -2036,7 +2036,8 @@ class Albums():
                                                 createdBy)
 
     def uploadDateMedia(s, parentPath, origName, readChunk,
-                        contentLength=0, mime='', createdBy=None):
+                        contentLength=0, mime='', createdBy=None,
+                        albumName=None):
         """Returns the upload date media.
 
         Args:
@@ -2048,6 +2049,8 @@ class Albums():
             mime (str): the content type ("image/jpeg"); "" to sniff it from
                         the content
             createdBy (int or None): the id of the user of the record
+            albumName (str or None): the name of the new folder; None or
+                empty makes the folder with today's date and time
         Returns:
             dict: the upload date media
         """
@@ -2062,7 +2065,8 @@ class Albums():
                                       linkNameOrig, mime, createdBy)
         blobName = result['blobName']
         with s.lock:
-            title = s.uniqueTitle(Albums.defaultTitle(), parentPath)
+            title = s.uniqueTitle(s.uploadAlbumTitle(albumName),
+                                  parentPath)
             folder = s.createAlbum(parentPath, title,
                                     createdBy=createdBy)
             # 17.18: one blob - one link per folder
@@ -2082,8 +2086,23 @@ class Albums():
                     'folder': s.albumBrief(folder),
                     'path': folder.path()}
 
+    def uploadAlbumTitle(s, albumName):
+        """The title of the folder for an upload (7.4).
+
+        Args:
+            albumName (str or None): the name typed by the user in the
+                upload window; None or blank means the folder with the
+                date and the time.
+        Returns:
+            str: the title of the new folder.
+        """
+        name = str(albumName or '').strip()
+        if name:
+            return name
+        return Albums.defaultTitle()
+
     def uploadDatePhoto(s, parentPath, origName, body, mime='',
-                        createdBy=None):
+                        createdBy=None, albumName=None):
         """Returns the upload date photo.
 
         Args:
@@ -2094,6 +2113,8 @@ class Albums():
             mime (str): the content type ("image/jpeg"); "" to sniff it from
                         the content
             createdBy (int or None): the id of the user of the record
+            albumName (str or None): the name of the new folder; None or
+                empty makes the folder with today's date and time
         Returns:
             dict: the upload date photo
         """
@@ -2106,7 +2127,8 @@ class Albums():
                 s.albumByPath(parentPath)
             hash, blobName, meta = s.blobs.importBytes(
                 linkNameOrig, body, mime, createdBy=createdBy)
-            title = s.uniqueTitle(Albums.defaultTitle(), parentPath)
+            title = s.uniqueTitle(s.uploadAlbumTitle(albumName),
+                                  parentPath)
             folder = s.createAlbum(parentPath, title,
                                     createdBy=createdBy)
             # 17.18: one blob - one link per folder

@@ -2,15 +2,19 @@
      The big photo of the folder edit mode (ModFolder, 11.7).
      A click on a photo tile opens the photo larger in this overlay
      with the same marks as the tile: the checkbox (select), the
-     pencil (edit the metadata) and the cross (delete). A click on
-     the background or the Escape key closes it; the "Original" chip
-     loads the full-size file instead of the 1280 px preview.
+     pencil (edit the metadata) and the bin (delete the photo on the
+     left); the cross in the top right corner closes the viewer, as
+     does a click on the background and the Escape key. Under the
+     photo: the name, the "Original" chip (loads the full-size file
+     instead of the 1280 px preview), the tags, the line "date ·
+     camera" and the sizes of the preview and of the original.
      Blocks:
        edit_viewer - the overlay; subblocks:
          original_btn - the "Original" chip (when there is an
                         original different from the preview)
      Marks (edit_viewer): name (file name), preview (the 1280 px image
-            to show first), tags_html (the tags as links)
+            to show first), tags_html (the tags as links), meta_text
+            (date and camera), res_text (preview and original sizes)
      Embedded into: ModFolder.js (ModFolder.openEditViewer).
      ============================================================ -->
 <!-- START BLOCK: edit_viewer -->
@@ -27,7 +31,18 @@
               onclick="ui.pushUiEvent('editViewerEdit')">&#9998;</span>
         <span class="edit_viewer_del" id="edit_viewer_del"
               title="Удалить фото"
-              onclick="ui.pushUiEvent('editViewerDelete')">&times;</span>
+              onclick="ui.pushUiEvent('editViewerDelete')">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+                 width="17" height="17" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round"
+                 stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/>
+                <path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>
+            </svg>
+        </span>
+        <span class="edit_viewer_close" id="edit_viewer_close"
+              title="Закрыть" aria-label="Закрыть"
+              onclick="ui.pushUiEvent('editViewerClose')">&times;</span>
         <div class="edit_viewer_bar">
             <span class="edit_viewer_name">{name}</span>
             <!-- The "Original" chip: loads the full-size photo -->
@@ -37,6 +52,10 @@
                     Оригинал</span>
             <!-- END BLOCK: original_btn -->
             <span class="edit_viewer_tags">{tags_html}</span>
+            <span class="edit_viewer_meta"
+                  id="edit_viewer_meta">{meta_text}</span>
+            <span class="edit_viewer_res"
+                  id="edit_viewer_res">{res_text}</span>
         </div>
     </div>
 </div>

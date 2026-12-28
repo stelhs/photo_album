@@ -6,13 +6,35 @@
      w_upload_row.html), the summary and the free video space,
      an error and buttons: "Cancel" while uploading (stops it)
      or "Close" after it is over.
+     Above the progress there are two fields of the folder of the
+     upload (7.4): the name of the album (empty - the folder with the
+     date and the time, as by default) and the path where the folder is
+     put (a click opens the folder picker above this window).
      Marks: title, total_text, percent, rows_html, footer, error,
-            error_class.
+            error_class, album_name, folder_path.
      Blocks: cancel_btn, close_btn.
      Embedded into: www/js/Uploader.js (#upload_panel element).
      ============================================================ -->
 <div class="upload_box">
     <div class="upload_title">{title}</div>
+    <div class="upload_fields" id="upload_fields">
+        <div class="field">
+            <label for="upload_album_name">Название альбома</label>
+            <input type="text" class="input_text" id="upload_album_name"
+                   placeholder="пусто — папка с датой и временем"
+                   value="{album_name}"
+                   oninput="ui.uploader.onAlbumNameInput(this.value)">
+        </div>
+        <div class="field">
+            <label>Куда положить папку</label>
+            <div class="folder_path_field upload_album_path"
+                 id="upload_album_path"
+                 onclick="ui.uploader.pickFolder()">
+                <span id="upload_album_path_text">{folder_path}</span>
+                <span class="btn btn_small btn_gray">Выбрать папку</span>
+            </div>
+        </div>
+    </div>
     <div class="upload_total" id="upload_total">{total_text}</div>
     <div class="progress_outer visible" id="upload_progress_outer">
         <div class="progress_inner" id="upload_progress_inner"

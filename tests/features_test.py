@@ -777,6 +777,27 @@ ck.check('upload with the old createDateFolder flag still works',
          out.get('kind') == 'photo' and
          re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d',
                   out.get('folder', {}).get('name', '')), (st, out))
+# 13.4.3: the folder of the upload is named by the typed album name; an
+# empty name keeps the folder of the date and the time
+st, out = admin.json(
+    'POST',
+    '/api/folder/photo?createDateAlbum=1&parentPath=%s&name=named.png'
+    '&albumName=%s' % (quote(pubPath), quote('Отпуск 2024')),
+    photoBytes('namedfile'), headers={'Content-Type': 'image/png'})
+ck.check('upload with albumName makes the folder with that name',
+         st == 200 and out.get('kind') == 'photo' and
+         out.get('folder', {}).get('name') == 'Отпуск 2024' and
+         out.get('path', '').startswith(pubPath + '/') and
+         out.get('path', '').endswith('/otpusk-2024'), (st, out))
+st, out = admin.json(
+    'POST',
+    '/api/folder/photo?createDateAlbum=1&parentPath=%s&name=noname.png'
+    '&albumName=%s' % (quote(pubPath), quote('   ')),
+    photoBytes('nonamefile'), headers={'Content-Type': 'image/png'})
+ck.check('an empty album name keeps the folder of the date (13.4.3)',
+         st == 200 and
+         re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d',
+                  out.get('folder', {}).get('name', '')), (st, out))
 # copy/move via API
 st, out = admin.json('POST', '/api/folder', {'name': 'Источник'})
 srcPath = out.get('path')

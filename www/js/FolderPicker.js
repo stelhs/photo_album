@@ -1,3 +1,4 @@
+import { layerClose, layerPush } from './NavLayers.js'
 // Hierarchical folder picker widget (9.2.1). Opens as a modal dialog,
 // lets user expand/collapse folders, select one, create a new subfolder
 // inside the selected one and confirm or cancel.
@@ -35,6 +36,8 @@ export class FolderPicker {
         this.expanded = new Set([''])
         this.buildOverlay()
         this.render()
+        // 24.9: Back closes the dialog (nothing is chosen in that case)
+        layerPush('folderPicker', () => this.finish(null, true))
         return new Promise((resolve) => {
             this.resolveFn = resolve
             this.load()
@@ -159,6 +162,7 @@ export class FolderPicker {
             'click', () => this.onOk())
         this.overlay.querySelector('#fp_cancel').addEventListener(
             'click', () => this.finish(null))
+        this.scrollSelectedIntoView()
         const rows = this.overlay.querySelectorAll('.fp_node_row')
         for (let row of rows) {
             row.addEventListener('click', (e) => {
@@ -171,6 +175,22 @@ export class FolderPicker {
                 }
                 this.onNodeClick(row.dataset.path)
             })
+        }
+    }
+
+    // 9.2.1: after the tree was drawn again the folder that is selected
+    // now is scrolled to the middle of the list
+    scrollSelectedIntoView() {
+        if (!this.scrollToSelected || !this.overlay)
+            return
+        this.scrollToSelected = false
+        const rows = this.overlay.querySelectorAll('.fp_node_row')
+        for (let row of rows) {
+            if ((row.dataset.path || '') !== this.selectedPath)
+                continue
+            if (row.scrollIntoView)
+                row.scrollIntoView({'block': 'center'})
+            return
         }
     }
 
@@ -225,6 +245,10 @@ export class FolderPicker {
                 p = p.slice(0, p.lastIndexOf('/'))
                 this.expanded.add(p)
             }
+            // 9.2.1: the fresh folder is shown at once: the tree is
+            // scrolled to it (without it the dialog stays at the top of
+            // the list and the new folder is out of sight below)
+            this.scrollToSelected = true
         } catch (err) {
             if (err instanceof this.ui.constructor.AuthError)
                 throw err
@@ -244,14 +268,50 @@ export class FolderPicker {
         this.finish({'path': this.selectedPath, 'displayPath': display})
     }
 
-    finish(result) {
+    // fromHistory: the dialog is closed by the Back button of the browser
+    finish(result, fromHistory=false) {
+        const wasOpen = !!this.overlay
         if (this.overlay) {
             this.overlay.remove()
             this.overlay = null
         }
         const resolve = this.resolveFn
         this.resolveFn = null
+        if (wasOpen && !fromHistory)
+            layerClose('folderPicker')
         if (resolve)
             resolve(result)
     }
+}
+
+
+// 7.4: the path of a folder as the user reads it: "Альбомы / Индастриал /
+// Шабаны". displayPath - the titles of the levels ("Индастриал / Шабаны",
+// "/" for the root); an empty displayPath falls back to the slug path.
+export function folderPathLabel(displayPath, path='') {
+    let text = String(displayPath || '').trim()
+    if (!text || text == '/')
+        text = path ? String(path) : ''
+    if (!text)
+        return 'Альбомы'
+    return 'Альбомы / ' + text
+}
+
+
+// 7.4: the same label for a path the caller knows only as a slug path
+// (the titles come from /api/folders)
+export async function folderPathLabelFor(ui, path) {
+    if (!path)
+        return 'Альбомы'
+    try {
+        const resp = await ui.requestGet('/api/folders')
+        for (let row of (resp['folders'] || [])) {
+            if (row['path'] == path)
+                return folderPathLabel(row['displayPath'], path)
+        }
+    } catch (err) {
+        // the label is a hint: the slug path is shown when the list of
+        // the folders did not arrive
+    }
+    return folderPathLabel('', path)
 }
