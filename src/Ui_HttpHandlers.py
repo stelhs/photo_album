@@ -42,7 +42,7 @@ class UiHttpHandlers():
     """
     MAINTENANCE_OPEN = ('/api/setup', '/api/user', '/api/login',
                         '/api/logout', '/api/task', '/api/task/stop',
-                        '/photos/{name}')
+                        '/photos/{name}', '/api/videoconvert/state')
 
     def __init__(s, ui):
         """Creates the object.
@@ -130,6 +130,11 @@ class UiHttpHandlers():
                                    s.statusRestore)
         s.httpServer.setReqHandler("POST", "/api/status/integrity",
                                    s.statusIntegrity)
+        # 12.10: the background task of the video conversion (todo6)
+        s.httpServer.setReqHandler("POST", "/api/status/videoconvert",
+                                   s.statusVideoConvert)
+        s.httpServer.setReqHandler("GET", "/api/videoconvert/state",
+                                   s.videoConvertState)
 
         # 15.2: media, archives and shares
         s.httpServer.setReqHandler("POST", "/api/upload/check",
@@ -1733,6 +1738,25 @@ class UiHttpHandlers():
                 'name': name, 'size': size}
 
 
+    def autoVideoConvert(s, media):
+        """Starts the conversion after a video has been loaded (2.8).
+
+        The task starts by itself only for a video a browser cannot
+        play (the same rule the task itself uses) and only when nothing
+        else is running.
+
+        Args:
+            media (dict): the JSON row of the loaded file (kind, hash).
+        Returns:
+            None: the method only asks the status manager for the task.
+        """
+        if not isinstance(media, dict) or media.get('kind') != 'video':
+            return
+        status = getattr(s.pa, 'status', None)
+        if status is None:
+            return
+        status.autoStartVideoConvert('upload', hash=media.get('hash'))
+
     def photoUpload(s, args, conn):
         """Returns the photo upload.
 
@@ -1808,6 +1832,7 @@ class UiHttpHandlers():
                          'size': media.get('size'),
                          'name': media.get('name')},
                 superPrivate=s.isSuperPath(folder.path()))
+        s.autoVideoConvert(media)
         return s.uploadResult(media, folder, access)
 
 
@@ -2601,6 +2626,115 @@ class UiHttpHandlers():
         return {'task': task,
                 'status': s.pa.status.state(access=access)}
 
+
+    def statusVideoConvert(s, args, conn):
+        """Starts or stops the task «Конвертация видео» (12.10).
+
+        POST /api/status/videoconvert with {"action": "start"|"stop"}:
+        the administrators' own, the feature is a server's one (todo6
+        2.11) and needs ffmpeg. The start is the same whether the
+        conversion has never run or was stopped by the user (the ✕ and
+        the ▶ buttons of the status page).
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query
+                         string and the groups of the route) or the
+                         arguments of the call
+            conn (HttpServer.Connection): the client connection: the
+                                          request body, the cookies and
+                                          the answer
+        Returns:
+            dict: the task row and the state of the status page.
+        """
+        from Status import Status
+        user, access = s.userAccess(conn)
+        s.adminOnly(user)
+        try:
+            data = conn.bodyJson()
+        except Exception:
+            data = {}
+        action = ''
+        if isinstance(data, dict):
+            action = str(data.get('action') or '').strip().lower()
+        if action == 'stop':
+            # 12.10: the task is a background one: taskState() does not
+            # show it, the name of the running task does
+            if s.pa.status.runningTaskName() != Status.VIDEOCONVERT_TASK:
+                raise HttpHandlerError("video conversion is not running",
+                                       "busy")
+            try:
+                s.pa.status.cancelTask()
+            except StatusBusy as e:
+                raise HttpHandlerError(e, "busy")
+            s.audit(user, 'taskStop', Status.VIDEOCONVERT_TASK)
+            return {'task': None,
+                    'status': s.pa.status.state(access=access)}
+        try:
+            task = s.pa.status.startVideoConvert(user=user)
+        except VideoConvertError as e:
+            raise HttpHandlerError(str(e), "accessDenied")
+        except StatusBusy as e:
+            raise HttpHandlerError(e, "busy")
+        return {'task': task, 'status': s.pa.status.state(access=access)}
+
+    def videoConvertState(s, args, conn):
+        """What the video viewer shows about one video (12.10, 2.9).
+
+        GET /api/videoconvert/state?hash=<hash>: while a video cannot be
+        played and the conversion runs, the viewer writes «Идёт
+        конвертация: N% (файл 3 из 12)» over the error message. The
+        request is made once when the error is shown: no timer runs on
+        the pages that are not «Статус» (todo6 2.7).
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query
+                         string and the groups of the route) or the
+                         arguments of the call
+            conn (HttpServer.Connection): the client connection: the
+                                          request body, the cookies and
+                                          the answer
+        Returns:
+            dict: hash, mode, state, percent, fileIndex, filesTotal,
+                filePercent and the line for the viewer.
+        """
+        hash = str(args.get('hash') or '')
+        convert = s.pa.albums.videoConvert()
+        if not hash or not convert.enabled():
+            return {'hash': hash, 'state': 'none', 'mode': '', 'percent': 0,
+                    'fileIndex': 0, 'filesTotal': 0, 'filePercent': 0,
+                    'text': ''}
+        state = convert.conversionState(hash)
+        state['text'] = s.videoConvertText(state)
+        return state
+
+    def videoConvertText(s, state):
+        """The line of the video viewer about the conversion (2.9).
+
+        Args:
+            state (dict): the answer of Albums.VideoConvert.
+                conversionState().
+        Returns:
+            str: the Russian line for the viewer: «Идёт конвертация:
+            37% (файл 3 из 12)», «Конвертация в очереди», «Видео
+            сконвертировано — перезагрузите страницу» or ''.
+        """
+        if not state or state.get('state') in (None, 'none', ''):
+            return ''
+        if state.get('state') == 'running':
+            line = 'Идёт конвертация: %d%%' % int(state.get('percent') or 0)
+            if state.get('filesTotal'):
+                line += ' (файл %d из %d, этот файл — %d%%)' % (
+                    int(state.get('fileIndex') or 0),
+                    int(state.get('filesTotal') or 0),
+                    int(state.get('filePercent') or 0))
+            return line
+        if state.get('state') == 'waiting':
+            return 'Конвертация в очереди (запущена)'
+        if state.get('state') == 'done':
+            return 'Видео сконвертировано — перезагрузите страницу'
+        if state.get('state') == 'error':
+            return 'Конвертация не удалась: %s' % (state.get('text') or '')
+        return ''
 
     # ----- archives (14, 15.2) -----
 

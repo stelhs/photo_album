@@ -173,3 +173,7 @@ class TreeNodeNotFound(TreeError):
 
 class WarningError(AppError):
     """A warning cannot be built (bad level or code)."""
+
+
+class VideoConvertError(AppError):
+    """A video cannot be converted or the conversion is not possible here."""

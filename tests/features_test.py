@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import struct
 import sys
 import tempfile
 import time
@@ -2047,6 +2048,266 @@ rows = (out.get('folder') or {}).get('photos') or []
 ck.check('the row of a photo keeps the address of the page (11.12)',
          st == 200 and rows and rows[0].get('hash') == addrHash and
          'blobUrl' in rows[0], rows[:1])
+# 11.13/12.8: the video row of a folder and of «Статус» knows its
+# container, codec, frame size and the direct address of the file
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(addrVideoPath))
+vrows = (out.get('folder') or {}).get('videos') or []
+ck.check('the row of a video names its container and its codec (12.8)',
+         st == 200 and vrows and vrows[0].get('container') == 'mp4' and
+         vrows[0].get('codec') == 'h264' and vrows[0].get('width') == 320 and
+         vrows[0].get('height') == 240 and
+         vrows[0].get('blobUrl') == videoBlobUrl, vrows[:1])
+st, out = admin.json('GET', '/api/status')
+topRows = [row for row in (out.get('videosTop') or [])
+           if row.get('hash') == (vrows[0].get('hash') if vrows else '')]
+ck.check('a video of the Status page keeps the direct address (11.13)',
+         st == 200 and topRows and
+         topRows[0].get('blobUrl') == videoBlobUrl and
+         topRows[0].get('container') == 'mp4' and
+         topRows[0].get('codec') == 'h264' and
+         topRows[0].get('width') == 320 and topRows[0].get('height') == 240,
+         topRows[:1])
+st, hdrs, data = anonAddr.req('GET', videoBlobUrl, csrf=False)
+ck.check('the address of a video of the Status page opens the file',
+         st == 200 and len(data) == len(CLIP) and
+         (hdrs.get('content-type') or '').startswith('video/mp4'),
+         (st, hdrs.get('content-type'), len(data)))
+
+# ===== 12.10: the conversion of the videos (todo6) =====
+
+ck.section('12.10: the video conversion')
+convertApi = pa.albums.videoConvert()
+ffmpegReal = pa.albums.blobs.ffmpeg
+
+
+def aviBytes(tag=b'MJPG'):
+    """A small RIFF AVI (MJPEG + PCM), assembled here (todo6 4)."""
+    def chunk(kind, body):
+        pad = b'\x00' if len(body) % 2 else b''
+        return kind + struct.pack('<I', len(body)) + body + pad
+    avih = struct.pack('<IIIIIIIIII', 40000, 0, 0, 0, 40, 0, 2, 0,
+                       640, 480)
+    strh = bytearray(40)
+    strh[0:4] = b'vids'
+    strh[4:8] = b'MJPG'
+    struct.pack_into('<I', strh, 20, 1)
+    struct.pack_into('<I', strh, 24, 25)
+    struct.pack_into('<I', strh, 32, 40)
+    strf = bytearray(20)
+    struct.pack_into('<i', strf, 4, 640)
+    struct.pack_into('<i', strf, 8, 480)
+    strf[16:20] = b'MJPG'
+    strhA = bytearray(40)
+    strhA[0:4] = b'auds'
+    strhA[4:8] = b'PCM '
+    struct.pack_into('<I', strhA, 20, 1)
+    struct.pack_into('<I', strhA, 24, 48000)
+    strfA = bytearray(16)
+    struct.pack_into('<H', strfA, 0, 1)
+    struct.pack_into('<H', strfA, 2, 2)
+    struct.pack_into('<I', strfA, 4, 48000)
+    struct.pack_into('<I', strfA, 8, 16000)
+    hdrl = chunk(b'LIST', b'hdrl' + chunk(b'avih', avih) +
+                 chunk(b'strh', bytes(strh)) +
+                 chunk(b'strf', bytes(strf)) +
+                 chunk(b'strh', bytes(strhA)) +
+                 chunk(b'strf', bytes(strfA)))
+    body = b'AVI ' + hdrl
+    return b'RIFF' + struct.pack('<I', len(body)) + body
+
+
+# the fake ffmpeg of the tests: a ready mp4 with a free box per source
+binDir = os.path.join(WORK, 'binconv')
+os.makedirs(binDir, exist_ok=True)
+clipPath = os.path.join(WORK, 'clip-source.mp4')
+write_bytes(clipPath, CLIP)
+stubSource = (
+    "#!@PY@\n"
+    "import os\n"
+    "import struct\n"
+    "import sys\n"
+    "args = sys.argv[1:]\n"
+    "out = args[-1]\n"
+    "src = args[args.index('-i') + 1]\n"
+    "raw = os.path.basename(src).encode('utf-8')\n"
+    "pad = (4 - len(raw) % 4) % 4\n"
+    "box = (struct.pack('>I', 8 + len(raw) + pad) + b'free' + raw +\n"
+    "       b'\\x00' * pad)\n"
+    "with open('@CLIP@', 'rb') as f:\n"
+    "    data = f.read()\n"
+    "with open(out, 'wb') as f:\n"
+    "    f.write(data + box)\n"
+    "print('out_time_us=1000000')\n"
+    "print('speed=2.0x')\n"
+    "print('progress=end')\n")
+stubConv = os.path.join(binDir, 'ffmpeg')
+write_bytes(stubConv, stubSource.replace('@PY@', sys.executable).replace(
+    '@CLIP@', clipPath).encode('utf-8'))
+os.chmod(stubConv, 0o755)
+slowConv = os.path.join(binDir, 'ffmpeg-slow')
+write_bytes(slowConv, (
+    "#!/bin/sh\n"
+    "i=0\n"
+    "while [ $i -lt 200 ]; do\n"
+    "  echo \"out_time_us=500000\"\n"
+    "  echo \"speed=1.0x\"\n"
+    "  sleep 0.2\n"
+    "  i=$((i + 1))\n"
+    "done\n").encode('ascii'))
+os.chmod(slowConv, 0o755)
+pa.albums.blobs.probeChecked = True
+pa.albums.blobs.ffmpeg = stubConv
+pa.albums.blobs.ffprobe = None
+
+st, out = admin.json('GET', '/api/status')
+vblock = out.get('videoConvert') or {}
+ck.check('12.10: the status page gets the block «Конвертация видео»',
+         st == 200 and vblock.get('available') is True and
+         vblock.get('enabled') is True and
+         vblock.get('serverRole') is True and
+         vblock.get('auto') is True and
+         vblock.get('running') is False and
+         isinstance(vblock.get('totals'), dict) and
+         isinstance(vblock.get('log'), list) and
+         vblock.get('settings', {}).get('codec') == 'h264',
+         vblock)
+st, out = admin.json('POST', '/api/folder', {'name': 'Конвертация видео'})
+convPath = out.get('path')
+st, out = upload(admin, convPath, 'old.avi', aviBytes(), 'video/x-msvideo')
+aviHash = out.get('hash')
+aviMedia = out.get('photo') or {}
+ck.check('12.10: an AVI is loaded and its row names avi/mjpeg',
+         st == 200 and out.get('kind') == 'video' and
+         aviMedia.get('container') == 'avi' and
+         aviMedia.get('codec') == 'mjpeg' and aviHash, aviMedia)
+# 2.8: the upload of a video a browser cannot play starts the task by
+# itself
+waited = None
+for _ in range(100):
+    time.sleep(0.2)
+    st, out = admin.json('GET', '/api/status')
+    vblock = out.get('videoConvert') or {}
+    if vblock.get('state') == 'done' and not vblock.get('running'):
+        waited = vblock
+        break
+ck.check('12.10: the upload of an AVI starts the conversion by itself '
+         '(2.8)',
+         bool(waited) and waited.get('totals', {}).get('done') == 1 and
+         waited.get('totals', {}).get('errors') == 0,
+         waited)
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(convPath))
+vrows = (out.get('folder') or {}).get('videos') or []
+ck.check('12.10: after the conversion the viewer plays mp4/h264 (2.5)',
+         vrows and vrows[0].get('container') == 'mp4' and
+         vrows[0].get('codec') == 'h264' and
+         vrows[0].get('blobUrl', '').endswith('.mp4') and
+         vrows[0].get('name') == 'old.avi' and
+         vrows[0].get('hash') != aviHash, vrows[:1])
+convNew = vrows[0].get('hash') if vrows else ''
+st, hdrs, data = anonAddr.req('GET', '/photos/%s.mp4' % convNew, csrf=False)
+ck.check('12.10: the direct address of the converted video works',
+         st == 200 and len(data) == len(CLIP) + 8 + 68 and
+         (hdrs.get('content-type') or '').startswith('video/mp4'),
+         (st, len(data)))
+st, out = admin.json('GET', '/api/videoconvert/state?hash=%s' % aviHash,
+                     csrf=False)
+ck.check('12.10: the viewer asks about the conversion of its video (2.9)',
+         st == 200 and out.get('state') == 'done' and
+         'онвертировано' in (out.get('text') or '') and
+         out.get('percent') == 99, out)
+
+# the buttons of the status page: stop and start (2.10)
+pa.albums.blobs.ffmpeg = slowConv
+st, out = upload(admin, convPath, 'slow.avi', aviBytes(b'FMP4'),
+                 'video/x-msvideo')
+slowHash = out.get('hash')
+running = None
+for _ in range(100):
+    time.sleep(0.2)
+    st, out = admin.json('GET', '/api/status')
+    vblock = out.get('videoConvert') or {}
+    if vblock.get('running'):
+        running = vblock
+        break
+ck.check('12.10: the running task shows the current file and the bars '
+         '(2.7)',
+         bool(running) and running.get('state') == 'running' and
+         isinstance(running.get('current'), dict) and
+         running.get('current', {}).get('name') in ('slow.avi', 'old.avi') and
+         running.get('totals', {}).get('files', 0) >= 1 and
+         isinstance(running.get('percent'), int), running)
+st, out = admin.json('GET', '/api/videoconvert/state?hash=%s' % slowHash,
+                     csrf=False)
+ck.check('12.10: the viewer is told that the conversion is on its way '
+         '(2.9)',
+         st == 200 and out.get('state') in ('running', 'waiting') and
+         'онвертация' in (out.get('text') or ''), out)
+st, out = admin.json('POST', '/api/status/videoconvert', {'action': 'stop'})
+ck.check('12.10: the ✕ button stops the task (2.10)',
+         st == 200, (st, out))
+stopped = None
+for _ in range(150):
+    time.sleep(0.2)
+    st, out = admin.json('GET', '/api/status')
+    vblock = out.get('videoConvert') or {}
+    task = out.get('task') or {}
+    if not vblock.get('running') and not out.get('busy'):
+        stopped = vblock
+        break
+ck.check('12.10: the stopped task keeps the original and says it was '
+         'stopped',
+         bool(stopped) and stopped.get('state') == 'stopped' and
+         not stopped.get('current'), stopped)
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(convPath))
+srows = [r for r in ((out.get('folder') or {}).get('videos') or [])
+         if r.get('name') == 'slow.avi']
+ck.check('12.10: the stopped file is still the old AVI in the folder',
+         srows and srows[0].get('container') == 'avi' and
+         srows[0].get('hash') == slowHash, srows[:1])
+pa.albums.blobs.ffmpeg = stubConv
+st, out = admin.json('POST', '/api/status/videoconvert', {'action': 'start'})
+ck.check('12.10: the ▶ button starts the task again (2.10)',
+         st == 200, (st, out))
+restarted = None
+for _ in range(150):
+    time.sleep(0.2)
+    st, out = admin.json('GET', '/api/status')
+    vblock = out.get('videoConvert') or {}
+    if vblock.get('state') == 'done' and not vblock.get('running'):
+        restarted = vblock
+        break
+ck.check('12.10: the repeated run converts what the stopped one left',
+         bool(restarted) and restarted.get('totals', {}).get('done') == 1 and
+         restarted.get('totals', {}).get('errors') == 0, restarted)
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(convPath))
+srows = [r for r in ((out.get('folder') or {}).get('videos') or [])
+         if r.get('name') == 'slow.avi']
+ck.check('12.10: the AVI of the stopped run is mp4/h264 now',
+         srows and srows[0].get('container') == 'mp4' and
+         srows[0].get('codec') == 'h264', srows[:1])
+# 2.11: the client role has no conversion at all
+origRole = convertApi.isServerRole
+convertApi.isServerRole = lambda: False
+try:
+    st, out = admin.json('GET', '/api/status')
+    clientBlock = out.get('videoConvert') or {}
+    stStart, outStart = admin.json('POST', '/api/status/videoconvert',
+                                   {'action': 'start'})
+finally:
+    convertApi.isServerRole = origRole
+ck.check('12.10: the client role has no conversion and no buttons (2.11)',
+         clientBlock.get('serverRole') is False and
+         clientBlock.get('available') is False and
+         stStart >= 400, (clientBlock, stStart, outStart))
+pa.albums.blobs.ffmpeg = None
+st, out = admin.json('POST', '/api/status/videoconvert', {'action': 'start'})
+ck.check('12.10: the start of the conversion needs ffmpeg (раздел 7)',
+         st >= 400, (st, out))
+pa.albums.blobs.ffmpeg = ffmpegReal
+st, out = admin.json('GET', '/api/status')
+ck.check('12.10: the status block is back with the real tools',
+         st == 200 and 'videoConvert' in out and
+         isinstance(out.get('videoConvert', {}).get('log'), list))
 
 # ===== final =====
 

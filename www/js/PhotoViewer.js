@@ -918,6 +918,21 @@ export function registerDeleteButton(lightbox, pswp, provider, options) {
                 if (slide && slide.data && options && options.onDelete)
                     options.onDelete(slideViewData(pswp, slide))
             })
+            // 11.3.2: the Del key deletes the photo on the screen exactly
+            // like the bin does: the question is answered with Enter
+            // (delete) or Escape (keep the photo)
+            pswp.on('keydown', (ev) => {
+                const key = ev.originalEvent ? ev.originalEvent.key : ''
+                if (key != 'Delete')
+                    return
+                const slide = pswp.currSlide
+                const data = slide ? slide.data : null
+                if (!(data && data.photoCanDelete && options &&
+                      options.onDelete))
+                    return
+                ev.preventDefault()
+                options.onDelete(slideViewData(pswp, slide))
+            })
             const refresh = () => {
                 const slide = pswp.currSlide
                 const data = slide ? slide.data : null

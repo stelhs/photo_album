@@ -54,6 +54,16 @@ function fmtDate(timestamp) {
            pad(d.getMinutes());
 }
 
+// 12.10: the time of day of a log line ("14:26:07")
+function fmtTime(timestamp) {
+    if (!timestamp)
+        return '';
+    const d = new Date(timestamp * 1000);
+    const pad = n => (n < 10 ? '0' + n : '' + n);
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' +
+           pad(d.getSeconds());
+}
+
 // Binary units of the sizes from kilobytes up (12.2): below 1 MB the
 // size is in KB, below 1 GB in MB, below 1 TB in GB and so on
 const SIZE_UNITS = ['КБ', 'МБ', 'ГБ', 'ТБ', 'ПБ', 'ЭБ'];

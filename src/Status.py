@@ -28,7 +28,11 @@ class Status():
     MAINTENANCE_TASKS = ('actualize', 'sync', 'restore', 'integrity')
     # 8.7: background tasks that do not close the site and do not block
     # the buttons: a task started by the user stops them first
-    BACKGROUND_TASKS = ('meta',)
+    # 12.10: the video conversion is a background task too (todo6 2.6)
+    BACKGROUND_TASKS = ('meta', 'videoconvert')
+    # 12.10: the task of the video conversion (todo6 2.1)
+    VIDEOCONVERT_TASK = 'videoconvert'
+    VIDEOCONVERT_TITLE = 'Конвертация видео'
     # 17.10: a client synchronization closes the site too. The client
     # keeps its lock file .cache/sync.lock fresh (a heartbeat, not
     # more than a minute apart) and the server opens the site by itself
@@ -333,7 +337,9 @@ class Status():
                   'heavyFolders': heavyFolders,
                   'archives': archives,
                   'shares': shares,
-                  'sync': s.syncInfo()}
+                  'sync': s.syncInfo(),
+                  # 12.10: the block «Конвертация видео» of the status page
+                  'videoConvert': s.videoConvertState()}
         security = getattr(s.pa, 'security', None)
         if isinstance(security, dict):
             # 21.6.3: the administrator sees blocked logins and the
@@ -705,6 +711,11 @@ class Status():
                 s._writeState()
             s.auditLog(user, 'taskDone', {'name': taskName,
                                           'state': 'done'})
+            # 12.10: after an actualization or a synchronization the
+            # conversion starts by itself when new videos wait for it
+            # (todo6 2.8, 10.4)
+            if taskName in ('actualize', 'sync'):
+                s.autoStartVideoConvert(taskName)
         except (StatusCancelled, Task.StopException):
             # 17.9: the task was stopped by the user by hand
             s.log.info("task %s stopped by the user" % taskName)
@@ -1070,6 +1081,22 @@ class Status():
         return row
 
 
+    def runningTaskName(s):
+        """The name of the task that is running now (any kind).
+
+        The background tasks (the metadata fill, the video conversion)
+        do not close the site, so they are not the maintenance task of
+        taskState(); their own buttons ask for the name instead.
+
+        Returns:
+            str: the name of the running task, "" when nothing runs.
+        """
+        with s.lock:
+            task = s.task if isinstance(s.task, dict) else None
+            if task is None or task.get('state') != 'running':
+                return ''
+            return str(task.get('name') or '')
+
     def cancelTask(s):
         """Returns the cancel task.
         Returns:
@@ -1103,6 +1130,126 @@ class Status():
         if isinstance(task, dict) and task.get('cancelling'):
             raise StatusCancelled("the task was stopped by the user")
 
+
+    def videoConvertState(s):
+        """The block «Конвертация видео» of the status page (12.10).
+
+        Returns:
+            dict: the state of the conversion service (the journal of
+                the last run, its totals and its log).
+        """
+        try:
+            return s.pa.albums.videoConvert().state()
+        except Exception as e:
+            s.log.err("video convert state error: %s" % e)
+            return {'available': False, 'enabled': False, 'running': False,
+                    'state': 'idle', 'totals': {}, 'current': None,
+                    'log': [], 'percent': 0}
+
+    def startVideoConvert(s, user=None):
+        """Starts the background task of the video conversion (12.10).
+
+        Args:
+            user (UsersUser or None): the user of the request (None for
+                the automatic start).
+        Returns:
+            dict: the task row of the started task.
+        Raises:
+            VideoConvertError: the feature is off, the machine is a
+                client, or ffmpeg is not installed.
+            StatusBusy: another task is running.
+        """
+        convert = s.pa.albums.videoConvert()
+        if not convert.isServerRole():
+            raise VideoConvertError(
+                "video conversion is disabled for the client role: it "
+                "runs on the server only")
+        if not convert.settings()['enabled']:
+            raise VideoConvertError(
+                "video conversion is disabled: set "
+                "\"videoConvertEnabled\": true in "
+                "configs/photoalbum.conf")
+        if not convert.ffmpegPath():
+            raise VideoConvertError(
+                "video conversion needs ffmpeg: it is not found in PATH")
+        with s.lock:
+            task = s.task if isinstance(s.task, dict) else None
+            if (task and task.get('state') == 'running' and
+                    task.get('name') == Status.VIDEOCONVERT_TASK):
+                return dict(task)
+        return s.startTask(Status.VIDEOCONVERT_TASK,
+                           Status.VIDEOCONVERT_TITLE,
+                           s._taskVideoConvert, user=user)
+
+    def _taskVideoConvert(s, progress):
+        """The task body of the video conversion (12.10).
+
+        Args:
+            progress (StatusProgress): the progress of the running task: it
+                                       reports the steps and stops the task on
+                                       cancel
+        Returns:
+            dict: the totals of the run.
+        """
+        result = s.pa.albums.videoConvert().run(progress)
+        progress.setMessage(
+            "Конвертация видео завершена: файлов %d, было %s, стало %s, "
+            "ошибок %d" % (
+                result.get('converted', 0) + result.get('remuxed', 0),
+                humanSize(result.get('bytesBefore', 0)),
+                humanSize(result.get('bytesAfter', 0)),
+                result.get('errors', 0)))
+        return result
+
+    def autoStartVideoConvert(s, reason='', hash=None):
+        """Starts the conversion by itself when there is work (12.10).
+
+        It is called after a load of a video, after a synchronization,
+        after an actualization and at the start of the program (todo6
+        2.8): the task starts only when the feature is enabled, ffmpeg
+        is installed, no other task runs and the storage really has a
+        video that needs converting.
+
+        Args:
+            reason (str): why the start is asked (for the log).
+            hash (str or None): the blob that was just added (an upload):
+                when it needs no conversion the task is not started.
+        Returns:
+            dict or None: the started task, None when nothing was
+                started.
+        """
+        try:
+            convert = s.pa.albums.videoConvert()
+            if not convert.auto() or not convert.ffmpegPath():
+                return None
+            with s.lock:
+                task = s.task if isinstance(s.task, dict) else None
+                job = s.job
+                own = task is not None and task is s.jobTask
+                if (task is not None and task.get('state') == 'running' and
+                        not own and job is None and
+                        task.get('name') == Status.VIDEOCONVERT_TASK):
+                    # 12.10: the row of a process that is gone (the server
+                    # was killed while it converted): the task starts
+                    # again instead of waiting for the stale status
+                    s.markInterrupted("the task was interrupted: its "
+                                      "process is gone")
+                    task = None
+                if task is not None and task.get('state') == 'running':
+                    return None
+            if hash is not None:
+                if not convert.needs(hash):
+                    return None
+            elif not convert.pending():
+                return None
+            s.log.info("video conversion starts by itself (%s)" % reason)
+            return s.startVideoConvert()
+        except StatusBusy as e:
+            s.log.info("video conversion is not started: %s" % e)
+            return None
+        except Exception as e:
+            s.log.err("can't start the video conversion: %s" % e)
+            return None
 
     def startActualize(s, user=None):
         """Starts the actualize.

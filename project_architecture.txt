@@ -603,6 +603,51 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   Album.Archive (id, kind, archiveState, ready, downloadUrl, zipPath,
   refresh, remove); album.archives() перечисляет архивы этого альбома.
 
+4.2.1. Albums.VideoConvert (src/Albums_Video_Convert.py, класс
+  AlbumsVideoConvert) и Albums.VideoConvert.Rules
+  (src/Albums_Video_Convert_Rules.py, класс AlbumsVideoConvertRules) —
+  конвертация видео в браузерные форматы (12.10, todo6).
+  Rules — value-объект без состояния: decide(meta, ext) -> "skip" /
+  "remux" / "convert" (MP4 не трогаем никогда, H.264 в AVI/MKV — ремукс,
+  MP4/MOV/WebM/M4V с H.264/VP9/AV1 и играемым звуком и MKV с VP9/AV1 —
+  пропуск, остальное — конвертация), container/videoCodec/audioCodec/
+  audioCopied/reason. Читает только метаданные блоба (блок video, 5.11).
+  Сервис создаётся по первому обращению: pa.albums.videoConvert().
+  Его методы: settings() (настройки videoConvert* из configs/
+  photoalbum.conf), enabled()/auto()/available() (роль server + настройка +
+  ffmpeg в PATH), isServerRole() (тот же Sync.isClient, что у
+  синхронизации), needs(hash), plan(progress) (строки всех видео с их
+  решениями, тяжёлые вперёд), pending(rows), state() (блок
+  «Конвертация видео» для /api/status), conversionState(hash) (строка для
+  просмотрщика: mode, state, percent, fileIndex/filesTotal,
+  filePercent), run(progress) (задача целиком), convert(row, progress,
+  journal) (Ш1–Ш8 todo6 10.1), transcode/verify/install/relink/metaMove/
+  cachesMove/rebuildMaps/retire (по одному шагу), journalLoad/
+  journalSave/journalStopped (журнал .cache/videoconvert.json),
+  cleanupTmp/cleanupOriginals (уборка), консольные show()/list()/
+  convertHash(hash).
+  Кто кого зовёт: Status.startVideoConvert -> _taskVideoConvert ->
+  albums.videoConvert().run(progress); autoStartVideoConvert зовут
+  Application (старт), UiHttpHandlers.autoVideoConvert (после загрузки
+  видео), Status._run (после «Актуализировать»/«Синхронизировать»);
+  UiHttpHandlers.statusVideoConvert (кнопки ✕/▶), videoConvertState
+  (просмотрщик). Сервис берёт ffmpeg у blobs.ffmpeg (AlbumsBlobs.
+  _probeTools), пишет во временный каталог .cache/convert/, меняет
+  ссылки через albums._replaceSymlink, метаданные — blobs.saveMeta,
+  карты — albums.saveLinkMap/saveTree; журнал и оригиналы —
+  .cache/videoconvert.json и .cache/video-originals/.
+  Порядок подмены (10.1): ffmpeg -> .cache/convert/<hash>-<pid>.mp4.part
+  (вне blob_video/) -> verify (mp4 + h264 + длительность ±1 с + размер >=
+  1% исходного) -> install (fsync + os.replace в blob_video/<новый>.mp4,
+  physicalVideo[newHash]) -> relink (ссылки из linkmap) -> metaMove
+  (метаданные + convertedFrom) -> cachesMove/copyPoster -> rebuildMaps ->
+  retire (оригинал и его json в .cache/video-originals/). Каждый шаг
+  пишется в журнал; журнал же — источник отчёта на странице «Статус».
+  Надёжность: ffmpeg работает вне Albums.lock (блокировка только на
+  короткие шаги), оригинал не теряется до успешной проверки, обрыв на
+  любом шаге оставляет хранилище согласованным, повторный запуск
+  продолжает с места обрыва (resumeSwap по newHash в журнале).
+
 4.3. Audit (src/Audit.py) — audit.log: log(user, action, target, details),
   чтение с фильтрами и страницами для администратора.
 
@@ -982,6 +1027,20 @@ START BLOCK / END BLOCK).
       фокуса, иначе PhotoSwipe забирает фокус и буфер остаётся пустым), а
       PhotoViewer.copyLinkOrShow при отказе браузера показывает адрес в
       prompt.
+      Видео в просмотрщике (12.8–12.10): нижняя строка — имя файла,
+      videoMetaText (дата записи из метаданных файла, камера, контейнер,
+      кодек, W×H; кодек — codecLabel, контейнер — containerLabel), плюс
+      длительность. Клавиша F (и «а» русской раскладки) —
+      VideoViewer.toggleFullscreen (element.requestFullscreen), Escape
+      сначала выходит из полноэкранного режима; #video_viewer получает
+      фокус при открытии (tabindex="-1"). В просмотрщике фото Delete
+      (registerDeleteButton -> pswp.on('keydown')) делает то же, что
+      корзина: спрашивает подтверждение (Enter — удалить, Escape —
+      оставить) и переводит на следующее фото (11.14). Когда браузер не
+      может проиграть видео, PhotoViewer_Video.loadConvertState делает
+      один запрос /api/videoconvert/state?hash=… и пишет строку
+      «Идёт конвертация: N% (файл K из M, этот файл — P%)» или
+      «Конвертация в очереди (запущена)» (12.10.6).
   Карточки альбомов в разделе «Альбомы» (11.11): ModAlbumTree.columns()
       читает localStorage браузера (ключ pa_album_columns, 1/2/3, по
       умолчанию 1), шаблон mod_album_tree.html ставит класс album_cols_N на
@@ -1112,9 +1171,22 @@ value-помощники), где это не вредит скорости и �
 8.4. Страница «Статус».
   GET /api/status -> UiHttpHandlers.status -> Status.state (задачи,
   lastSync, security) + albums.summary/videosTop/heavyFolders/sharesList
-  (через Albums.Summary) + archives.list -> JSON -> ModStatus рисует
-  блоки (сводка, предупреждения с путями и кнопкой копирования, топ
-  видео, архивы, расшаренные папки) и обновляет их опросом раз в 1.5 с.
+  (через Albums.Summary) + archives.list + Status.videoConvertState ->
+  JSON -> ModStatus рисует блоки (сводка, конвертация видео, предупреждения
+  с путями и кнопкой копирования, топ видео, архивы, расшаренные папки) и
+  обновляет их опросом раз в 1.5 с.
+  Конвертация видео (12.10): блок «Конвертация видео» рисует
+  ModStatus.renderVideoConvert по полю videoConvert ответа (то же, что
+  albums.videoConvert().state()); кнопки ✕/▶ зовут
+  POST /api/status/videoconvert {action: start|stop} ->
+  UiHttpHandlers.statusVideoConvert -> Status.cancelTask /
+  Status.startVideoConvert. Задача фоновая (BACKGROUND_TASKS): сайт не
+  закрывается, окно обслуживания не появляется, пользовательская задача
+  её останавливает и после себя запускает снова (Status._run ->
+  autoStartVideoConvert). В просмотрщике видео, когда браузер не может
+  его играть, PhotoViewer_Video.loadConvertState делает один запрос
+  GET /api/videoconvert/state?hash=... и пишет строку состояния
+  конвертации (таймера на страницах, кроме «Статуса», нет).
 
 8.5. Синхронизация клиента.
   ModStatus (список серверов + кнопка) -> POST /api/status/sync
@@ -1556,6 +1628,34 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     доступ для None) — доменные методы зовут его, чтобы не проверять
     None в каждом вызове.
 
+11.15.1. Конвертация видео (12.10, todo6)
+    conv = pa.albums.videoConvert()     # AlbumsVideoConvert:videoConvert
+    conv.settings()                     # настройки videoConvert* из конфига
+    conv.enabled(), conv.auto(), conv.available(), conv.isServerRole()
+    conv.ffmpegPath()                   # '/usr/bin/ffmpeg' или None
+    conv.rules.decide(meta, 'avi')      # 'skip' | 'remux' | 'convert'
+    conv.needs(hash)                    # нужно ли конвертировать этот блоб
+    conv.list()                         # план: режим, имя, размер, причина
+    rows = conv.plan()                  # все видео хранилища с решениями
+    conv.pending()                      # только те, что надо конвертировать
+    conv.convertHash(hash)              # сконвертировать один блоб (из
+                                        #   консоли; журнал и подмена — те же)
+    conv.run()                          # весь прогон без задачи Status
+    conv.state()                        # блок «Конвертация видео» (как в
+                                        #   /api/status и на странице «Статус»)
+    conv.show()                         # напечатать состояние
+    conv.conversionState(hash)          # что показать в просмотрщике
+    conv.journalLoad()                  # журнал последнего прогона
+    conv.cleanupTmp(), conv.cleanupOriginals()
+    # то же через задачу Status (как кнопка «Продолжить» в «Статусе»):
+    pa.status.startVideoConvert()       # фоновая задача «Конвертация видео»
+    pa.status.wait(60)                  # подождать её (консоль/скрипт)
+    pa.status.cancelTask()              # то же, что ✕
+    pa.status.videoConvertState()       # блок для /api/status
+    # оригиналы сконвертированного лежат в .cache/video-originals/
+    # (<старый хеш>.<ext> и его .json), журнал — .cache/videoconvert.json,
+    # временные файлы ffmpeg — .cache/convert/*.part
+
 11.16. Полезные привычки
     - Сначала посмотреть, что есть: pa.albums.paths(), album.show().
     - Любое действие возвращает объект (Link, Photo, Album, Meta)
@@ -1627,6 +1727,22 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     pa.audit.entries(action='folderDelete', userId=1)
     pa.audit.readAll()
   Это лучший способ понять «кто удалил фото» и «когда это началось».
+
+12.3.1. storage/.cache/videoconvert.json — журнал конвертации видео
+  (12.10, todo6 10.3). Пишет AlbumsVideoConvert: состояние прогона
+  (running/stopped/done/error), его настройки, totals (files, done,
+  remuxed, errors, skipped, bytesBefore, bytesAfter), текущий файл
+  (current: имя, путь, процент, скорость, сколько идёт), записи по
+  файлам (files[<старый хеш>]: режим, состояние, before/after, newHash,
+  newBlob, links, seconds, error) и log (последние строки с временем и
+  видом: info/ok/skip/error). По журналу задача после перезапуска
+  сервера продолжает подмену с места обрыва; страница «Статус» рисует по
+  нему блок «Конвертация видео». Тот же каталог .cache:
+    .cache/convert/*.part            — временные файлы ffmpeg (мусор
+                                       старше часа удаляется при старте)
+    .cache/video-originals/<хеш>.*   — оригиналы сконвертированных видео
+                                       (и их .json), живут
+                                       videoConvertKeepDays дней
 
 12.4. storage/.cache/status.json — состояние задач и синхронизации.
   Пишет Status: текущая задача (имя, заголовок, прогресс, предупреждения,

@@ -3049,3 +3049,115 @@ body.video_viewer_open {
 body.busy {
     cursor: progress;
 }
+
+/* 12.10: the block «Конвертация видео» of the status page (todo6 2.7):
+   the state line, the common bar, the file that is converted now, the
+   two buttons (the same ✕/▶ as the upload rows) and the log */
+.convert_block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.convert_head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 10px;
+}
+
+.convert_state {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.convert_totals,
+.convert_times {
+    font-size: 13px;
+    opacity: 0.85;
+}
+
+.convert_bar {
+    height: 12px;
+    border-radius: 6px;
+    background-color: rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+}
+
+.convert_bar_small {
+    height: 8px;
+}
+
+.convert_bar_fill {
+    height: 100%;
+    background-color: #2f8f5b;
+    transition: width 0.3s ease;
+}
+
+.convert_buttons {
+    display: flex;
+    gap: 10px;
+}
+
+.convert_current {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background-color: rgba(0, 0, 0, 0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.convert_current_name {
+    font-size: 14px;
+    font-weight: 700;
+    word-break: break-word;
+}
+
+.convert_current_meta {
+    font-size: 13px;
+    opacity: 0.85;
+    word-break: break-word;
+}
+
+.convert_log {
+    max-height: 420px;
+    overflow-y: auto;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background-color: rgba(0, 0, 0, 0.25);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.convert_row {
+    display: flex;
+    gap: 10px;
+}
+
+.convert_row_time {
+    opacity: 0.7;
+    white-space: nowrap;
+}
+
+.convert_row_text {
+    word-break: break-word;
+}
+
+.convert_row_ok {
+    color: #8fe0a4;
+}
+
+.convert_row_skip {
+    opacity: 0.75;
+}
+
+.convert_row_error {
+    color: #ff9a9a;
+}
+
+/* 12.10: the line of the video viewer about the running conversion */
+.video_viewer_error_convert {
+    font-size: 14px;
+    color: #b7d8f2;
+}

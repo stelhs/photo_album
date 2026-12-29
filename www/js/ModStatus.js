@@ -200,6 +200,7 @@ export class ModStatus extends ModuleBase {
             return
         this.renderLastSync(state['lastSync'] || null)
         this.renderSummary(state['summary'] || {})
+        this.renderVideoConvert(state['videoConvert'] || null)
         this.renderWarnings(state['summary'] || {})
         this.renderVideosTop(state['videosTop'] || [])
         this.renderArchives(state['archives'] || [])
@@ -496,6 +497,142 @@ export class ModStatus extends ModuleBase {
                                        'title': escapeHtml(name)})
         }
         return html
+    }
+
+    // 12.10: the block «Конвертация видео» (todo6 2.7): the state of
+    // the background task, the bars, the buttons and the log of the
+    // last run. The block is shown only where the feature is on: the
+    // client role and the machines with videoConvertEnabled off get no
+    // controls at all (todo6 2.11)
+    renderVideoConvert(convert) {
+        const box = $$('status_videoconvert_block')
+        const el = $$('status_videoconvert')
+        if (!box || !el)
+            return
+        if (!convert || !convert['enabled'] || !convert['serverRole']) {
+            box.style.display = 'none'
+            return
+        }
+        box.style.display = ''
+        if (!this.blockChanged(el, JSON.stringify(convert)))
+            return
+        const totals = convert['totals'] || {}
+        const current = convert['current'] || null
+        const log = convert['log'] || []
+        const running = !!convert['running'] ||
+            convert['state'] == 'running'
+        const percent = Math.max(0, Math.min(99,
+            Number(convert['percent'] || 0)))
+        const tpl = this.ui.tplOpen('w_status_videoconvert.html')
+        tpl.assign(null, {
+            'state_text': escapeHtml(this.convertStateText(convert)),
+            'totals_text': escapeHtml(this.convertTotalsText(convert)),
+            'percent': percent,
+            'percent_bar': convert['state'] == 'done' && !running ?
+                100 : percent,
+            'started_text': escapeHtml(this.convertTimesText(convert))})
+        if (running)
+            tpl.assign('stop_btn')
+        else
+            tpl.assign('start_btn')
+        if (current && running)
+            tpl.assign('current',
+                       {'current_html': this.convertCurrentHtml(current)})
+        if (!log.length) {
+            tpl.assign('no_log')
+        } else {
+            tpl.assign('log')
+            for (let row of log)
+                tpl.assign('log_row', {'html': this.convertLogHtml(row)})
+        }
+        el.innerHTML = tpl.result()
+    }
+
+    // 12.10: the state of the conversion in words (todo6 2.7)
+    convertStateText(convert) {
+        if (convert['available'])
+            return 'Конвертация видео: ' + this.stateText(
+                convert['state'] || 'idle')
+        if (!convert['enabled'])
+            return 'Конвертация видео выключена в настройках'
+        if (!convert['serverRole'])
+            return 'Конвертация видео идёт только на сервере'
+        return 'Конвертация видео недоступна: нет ffmpeg'
+    }
+
+    // 12.10: «файлов 3 из 12 · было 5.1 ГБ, стало 0.8 ГБ · ошибок 0»
+    convertTotalsText(convert) {
+        const totals = convert['totals'] || {}
+        const files = Number(totals['files'] || 0)
+        if (!files)
+            return ''
+        const done = Number(totals['done'] || 0)
+        const errors = Number(totals['errors'] || 0)
+        const skipped = Number(totals['skipped'] || 0)
+        let text = sprintf('файлов %d из %d', done, files)
+        if (skipped)
+            text += sprintf(' · пропущено %d', skipped)
+        if (totals['bytesBefore'])
+            text += sprintf(' · было %s, стало %s',
+                            formatSize(totals['bytesBefore'] || 0),
+                            formatSize(totals['bytesAfter'] || 0))
+        if (errors)
+            text += sprintf(' · ошибок %d', errors)
+        return text
+    }
+
+    // 12.10: when the last run started and finished (todo6 2.7)
+    convertTimesText(convert) {
+        const parts = []
+        if (convert['started'])
+            parts.push('начата ' + fmtDate(convert['started']))
+        if (convert['finished'])
+            parts.push('закончена ' + fmtDate(convert['finished']))
+        return parts.join(' · ')
+    }
+
+    // 12.10: the file that is converted now: name, formats, the per
+    // cent of this file, the speed and how long it has been going
+    convertCurrentHtml(current) {
+        const percent = Math.max(0, Math.min(99,
+            Number(current['percent'] || 0)))
+        const formats = sprintf('%s/%s → mp4/h264',
+            current['from'] || '?', current['codecFrom'] || '?')
+        const line = []
+        line.push(sprintf('%d%%', percent))
+        if (current['speed'])
+            line.push(sprintf('скорость %.2f×', current['speed']))
+        if (current['elapsed'])
+            line.push('идёт ' + fmtDuration(current['elapsed']))
+        return this.ui.tplRender('w_status_convert_current.html', null, {
+            'name': escapeHtml(current['name'] || ''),
+            'path': escapeHtml(current['path'] || ''),
+            'formats': escapeHtml(formats),
+            'size_text': escapeHtml('размер ' +
+                formatSize(current['sizeBefore'] || 0)),
+            'percent': percent,
+            'percent_bar': percent,
+            'line_text': escapeHtml(line.join(' · '))})
+    }
+
+    // 12.10: one line of the log of the conversion
+    convertLogHtml(row) {
+        const kind = String((row && row['kind']) || 'info')
+        return this.ui.tplRender('w_status_convert_row.html', null, {
+            'time': escapeHtml(fmtTime(row['at'])),
+            'text': escapeHtml((row && row['text']) || ''),
+            'kind_class': 'convert_row_' + escapeHtml(kind)})
+    }
+
+    // 12.10: the buttons of the block: start (or carry on) and stop
+    onVideoConvertStart() {
+        return this.runOperation('/api/status/videoconvert',
+                                 {'action': 'start'})
+    }
+
+    onVideoConvertStop() {
+        return this.runOperation('/api/status/videoconvert',
+                                 {'action': 'stop'})
     }
 
     // Server archives (13.3)
@@ -821,6 +958,11 @@ export class ModStatus extends ModuleBase {
             return this.onRunRestore()
         case 'runIntegrity':
             return this.onRunIntegrity()
+        // 12.10: the buttons of the block «Конвертация видео» (todo6 2.10)
+        case 'videoConvertStart':
+            return this.onVideoConvertStart()
+        case 'videoConvertStop':
+            return this.onVideoConvertStop()
         case 'videoPlay':
             return this.onVideoPlay(evData)
         case 'videoDelete':

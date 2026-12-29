@@ -90,6 +90,9 @@ class Albums():
         # the archives service is created on the first use (it starts
         # its cleaner task and needs the albums to be ready)
         s._archives = None
+        # 12.10: the service of the video conversion (created on the
+        # first use, see videoConvert())
+        s._videoConvert = None
         s.migration = s.migrateBlobDir()
         # read-only snapshots of the status page (summary, videos
         # top, shares): kept per access kind, see _snapshotCached()
@@ -210,6 +213,21 @@ class Albums():
                 if s._archives is None:
                     s._archives = Albums.Archives(s)
         return s._archives
+
+    def videoConvert(s):
+        """The video conversion service of the storage (12.10).
+
+        Created on the first use: the service reads the journal of the
+        last run and the configuration, nothing is started here.
+
+        Returns:
+            AlbumsVideoConvert: the service that converts the videos.
+        """
+        if s._videoConvert is None:
+            with s.lock:
+                if s._videoConvert is None:
+                    s._videoConvert = Albums.VideoConvert(s)
+        return s._videoConvert
 
     def archivesDirPath(s):
         """Returns the archives dir path.
@@ -3638,3 +3656,6 @@ Albums.Archives = AlbumsArchives
 
 from Albums_Warning import AlbumsWarning
 Albums.Warning = AlbumsWarning
+
+from Albums_Video_Convert import AlbumsVideoConvert
+Albums.VideoConvert = AlbumsVideoConvert

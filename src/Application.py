@@ -80,7 +80,12 @@ class Application():
         # 8.7: blobs without exif/video metadata are filled in
         # the background at start (the task is not started when there is
         # nothing to read)
-        s.status.startMetaFillIfNeeded()
+        metaTask = s.status.startMetaFillIfNeeded()
+        if not metaTask:
+            # 12.10: when nothing is left to fill, the conversion of the
+            # videos that need it resumes by itself after a restart
+            # (todo6 10.5)
+            s.status.autoStartVideoConvert('start')
         if startUi:
             s.step('starting the HTTP server')
         s.ui = Ui(s) if startUi else None

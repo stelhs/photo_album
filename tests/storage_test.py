@@ -1211,6 +1211,19 @@ ck.check('videosTop returns the uploaded video with folder links',
          any(f.get('path') in ('ruchnaya-papka',
                                'ruchnaya-papka/nested')
              for f in videosTop[0].get('folders', [])), videosTop[:2])
+# 11.13/12.8: the video viewer of the «Статус» page gets the same fields as
+# the viewer of an album: the direct address of the file, the codec, the
+# container and the frame size (a row without blobUrl copied nothing)
+ck.check('videosTop carries the address and the video summary (11.13)',
+         str(videosTop[0].get('blobUrl', '')).startswith('/photos/') and
+         str(videosTop[0].get('blobUrl', '')).endswith('.mp4') and
+         str(videosTop[0].get('url', '')).startswith('/api/media/') and
+         videosTop[0].get('container') == 'mp4' and
+         videosTop[0].get('codec') == 'h264' and
+         videosTop[0].get('width') == 320 and
+         videosTop[0].get('height') == 240 and
+         'dateRecorded' in videosTop[0] and
+         'hasMeta' in videosTop[0], videosTop[:1])
 heavy = albums.heavyFolders(10)
 ck.check('heavyFolders includes the folder with the video',
          any(row.get('path') in ('ruchnaya-papka',
@@ -2996,6 +3009,404 @@ ck.check('11.13: a row of a photo carries its direct address',
          linkHash in str(linkRow.get('blobUrl', '')) and
          str(linkRow.get('blobUrl', '')).endswith('.png'),
          linkRow.get('blobUrl'))
+
+# ===== 12.10: the conversion of the videos (todo6) =====
+
+ck.section('12.10: the video conversion')
+convert = albums.videoConvert()
+rules = convert.rules
+ck.check('12.10: the conversion service has a name and the rules object',
+         convert.name() == 'videoConvert' and
+         repr(convert).startswith('AlbumsVideoConvert:videoConvert') and
+         rules.name() == 'videoConvertRules' and
+         isinstance(convert.settings(), dict), repr(convert))
+ck.check('12.10: the rules name a browser format and the old ones',
+         rules.videoBlock({'video': {'container': 'avi'}}) ==
+         {'container': 'avi'} and
+         rules.container({'video': {'container': 'AVI'}}) == 'avi' and
+         rules.container({'unknownContainer': True}, 'avi') == '' and
+         rules.videoCodec({'codec': 'H264'}) == 'h264' and
+         rules.audioCodec({'video': {'audio': {'codec': 'MP2'}}}) == 'mp2'
+         and rules.audioCopied({'video': {'hasAudio': False}}) is True and
+         rules.audioCopied({'video': {'hasAudio': True,
+                                      'audio': {'codec': 'aac'}}}) is True
+         and rules.audioCopied({'video': {'hasAudio': True,
+                                          'audio': {'codec': 'mp2'}}})
+         is False)
+ruleCases = [
+    ('avi', 'mjpeg', None, False, rules.CONVERT),
+    ('avi', 'mpeg4', 'mp3', True, rules.CONVERT),
+    ('avi', 'h264', 'aac', True, rules.REMUX),
+    ('avi', 'h264', None, False, rules.REMUX),
+    ('avi', 'h264', 'mp2', True, rules.CONVERT),
+    ('mkv', 'h264', 'aac', True, rules.REMUX),
+    ('mkv', 'mpeg4', None, False, rules.CONVERT),
+    ('mkv', 'vp9', 'opus', True, rules.SKIP),
+    ('mp4', 'h264', 'aac', True, rules.SKIP),
+    ('mp4', 'mjpeg', None, False, rules.SKIP),
+    ('mov', 'h264', 'aac', True, rules.SKIP),
+    ('mov', 'mjpeg', None, False, rules.CONVERT),
+    ('webm', 'vp9', 'opus', True, rules.SKIP),
+    ('3gp', 'mpeg4', 'aac', True, rules.CONVERT),
+    ('wmv', 'wmv3', None, False, rules.CONVERT)]
+ruleBad = []
+for container, codec, audio, hasAudio, want in ruleCases:
+    meta = {'codec': codec, 'video': {'container': container,
+                                      'codec': codec,
+                                      'hasAudio': bool(hasAudio),
+                                      'audio': {'codec': audio}}}
+    got = rules.decide(meta, container)
+    if got != want:
+        ruleBad.append((container, codec, audio, want, got))
+ck.check('12.10: MP4 is never touched, H.264 in AVI/MKV is a remux, '
+         'Xvid/MJPEG/WMV are converted',
+         not ruleBad, ruleBad)
+ck.check('12.10: an unknown container is left alone',
+         rules.decide({'unknownContainer': True}, 'avi') == rules.SKIP and
+         rules.reason({'unknownContainer': True}, 'avi') ==
+         'пропущен: формат не распознан')
+ck.check('12.10: the reason names the modes in words',
+         rules.reason({'video': {'container': 'avi'}, 'codec': 'mjpeg'},
+                      'avi') == 'конвертация: avi/mjpeg -> mp4/h264' and
+         'ремукс без потерь' in rules.reason(
+             {'video': {'container': 'avi'}, 'codec': 'h264'}, 'avi') and
+         'MP4 не конвертируется' in rules.reason(
+             {'video': {'container': 'mp4'}, 'codec': 'mjpeg'}, 'mp4') and
+         'звук mp2' in rules.reason(
+             {'video': {'container': 'avi', 'hasAudio': True,
+                        'audio': {'codec': 'mp2'}},
+              'codec': 'mjpeg'}, 'avi'))
+
+# --- the fake ffmpeg: the tests never depend on a real one ---
+binDir = os.path.join(WORK, 'bin')
+os.makedirs(binDir, exist_ok=True)
+# the source of the stub: a valid mp4 with the duration of the fixtures
+convertedFile = os.path.join(WORK, 'converted.mp4')
+write_bytes(convertedFile, CLIP)
+def convertedBytes(blobName):
+    """The file the fake ffmpeg writes for a source blob.
+
+    The result is the mp4 fixture plus a \"free\" box that names the
+    source blob: every converted file has its own hash, so two different
+    videos never become one blob (17.18: one blob, one link).
+    """
+    raw = blobName.encode('utf-8')
+    pad = (4 - len(raw) % 4) % 4
+    box = (struct.pack('>I', 8 + len(raw) + pad) + b'free' + raw +
+           b'\x00' * pad)
+    return CLIP + box
+
+
+def convertedBlobFor(blobName):
+    return '%s.mp4' % hashlib.sha256(convertedBytes(blobName)).hexdigest()
+
+
+stubSource = (
+    "#!@PY@\n"
+    "# the stub of ffmpeg for the tests: writes a ready mp4 whose free\n"
+    "# box names the source file (every result has its own hash)\n"
+    "import os\n"
+    "import struct\n"
+    "import sys\n"
+    "args = sys.argv[1:]\n"
+    "out = args[-1]\n"
+    "src = args[args.index('-i') + 1]\n"
+    "raw = os.path.basename(src).encode('utf-8')\n"
+    "pad = (4 - len(raw) % 4) % 4\n"
+    "box = (struct.pack('>I', 8 + len(raw) + pad) + b'free' + raw +\n"
+    "       b'\\x00' * pad)\n"
+    "with open('@CLIP@', 'rb') as f:\n"
+    "    data = f.read()\n"
+    "with open(out, 'wb') as f:\n"
+    "    f.write(data + box)\n"
+    "print('out_time_us=1000000')\n"
+    "print('speed=2.0x')\n"
+    "print('progress=continue')\n"
+    "print('out_time_us=2000000')\n"
+    "print('progress=end')\n")
+stubSource = stubSource.replace('@PY@', sys.executable).replace(
+    '@CLIP@', convertedFile)
+stubFfmpeg = os.path.join(binDir, 'ffmpeg')
+write_bytes(stubFfmpeg, stubSource.encode('utf-8'))
+os.chmod(stubFfmpeg, 0o755)
+slowFfmpeg = os.path.join(binDir, 'ffmpeg-slow')
+write_bytes(slowFfmpeg, (
+    "#!/bin/sh\n"
+    "# the stub that hangs: the cancellation of the task is checked\n"
+    "i=0\n"
+    "while [ $i -lt 120 ]; do\n"
+    "  echo \"out_time_us=500000\"\n"
+    "  echo \"speed=1.0x\"\n"
+    "  sleep 0.2\n"
+    "  i=$((i + 1))\n"
+    "done\n").encode('ascii'))
+os.chmod(slowFfmpeg, 0o755)
+failFfmpeg = os.path.join(binDir, 'ffmpeg-fail')
+write_bytes(failFfmpeg, (
+    "#!/bin/sh\n"
+    "echo 'Invalid data found when processing input' >&2\n"
+    "exit 1\n").encode('ascii'))
+os.chmod(failFfmpeg, 0o755)
+realFfmpeg = blobs.ffmpeg
+blobs.probeChecked = True
+blobs.ffmpeg = stubFfmpeg
+blobs.ffprobe = None
+ck.check('12.10: the conversion is available with an ffmpeg and turned '
+         'off without it',
+         convert.available() is True and
+         convert.enabled() is True and
+         convert.ffmpegPath() == stubFfmpeg, convert.ffmpegPath())
+ck.check('12.10: the settings come from the config with the defaults of '
+         'the task',
+         convert.settings().get('crf') == 19 and
+         convert.settings().get('preset') == 'slow' and
+         convert.settings().get('audioKbps') == 192 and
+         convert.settings().get('nice') == 19 and
+         convert.settings().get('keepDays') == 30 and
+         convert.settings().get('minMB') == 0 and
+         convert.settings().get('mp4') is False and
+         convert.settings().get('codec') == 'h264',
+         convert.settings())
+
+# --- a folder with an AVI (MJPEG + PCM in Riff AVI, todo6 4) ---
+convAlbum = albums.createAlbum('', 'Конвертация', createdBy=1)
+convPath = convAlbum.path()
+aviBytes = aviFixture()
+convFile = os.path.join(STORAGE, 'albums', convPath, 'old-clip.avi')
+write_bytes(convFile, aviBytes)
+write_bytes(os.path.join(STORAGE, 'albums', convPath, 'nested2.avi'),
+            aviFixture().replace(b'MJPG', b'XVID'))
+albums.actualize()
+convAlbum = albums.albumByPath(convPath)
+aviName = convAlbum.linkForBlob(blobs.blobNameByHash(
+    hashlib.sha256(aviBytes).hexdigest(), kind='video') or '') or 'old-clip.avi'
+aviHash = hashlib.sha256(aviBytes).hexdigest()
+ck.check('12.10: the AVI fixture is a video blob with avi/mjpeg',
+         bool(convAlbum.links.get('old-clip.avi')) and
+         blobs.meta(aviHash, kind='video').get('codec') == 'mjpeg' and
+         rules.container(blobs.meta(aviHash, kind='video'), 'avi') == 'avi' and
+         convert.needs(aviHash) is True, convAlbum.links)
+ck.check('12.10: an MP4 of the storage needs no conversion',
+         convert.needs(clipHash) is False)
+planRows = convert.plan()
+aviRow = [r for r in planRows if r.get('hash') == aviHash]
+ck.check('12.10: the plan finds the AVI and skips the MP4',
+         len(aviRow) == 1 and aviRow[0].get('mode') == rules.CONVERT and
+         any(r.get('hash') == clipHash and r.get('mode') == rules.SKIP
+             for r in planRows) and
+         all(isinstance(r.get('size'), int) for r in planRows),
+         [(r['name'], r['mode']) for r in planRows[:4]])
+
+# --- the full conversion: one blob is swapped for the other (10.1) ---
+aviBefore = os.path.getsize(blobs.blobPath('%s.avi' % aviHash,
+                                           kind='video'))
+aviBlob = albums.albumByPath(convPath).links.get('old-clip.avi') or ''
+nestedBlobOld = albums.albumByPath(convPath).links.get('nested2.avi') or ''
+convertedBlob = convertedBlobFor(aviBlob)
+nestedBlob = convertedBlobFor(nestedBlobOld)
+runResult = convert.run()
+convAlbum = albums.albumByPath(convPath)
+ck.check('12.10: the AVI is converted and the link moves to the new blob',
+         runResult.get('converted') == 2 and runResult.get('errors') == 0 and
+         convAlbum.links.get('old-clip.avi') == convertedBlob and
+         convAlbum.links.get('nested2.avi') == nestedBlob and
+         os.path.islink(os.path.join(STORAGE, 'albums', convPath,
+                                     'old-clip.avi')) and
+         os.path.isfile(blobs.blobPath(convertedBlob, kind='video')),
+         (runResult, convAlbum.links))
+convertedHash = convertedBlob.split('.')[0]
+convertedMeta = blobs.meta(convertedHash, kind='video')
+ck.check('12.10: the metadata of the new blob is carried over (10.1 Ш5)',
+         convertedMeta.get('convertedFrom') == aviHash and
+         convertedMeta.get('codec') == 'h264' and
+         (convertedMeta.get('video') or {}).get('container') == 'mp4' and
+         convertedMeta.get('origName') == 'old-clip.avi' and
+         convertedMeta.get('size') == len(convertedBytes(aviBlob)) and
+         blobs.hasMeta(convertedHash, 'video'),
+         convertedMeta)
+ck.check('12.10: the original is kept in the originals cache (10.1 Ш8)',
+         os.path.isfile(os.path.join(convert.originalsDir(),
+                                     '%s.avi' % aviHash)) and
+         not os.path.isfile(blobs.blobPath('%s.avi' % aviHash,
+                                           kind='video')) and
+         not os.path.isfile(blobs.metaPath(aviHash, 'video')))
+ck.check('12.10: the journal of the run is written (10.3)',
+         os.path.isfile(convert.journalPath()) and
+         (convert.journalLoad() or {}).get('state') == 'done' and
+         (convert.journalLoad() or {}).get('totals', {}).get('done') == 2 and
+         (convert.journalLoad() or {}).get('files', {}).get(
+             aviHash, {}).get('newHash') ==
+         convertedBlob.split('.')[0] and
+         any(r.get('kind') == 'ok' and 'сконвертирован' in r.get('text', '')
+             for r in (convert.journalLoad() or {}).get('log', [])))
+convWarnings = albums.actualize()
+ck.check('12.10: the storage is consistent after the swap',
+         len(convWarnings) == 0 and
+         albums.checkIntegrity().get('problemsCount') == 0 and
+         albums.albumByPath(convPath).presenter().photoDict(
+             'old-clip.avi').get('container') == 'mp4' and
+         albums.albumByPath(convPath).presenter().photoDict(
+             'old-clip.avi').get('codec') == 'h264',
+         [str(w) for w in convWarnings])
+ck.check('12.10: the poster of the old blob moved to the new hash (10.1 '
+         'Ш6)',
+         not os.path.isfile(blobs.posterPath(aviHash)))
+ck.check('12.10: nothing is left to convert after the run',
+         convert.pending() == [], convert.pending())
+stateBlock = convert.state()
+ck.check('12.10: the state of the service is the block of the status page',
+         stateBlock.get('available') is True and
+         stateBlock.get('state') == 'done' and
+         stateBlock.get('totals', {}).get('done') == 2 and
+         isinstance(stateBlock.get('log'), list) and
+         stateBlock.get('settings', {}).get('crf') == 19, stateBlock)
+
+# --- a failed conversion does not touch the original (10.1 Ш2, раздел 7) ---
+failBytes = aviFixture().replace(b'MJPG', b'FMP4')
+failHash = hashlib.sha256(failBytes).hexdigest()
+write_bytes(os.path.join(STORAGE, 'albums', convPath, 'broken.avi'),
+            failBytes)
+albums.actualize()
+blobs.ffmpeg = failFfmpeg
+failRun = convert.run()
+failMeta = blobs.meta(failHash, kind='video')
+ck.check('12.10: a failed ffmpeg keeps the original blob and the link',
+         failRun.get('errors') == 1 and
+         failRun.get('converted') == 0 and
+         albums.albumByPath(convPath).links.get('broken.avi') ==
+         '%s.avi' % failHash and
+         os.path.isfile(blobs.blobPath('%s.avi' % failHash, kind='video')) and
+         failMeta.get('codec') == 'mpeg4' and
+         len(convert.pending()) == 1 and
+         not os.path.isfile(convert.tmpPath(failHash)),
+         (failRun, albums.albumByPath(convPath).links))
+ck.check('12.10: the log names the failed file (2.7)',
+         any(r.get('kind') == 'error' and 'broken.avi' in r.get('text', '')
+             for r in (convert.journalLoad() or {}).get('log', [])))
+# the failed file goes away: the breaks below use their own sources
+albums.albumByPath(convPath).removePhoto('broken.avi')
+albums.actualize()
+
+# --- the break of every step of the swap (10.2, 10.8) ---
+def breakOnce(obj, name):
+    orig = getattr(obj, name)
+    calls = {'n': 0}
+    def patched(*args, **kwargs):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            raise Exception('test break: %s' % name)
+        return orig(*args, **kwargs)
+    setattr(obj, name, patched)
+    return lambda: setattr(obj, name, orig)
+
+blobs.ffmpeg = stubFfmpeg
+breakSteps = [('transcode', b'H264'), ('verify', b'DIVX'),
+              ('install', b'X264'), ('relink', b'HEVC'),
+              ('metaMove', b'VP90'), ('cachesMove', b'AV01'),
+              ('rebuildMaps', b'FMP4'), ('retire', b'VP80')]
+breakBad = []
+for stepName, tagBytes in breakSteps:
+    stepBytes = aviFixture().replace(b'MJPG', tagBytes)
+    stepHash = hashlib.sha256(stepBytes).hexdigest()
+    stepName2 = 'break-%s.avi' % stepName
+    write_bytes(os.path.join(STORAGE, 'albums', convPath, stepName2),
+                stepBytes)
+    albums.actualize()
+    stepOldBlob = albums.albumByPath(convPath).links.get(stepName2) or ''
+    restore = breakOnce(convert, stepName)
+    try:
+        brokenRun = convert.run()
+    finally:
+        restore()
+    warningsAfterBreak = albums.actualize()
+    problemsAfterBreak = albums.checkIntegrity().get('problemsCount')
+    if brokenRun.get('errors') != 1 or warningsAfterBreak or \
+            problemsAfterBreak:
+        breakBad.append((stepName, brokenRun.get('errors'),
+                         [str(w) for w in warningsAfterBreak],
+                         problemsAfterBreak))
+        continue
+    # the repeated run carries the swap to its end (10.3)
+    convert.run()
+    finalWarnings = albums.actualize()
+    links = albums.albumByPath(convPath).links
+    problemsFinal = albums.checkIntegrity().get('problemsCount')
+    if links.get(stepName2) != convertedBlobFor(stepOldBlob) or \
+            finalWarnings or problemsFinal:
+        breakBad.append((stepName, 'resume', links.get(stepName2),
+                         [str(w) for w in finalWarnings], problemsFinal))
+ck.check('12.10: a break of any step of the swap leaves the storage '
+         'valid and the next run finishes the file (10.2, 10.8)',
+         not breakBad, breakBad)
+
+# --- the scratch directory and the old originals are cleaned (2.5, 10.2) ---
+os.makedirs(convert.convertDir(), exist_ok=True)
+stalePart = os.path.join(convert.convertDir(), 'stale-1.mp4.part')
+write_bytes(stalePart, b'junk')
+os.utime(stalePart, (time.time() - 7200, time.time() - 7200))
+freshPart = os.path.join(convert.convertDir(), 'fresh-2.mp4.part')
+write_bytes(freshPart, b'junk')
+ck.check('12.10: the leftovers of an interrupted conversion are removed',
+         convert.cleanupTmp() == 1 and
+         not os.path.isfile(stalePart) and os.path.isfile(freshPart))
+os.remove(freshPart)
+oldOriginal = os.path.join(convert.originalsDir(), '%s.avi' % aviHash)
+if os.path.isfile(oldOriginal):
+    oldMoment = time.time() - 40 * 86400
+    os.utime(oldOriginal, (oldMoment, oldMoment))
+keptCount = convert.cleanupOriginals()
+ck.check('12.10: originals older than videoConvertKeepDays are removed '
+         '(2.5)',
+         keptCount >= 1 and not os.path.isfile(oldOriginal))
+
+# --- the cancellation of the task (2.10, 10.8) ---
+cancelBytes = aviFixture().replace(b'MJPG', b'MPG1')
+cancelHash = hashlib.sha256(cancelBytes).hexdigest()
+write_bytes(os.path.join(STORAGE, 'albums', convPath, 'slow.avi'),
+            cancelBytes)
+albums.actualize()
+slowBlob = albums.albumByPath(convPath).links.get('slow.avi') or ''
+blobs.ffmpeg = slowFfmpeg
+statusObj = pa.status
+cancelTask = statusObj.startVideoConvert()
+state = None
+for _ in range(100):
+    time.sleep(0.1)
+    state = statusObj.state()
+    cur = (state.get('videoConvert') or {}).get('current')
+    if cur and cur.get('hash') == cancelHash:
+        break
+statusObj.cancelTask()
+for _ in range(200):
+    time.sleep(0.1)
+    state = statusObj.state()
+    task = state.get('task') or {}
+    if task.get('state') != 'running':
+        break
+ck.check('12.10: the task can be stopped by the user (2.10)',
+         (state.get('task') or {}).get('name') == 'videoconvert' and
+         (state.get('task') or {}).get('state') == 'cancelled',
+         (state.get('task') or {}).get('state'))
+ck.check('12.10: a cancelled conversion leaves the original whole and no '
+         'temporary file',
+         albums.albumByPath(convPath).links.get('slow.avi') ==
+         '%s.avi' % cancelHash and
+         os.path.isfile(blobs.blobPath('%s.avi' % cancelHash, kind='video'))
+         and not os.path.isfile(convert.tmpPath(cancelHash)))
+blobs.ffmpeg = stubFfmpeg
+convert.run()
+ck.check('12.10: the next run converts what the cancelled one left (10.4)',
+         albums.albumByPath(convPath).links.get('slow.avi') ==
+         convertedBlobFor(slowBlob) and
+         not convert.pending(),
+         (slowBlob, albums.albumByPath(convPath).links.get('slow.avi'),
+          [(r['name'], r['mode']) for r in convert.pending()]))
+blobs.ffmpeg = realFfmpeg
+albums.albumByPath(convPath).delete()
+convWarningsEnd = albums.actualize()
+ck.check('12.10: the conversion checks closed the storage cleanly',
+         len(convWarningsEnd) == 0 and
+         albums.checkIntegrity().get('problemsCount') == 0)
 
 # ===== final: summary after all operations =====
 

@@ -1,0 +1,19 @@
+<!-- ============================================================
+     The file the video conversion works on right now (12.10,
+     todo6 2.7): its name, the path, «из какого формата в какой»,
+     the size before, the per cent of this file, the speed and the
+     time it has been going.
+     Marks: name, path, formats, size_text, percent, percent_bar,
+            line_text.
+     Embedded into: w_status_videoconvert.html (current block).
+     ============================================================ -->
+<div class="convert_current">
+    <div class="convert_current_name">{name}</div>
+    <div class="convert_current_meta">{formats}</div>
+    <div class="convert_current_meta">{path}</div>
+    <div class="convert_bar convert_bar_small">
+        <div class="convert_bar_fill" style="width: {percent_bar}%"></div>
+    </div>
+    <div class="convert_current_meta">{size_text}</div>
+    <div class="convert_current_meta">{line_text}</div>
+</div>

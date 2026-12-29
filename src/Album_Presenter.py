@@ -133,6 +133,9 @@ class AlbumPresenter():
             row['duration'] = meta.get('duration')
             row['codec'] = meta.get('codec')
             row['unknownContainer'] = bool(meta.get('unknownContainer'))
+            # 12.8: the container of the video ("avi", "mkv", "mp4"):
+            # the caption of the viewer names it together with the codec
+            row['container'] = s.blobs.videoContainer(meta, ext)
         # 5.11: a short summary of the exif/video block - the full
         # block is served by GET /api/media/{hash}/info
         info = meta.get('video') if kind == 'video' else meta.get('exif')

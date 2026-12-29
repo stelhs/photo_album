@@ -772,6 +772,29 @@ class AlbumsBlobs():
         return Album.Tags(tags).toList()
 
     @staticmethod
+    def videoContainer(meta, ext=''):
+        """The container of a video blob (12.8).
+
+        The video block of the metadata knows the container it parsed
+        ("mp4", "mkv", "avi"); a file the parser did not understand
+        (unknownContainer) has no container to name, so the caption
+        stays without it. A blob without the video block at all falls
+        back to its file extension.
+
+        Args:
+            meta (dict): the metadata of the video blob.
+            ext (str): the extension of the blob file ("mp4").
+        Returns:
+            str: the container name in lower case, "" when unknown.
+        """
+        video = meta.get('video')
+        if isinstance(video, dict) and video.get('container'):
+            return str(video['container'])
+        if meta.get('unknownContainer'):
+            return ''
+        return str(ext or '')
+
+    @staticmethod
     def defaultMeta(blobName=''):
         """Returns the default meta.
 
@@ -889,6 +912,11 @@ class AlbumsBlobs():
             result['privacy'] = privacy
             for key in ('exif', 'video'):
                 if isinstance(data.get(key), dict):
+                    result[key] = data[key]
+            # 12.10: a blob that came out of the video conversion keeps
+            # the hash of its source in the metadata (todo6 10.1 Ш5)
+            for key in ('convertedFrom', 'convertedAt'):
+                if data.get(key) not in (None, ''):
                     result[key] = data[key]
             if data.get('metaVersion') is not None:
                 try:

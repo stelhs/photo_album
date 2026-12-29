@@ -28,9 +28,14 @@
          error_download_btn - the "Download" button in the error message
          download_btn - the "Download" button in the bar
          share_btn  - the "Share" button in the bar
-         info_btn   - the "Info" button in the top right toolbar (11.3)
-         caption_meta - "date - camera" line in the bar
-         nav_left   - the "previous video" arrow
+        info_btn   - the "Info" button in the top right toolbar (11.3)
+        video_meta - the line of the video: the date of the file's own
+                       metadata, the container, the codec and the frame
+                       size (12.8). Its block name is NOT caption_meta
+                       (that one belongs to the photo caption, and a
+                       repeated block name is taken from the top of the
+                       template: the video bar got the photo's span)
+        nav_left   - the "previous video" arrow
          nav_right  - the "next video" arrow
          duration   - the video duration in the caption
      Embedded into: PhotoViewer.js (PhotoSwipe bar and caption),
@@ -150,7 +155,7 @@
      bottom, navigation arrows, the top right toolbar with the same
      buttons as in the photo viewer: "Share", "Info", "Download", close -->
 <!-- START BLOCK: video_viewer -->
-<div class="video_viewer" id="video_viewer">
+<div class="video_viewer" id="video_viewer" tabindex="-1">
     <div class="video_viewer_toolbar" id="video_viewer_toolbar">
         <!-- START BLOCK: share_btn -->
             <a class="viewer_btn" id="video_viewer_share"
@@ -194,6 +199,11 @@
                  style="display: none">
                 <div id="video_viewer_error_text">
                     Браузер не может воспроизвести это видео</div>
+                <!-- 12.10: what the background conversion does with this
+                     video right now (todo6 2.9) -->
+                <div class="video_viewer_error_convert"
+                     id="video_viewer_error_convert"
+                     style="display: none"></div>
                 <!-- START BLOCK: error_download_btn -->
                     <a class="btn" id="video_viewer_error_download"
                        href="#">Скачать файл</a>
@@ -208,10 +218,10 @@
     </div>
     <div class="video_viewer_bar">
         <div class="video_viewer_caption" id="video_viewer_caption"></div>
-        <!-- START BLOCK: caption_meta -->
+        <!-- START BLOCK: video_meta -->
             <span class="video_viewer_caption_meta"
                   id="video_viewer_caption_meta"></span>
-        <!-- END BLOCK: caption_meta -->
+        <!-- END BLOCK: video_meta -->
         <!-- START BLOCK: duration -->
             <span class="video_viewer_duration"
                   id="video_viewer_duration"></span>

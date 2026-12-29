@@ -1,7 +1,7 @@
 import { copyLinkOrShow, notify, downloadBlob } from './PhotoViewer.js'
 import { closeInfoPanel, infoPanelOpen, syncInfoPanel,
          toggleInfoPanel, visualRect } from './InfoPanel.js'
-import { assignTileCaption, captionMetaText } from './Caption.js'
+import { assignTileCaption, cameraLabel, fmtShortDate } from './Caption.js'
 import { tagsHtml } from './Tags.js'
 import { layerClose, layerPush } from './NavLayers.js'
 
@@ -25,6 +25,59 @@ export function fmtDuration(seconds) {
     if (h > 0)
         return h + ':' + pad(m) + ':' + pad(s)
     return m + ':' + pad(s)
+}
+
+
+// 12.8: the codec of a video as people read it ("h264" -> "H.264");
+// an unknown codec is printed as the metadata names it
+export function codecLabel(codec) {
+    const key = String(codec || '').trim().toLowerCase()
+    if (!key)
+        return ''
+    return CODEC_LABELS[key] || String(codec).trim()
+}
+
+
+// 12.8: the container of a video as people read it ("avi" -> "AVI")
+export function containerLabel(container) {
+    const key = String(container || '').trim()
+    if (!key)
+        return ''
+    return key.toUpperCase()
+}
+
+
+const CODEC_LABELS = {
+    'h264': 'H.264', 'hevc': 'H.265', 'vp8': 'VP8', 'vp9': 'VP9',
+    'av1': 'AV1', 'mjpeg': 'MJPEG', 'mpeg1video': 'MPEG-1',
+    'mpeg2video': 'MPEG-2', 'mpeg4': 'MPEG-4', 'msmpeg4v2': 'MS MPEG-4',
+    'msmpeg4v3': 'MS MPEG-4', 'wmv1': 'WMV1', 'wmv2': 'WMV2',
+    'wmv3': 'WMV3', 'theora': 'Theora', 'flv1': 'FLV1'}
+
+
+// 12.8: the second line of the video bar: the date of the file's own
+// metadata, the camera, the container, the codec and the size of the
+// frame - "25.11.2026 \u00b7 AVI \u00b7 MJPEG \u00b7 1280\u00d7720"
+export function videoMetaText(item) {
+    const parts = []
+    const date = fmtShortDate(item && item.dateRecorded)
+    if (date)
+        parts.push(date)
+    const camera = cameraLabel(item && item.cameraMake,
+                               item && item.cameraModel)
+    if (camera)
+        parts.push(camera)
+    const container = containerLabel(item && item.container)
+    if (container)
+        parts.push(container)
+    const codec = codecLabel(item && item.codec)
+    if (codec)
+        parts.push(codec)
+    const width = Number((item && item.width) || 0)
+    const height = Number((item && item.height) || 0)
+    if (width > 0 && height > 0)
+        parts.push(width + '\u00d7' + height)
+    return parts.join(' \u00b7 ')
 }
 
 
@@ -91,6 +144,12 @@ export function videoItemsFromRows(rows, folderPath='') {
             'dateRecorded': row['dateRecorded'] || '',
             'cameraMake': row['cameraMake'] || '',
             'cameraModel': row['cameraModel'] || '',
+            // 12.8: the codec, the container and the frame size for the
+            // caption of the viewer
+            'codec': row['codec'] || '',
+            'container': row['container'] || '',
+            'width': row['width'] || 0,
+            'height': row['height'] || 0,
             // 11.13: the direct address of the file (/photos/<hash>.<ext>)
             'blobUrl': row['blobUrl'] || '',
             'folderPath': folderPath || firstFolder})
@@ -111,7 +170,10 @@ function videoViewerHtml(provider, multi) {
         tpl.assign('nav_right')
     }
     tpl.assign('duration')
-    tpl.assign('caption_meta')
+    // 12.8: the line of the video (date, container, codec, frame size);
+    // the block is not "caption_meta": that name belongs to the photo
+    // caption, and a repeated block name is taken from the top of the file
+    tpl.assign('video_meta')
     tpl.assign('info_btn', {
         'info_icon': provider.tplRender('photo_viewer.html',
                                         'info_icon')})
@@ -183,6 +245,7 @@ class VideoViewer {
         this.video = $$('video_viewer_player')
         this.error = $$('video_viewer_error')
         this.errorDownload = $$('video_viewer_error_download')
+        this.errorConvert = $$('video_viewer_error_convert')
         this.caption = $$('video_viewer_caption')
         this.captionMeta = $$('video_viewer_caption_meta')
         this.duration = $$('video_viewer_duration')
@@ -197,18 +260,38 @@ class VideoViewer {
         this.bind()
         this.bindViewport()
         document.body.classList.add('video_viewer_open')
+        // 12.8: the viewer takes the focus at once: the keys (F, Escape,
+        // arrows) work without a click into the player first
+        try {
+            if (this.el && this.el.focus)
+                this.el.focus()
+        } catch (err) {}
         this.show(index)
     }
 
     bind() {
         this.onKey = (e) => {
-            if (e.key == 'Escape') {
+            const key = e.key
+            if (key == 'Escape') {
+                // 12.8: Escape leaves the full screen first and keeps
+                // the viewer open; the next Escape closes it
+                if (document.fullscreenElement) {
+                    e.preventDefault()
+                    this.toggleFullscreen(false)
+                    return
+                }
                 e.preventDefault()
                 this.close()
-            } else if (e.key == 'ArrowLeft') {
+            } else if (key == 'f' || key == 'F' ||
+                           key == '\u0430' || key == '\u0410') {
+                // 12.8: F switches the viewer to the full screen and
+                // back (on the Russian layout the same key gives "а")
+                e.preventDefault()
+                this.toggleFullscreen()
+            } else if (key == 'ArrowLeft') {
                 e.preventDefault()
                 this.prev()
-            } else if (e.key == 'ArrowRight') {
+            } else if (key == 'ArrowRight') {
                 e.preventDefault()
                 this.next()
             }
@@ -266,8 +349,11 @@ class VideoViewer {
                 const item = this.items[this.index]
                 if (!item)
                     return
-                copyLinkOrShow(videoSiteAddress(item),
-                               'Ссылка на видео:')
+                const url = videoSiteAddress(item)
+                if (url)
+                    copyLinkOrShow(url, 'Ссылка на видео:')
+                else
+                    notify('Не удалось скопировать ссылку')
             })
         // 11.13: the direct address of the file
         if (this.blobLink)
@@ -277,7 +363,13 @@ class VideoViewer {
                 const item = this.items[this.index]
                 if (!item)
                     return
-                copyLinkOrShow(videoBlobAddress(item), 'Адрес файла:')
+                const url = videoBlobAddress(item)
+                // 11.13: an empty address is never "copied": a silent
+                // success with an empty clipboard was the bug
+                if (url)
+                    copyLinkOrShow(url, 'Адрес файла:')
+                else
+                    notify('Не удалось скопировать ссылку')
             })
         if (this.video)
             this.video.addEventListener('error', () => this.showError())
@@ -374,11 +466,59 @@ class VideoViewer {
             this.prev()
     }
 
+    // 12.8: the full screen of the viewer (the video with its caption
+    // and buttons): F on the keyboard, Escape leaves it first
+    toggleFullscreen(force) {
+        const el = this.el
+        if (!el || !document.fullscreenEnabled)
+            return
+        const want = (force === undefined) ?
+            !document.fullscreenElement : !!force
+        try {
+            if (want) {
+                const req = el.requestFullscreen || el.webkitRequestFullscreen
+                if (req)
+                    req.call(el)
+            } else if (document.exitFullscreen) {
+                document.exitFullscreen()
+            }
+        } catch (err) {}
+    }
+
     showError() {
         if (this.video)
             this.video.style.display = 'none'
         if (this.error)
             this.error.style.display = 'flex'
+        // 12.10: the conversion of this video may be running or queued
+        this.loadConvertState(this.items[this.index])
+    }
+
+    // 12.10: one request tells whether the background conversion works
+    // on this video (todo6 2.9); no timer is started here - the poll
+    // belongs to the «Статус» page only
+    async loadConvertState(item) {
+        if (!this.errorConvert || !item || !item.hash)
+            return
+        if (this.errorConvert.style.display != 'block') {
+            this.errorConvert.textContent = ''
+            this.errorConvert.style.display = 'none'
+        }
+        const hash = item.hash
+        try {
+            const resp = await fetch('/api/videoconvert/state?hash=' +
+                                     encodeURIComponent(hash),
+                                     {credentials: 'same-origin'})
+            if (!resp.ok)
+                return
+            const data = await resp.json()
+            const now = this.items[this.index] || {}
+            if (now.hash != hash || !this.errorConvert)
+                return
+            const text = (data && data['text']) || ''
+            this.errorConvert.textContent = text
+            this.errorConvert.style.display = text ? 'block' : 'none'
+        } catch (err) {}
     }
 
     hideError() {
@@ -386,6 +526,10 @@ class VideoViewer {
             this.video.style.display = ''
         if (this.error)
             this.error.style.display = 'none'
+        if (this.errorConvert) {
+            this.errorConvert.textContent = ''
+            this.errorConvert.style.display = 'none'
+        }
     }
 
     show(index) {
@@ -415,8 +559,7 @@ class VideoViewer {
         }
         if (this.caption)
             this.caption.textContent = captionText(item)
-        const metaLine = captionMetaText(item.dateRecorded, item.cameraMake,
-                                         item.cameraModel)
+        const metaLine = videoMetaText(item)
         if (this.captionMeta)
             this.captionMeta.textContent = metaLine
         if (this.info) {

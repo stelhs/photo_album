@@ -1332,8 +1332,8 @@ ck.check('the video viewer has both copy buttons (11.12/11.13)',
          "'blobUrl': row['blobUrl'] || ''" in videoJs2 and
          "'folderPath': folderPath || firstFolder" in videoJs2 and
          'if (!(provider && provider.sharePage)) {' in videoJs2 and
-         'copyLinkOrShow(videoSiteAddress(item)' in videoJs2 and
-         'copyLinkOrShow(videoBlobAddress(item)' in videoJs2)
+         'const url = videoSiteAddress(item)' in videoJs2 and
+         'const url = videoBlobAddress(item)' in videoJs2)
 ck.check('the server answers the direct address of a blob (11.13)',
          'setReqHandler("GET", "/photos/{name}", s.photoAddress,' in handlersPy
          and 'retJson=False)' in handlersPy and
@@ -1342,5 +1342,133 @@ ck.check('the server answers the direct address of a blob (11.13)',
          "'blobUrl': '/photos/%s' % blobName," in
          open(os.path.join(ROOT, 'src', 'Album_Presenter.py'),
               encoding='utf-8').read())
+
+# ===== 11.13/11.14/12.8/12.9: the video address of the Status page, the
+# Del key of the photo viewer, the line and the full screen of the video =====
+
+ck.section('11.13/11.14/12.8/12.9: video rows, Del, the video bar, F')
+summaryPy = open(os.path.join(ROOT, 'src', 'Albums_Summary.py'),
+                 encoding='utf-8').read()
+blobsPy = open(os.path.join(ROOT, 'src', 'Albums_Blobs.py'),
+               encoding='utf-8').read()
+ck.check('a video row of the Status page carries its direct address',
+         "'blobUrl': '/photos/%s' % blobName," in summaryPy and
+         "'url': '/api/media/%s' % hash," in summaryPy and
+         "'codec': meta.get('codec')," in summaryPy and
+         "'container': s.blobs.videoContainer(meta, ext)," in summaryPy and
+         "'width': meta.get('width')," in summaryPy and
+         "'dateRecorded': info.get('dateRecorded')," in summaryPy and
+         'rows.append(s.videoRow(hash, blobName, meta, size))' in summaryPy)
+ck.check('an empty address is never copied as a silent success (11.13)',
+         "const url = videoBlobAddress(item)" in videoJs2 and
+         "const url = videoSiteAddress(item)" in videoJs2 and
+         videoJs2.count("notify('Не удалось скопировать ссылку')") == 2 and
+         "if (url)\n                    copyLinkOrShow(url, 'Адрес файла:')" in
+         videoJs2)
+ck.check('the Del key deletes the photo of the viewer (11.14)',
+         "if (key != 'Delete')" in viewerJs and
+         'pswp.on(\'keydown\', (ev) => {' in viewerJs and
+         'options.onDelete(slideViewData(pswp, slide))' in viewerJs and
+         'data.photoCanDelete && options &&' in viewerJs)
+ck.check('the video bar names the date, the container, the codec and the '
+         'size (12.8)',
+         'export function codecLabel(codec)' in videoJs2 and
+         'export function containerLabel(container)' in videoJs2 and
+         'export function videoMetaText(item)' in videoJs2 and
+         "'h264': 'H.264', 'hevc': 'H.265'" in videoJs2 and
+         "'codec': row['codec'] || ''," in videoJs2 and
+         "'container': row['container'] || ''," in videoJs2 and
+         "'width': row['width'] || 0," in videoJs2 and
+         'this.captionMeta.textContent = metaLine' in videoJs2 and
+         'tpl.assign(\'video_meta\')' in videoJs2 and
+         'START BLOCK: video_meta' in viewerTpl5 and
+         'START BLOCK: caption_meta -->\n            <span class="video' not in
+         viewerTpl5 and
+         "'container': s.blobs.videoContainer(meta, ext)," not in
+         open(os.path.join(ROOT, 'src', 'Album_Presenter.py'),
+              encoding='utf-8').read() and
+         "row['container'] = s.blobs.videoContainer(meta, ext)" in
+         open(os.path.join(ROOT, 'src', 'Album_Presenter.py'),
+              encoding='utf-8').read() and
+         'def videoContainer(meta, ext=\'\'):' in blobsPy)
+ck.check('the video bar shows its line: the block name is not reused (12.8)',
+         'START BLOCK: video_meta' in viewerTpl5 and
+         'id="video_viewer_caption_meta"' in viewerTpl5 and
+         'tpl.assign(\'caption_meta\')' not in
+         videoJs2.split('function videoViewerHtml')[1].split('\n}\n')[0])
+ck.check('F switches the video viewer to the full screen (12.9)',
+         "key == 'f' || key == 'F'" in videoJs2 and
+         'this.toggleFullscreen()' in videoJs2 and
+         'toggleFullscreen(force) {' in videoJs2 and
+         'el.requestFullscreen || el.webkitRequestFullscreen' in videoJs2 and
+         'document.exitFullscreen()' in videoJs2 and
+         'if (document.fullscreenElement) {' in videoJs2 and
+         'tabindex="-1"' in viewerTpl5 and
+         'this.el.focus()' in videoJs2)
+
+# ===== 12.10: the block «Конвертация видео» and the viewer line =====
+
+ck.section('12.10: the video conversion block')
+statusJs2 = open(os.path.join(JS, 'ModStatus.js'), encoding='utf-8').read()
+statusTpl2 = open(os.path.join(TPL, 'mod_status.html'),
+                  encoding='utf-8').read()
+convTpl = open(os.path.join(TPL, 'w_status_videoconvert.html'),
+               encoding='utf-8').read()
+curTpl = open(os.path.join(TPL, 'w_status_convert_current.html'),
+              encoding='utf-8').read()
+rowTpl = open(os.path.join(TPL, 'w_status_convert_row.html'),
+              encoding='utf-8').read()
+commonJs3 = open(os.path.join(JS, 'common.js'), encoding='utf-8').read()
+ck.check('12.10: the status page has the block of the conversion (2.7)',
+         'id="status_videoconvert_block"' in statusTpl2 and
+         'id="status_videoconvert"' in statusTpl2 and
+         'Конвертация видео' in statusTpl2 and
+         "this.renderVideoConvert(state['videoConvert'] || null)" in
+         statusJs2 and
+         'renderVideoConvert(convert) {' in statusJs2)
+ck.check('12.10: the block shows the bars, the file and the log (2.7)',
+         'START BLOCK: stop_btn' in convTpl and
+         'START BLOCK: start_btn' in convTpl and
+         'status_videoconvert_stop' in convTpl and
+         'status_videoconvert_start' in convTpl and
+         'convert_bar_fill' in convTpl and
+         'START BLOCK: current' in convTpl and
+         'START BLOCK: log' in convTpl and
+         'convert_current' in curTpl and
+         'percent_bar' in curTpl and
+         'convert_row' in rowTpl and
+         'kind_class' in rowTpl)
+ck.check('12.10: the ✕ and ▶ buttons call the API (2.10)',
+         "case 'videoConvertStart':" in statusJs2 and
+         "case 'videoConvertStop':" in statusJs2 and
+         "onVideoConvertStart() {" in statusJs2 and
+         "onVideoConvertStop() {" in statusJs2 and
+         "this.runOperation('/api/status/videoconvert'," in statusJs2 and
+         "{'action': 'start'}" in statusJs2 and
+         "{'action': 'stop'}" in statusJs2)
+ck.check('12.10: the block tells the state, the sizes and the speed',
+         'convertStateText(convert) {' in statusJs2 and
+         'convertTotalsText(convert) {' in statusJs2 and
+         'convertCurrentHtml(current) {' in statusJs2 and
+         'convertLogHtml(row) {' in statusJs2 and
+         "sprintf('скорость %.2f\u00d7', current['speed'])" in statusJs2 and
+         "formatSize(totals['bytesBefore'] || 0)" in statusJs2 and
+         'function fmtTime(timestamp) {' in commonJs3)
+ck.check('12.10: the block is hidden where the feature is off (2.11)',
+         "if (!convert || !convert['enabled'] || !convert['serverRole']) {" in
+         statusJs2 and
+         "box.style.display = 'none'" in statusJs2 and
+         'Конвертация видео идёт только на сервере' in statusJs2 and
+         'Конвертация видео недоступна: нет ffmpeg' in statusJs2)
+ck.check('12.10: the video viewer asks the state once and writes the line '
+         '(2.9)',
+         'id="video_viewer_error_convert"' in viewerTpl5 and
+         "this.errorConvert = $$('video_viewer_error_convert')" in videoJs2
+         and
+         'loadConvertState(item) {' in videoJs2 and
+         "/api/videoconvert/state?hash=" in videoJs2 and
+         'this.loadConvertState(this.items[this.index])' in videoJs2 and
+         'this.errorConvert.textContent = text' in videoJs2 and
+         'setInterval' not in videoJs2)
 
 ck.finish('client checks')

@@ -109,13 +109,7 @@ class AlbumsSummary():
             except OSError:
                 continue
             meta = s.albums.blobs.meta(hash, kind='video')
-            rows.append({'hash': hash, 'blob': blobName, 'kind': 'video',
-                         'name': meta.get('origName') or blobName,
-                         'size': size,
-                         'duration': meta.get('duration'),
-                         'added': meta.get('added'),
-                         'poster': s.albums.posterUrl(hash),
-                         'folders': [], 'folderCount': 0})
+            rows.append(s.videoRow(hash, blobName, meta, size))
         rows.sort(key=lambda row: row['size'], reverse=True)
         rows = rows[:limit]
         if rows:
@@ -138,6 +132,50 @@ class AlbumsSummary():
                 row['foldersMore'] = max(len(folders) - 3, 0)
         s.albums._snapshotStore('videosTop', rows, None, limit)
         return rows
+
+    def videoRow(s, hash, blobName, meta, size):
+        """One row of the heaviest video files list (13.2).
+
+        The row carries everything the video viewer of that page needs
+        (12.8): the direct address of the file (/photos/<hash>.<ext>),
+        the codec, the container, the size of the frame and the date of
+        the recording, so a video opened from «Статус» is shown and
+        copied exactly like one opened from an album.
+
+        Args:
+            hash (str): the sha256 hash of the blob.
+            blobName (str): the file name of the blob (<hash>.<ext>).
+            meta (dict): the metadata of the blob.
+            size (int): the size of the file in bytes.
+        Returns:
+            dict: the JSON row of the video.
+        """
+        ext = os.path.splitext(blobName)[1].lstrip('.')
+        info = meta.get('video')
+        if not isinstance(info, dict):
+            info = {}
+        return {'hash': hash, 'blob': blobName, 'kind': 'video',
+                'name': meta.get('origName') or blobName,
+                'origName': meta.get('origName') or blobName,
+                'url': '/api/media/%s' % hash,
+                # 11.13: the direct address of the file (its blob name)
+                'blobUrl': '/photos/%s' % blobName,
+                'size': size,
+                'duration': meta.get('duration'),
+                'added': meta.get('added'),
+                'poster': s.albums.posterUrl(hash),
+                'description': meta.get('description', ''),
+                'tags': meta.get('tags', []),
+                'width': meta.get('width'),
+                'height': meta.get('height'),
+                'codec': meta.get('codec'),
+                # 12.8: the caption of the viewer names the container
+                'container': s.blobs.videoContainer(meta, ext),
+                'hasMeta': bool(info),
+                'dateRecorded': info.get('dateRecorded'),
+                'cameraMake': info.get('cameraMake'),
+                'cameraModel': info.get('cameraModel'),
+                'folders': [], 'folderCount': 0}
 
     def heavyFolders(s, limit=10, access=None):
         """The albums with the largest total video size (D4).

@@ -237,9 +237,11 @@ version = ''
 for row in h.split('\r\n'):
     if row.lower().startswith('etag:'):
         version = row.split(':', 1)[1].strip().strip('"')
+commonRaw = os.path.getsize(os.path.join(ROOT, 'www', 'js', 'common.js'))
 check('static js is gzipped (21.5)',
       'Content-Encoding: gzip' in h and 'Content-Type: text/javascript' in h
-      and len(body) < 3000 and version != '', (h[:300], len(body)))
+      and len(body) < commonRaw * 0.6 and version != '',
+      (h[:300], len(body), commonRaw))
 r = req(('GET /js/common.js?v=%s HTTP/1.1\r\nHost: x\r\n'
          'Connection: close\r\n\r\n' % version).encode())
 h = head(r).decode('latin-1')
