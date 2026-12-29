@@ -802,6 +802,9 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   (обычного и потокового), Range/ETag/gzip/keep-alive, CSRF, ответы
   Response/FileResponse, коды ошибок по errCode. Ничего не знает о
   фотоальбоме: только HTTP.
+  Expect: 100-continue (19.12): на заголовок ожидания тела сервер сразу
+  отвечает "HTTP/1.1 100 Continue" и потом читает тело (иначе клиент и
+  reverse-proxy ждут друг друга до таймаута).
   Флаг Secure у cookie (21.3.2): HttpServer.secureCookies (None — «auto»)
   — ставится, когда соединение TLS или (19.10) когда запрос пришёл через
   reverse-proxy с TLS и несёт X-Forwarded-Proto: https; True/False —

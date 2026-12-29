@@ -1606,6 +1606,25 @@ class HttpServer():
                     s.close()
                     return
 
+                # 19.12: RFC 7231 5.1.1: a client may ask "Expect:
+                # 100-continue" and wait for the answer before sending
+                # the body (curl sends it for bodies over 1 KB, Apache
+                # forwards the header to the backend). Without the
+                # answer the client, the proxy and the server wait for
+                # each other until the read timeout.
+                try:
+                    expectHeader = str(s.header('Expect') or '').lower()
+                except HttpConnectionHeaderError:
+                    expectHeader = ''
+                if '100-continue' in expectHeader and contentLen > 0:
+                    if s._conn:
+                        try:
+                            s._conn.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+                        except OSError as e:
+                            s.log.err("can't answer 100 Continue: %s" % e)
+                            s.close()
+                            return
+
                 s._contentLength = contentLen
                 s._bodyRemaining = contentLen
                 if s._chunked:

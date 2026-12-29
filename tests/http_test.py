@@ -454,6 +454,43 @@ check('streamed body keeps only the head in memory',
       (head(r)[:80], body[:120]))
 check('streamed body is read fast', elapsed < 5, elapsed)
 
+# 19.12: "Expect: 100-continue" (curl sends it for big bodies, Apache
+# forwards it to the backend): the server answers 100 Continue at once
+# and then takes the body, instead of waiting for it forever
+sx = socket.create_connection(('127.0.0.1', PORT), timeout=10)
+sx.sendall(b'POST /api/post HTTP/1.1\r\nHost: x\r\n'
+           b'X-Requested-With: XMLHttpRequest\r\n'
+           b'Expect: 100-continue\r\n'
+           b'Content-Length: 11\r\nConnection: close\r\n\r\n')
+sx.settimeout(5)
+firstParts = b''
+try:
+    while b'\r\n\r\n' not in firstParts:
+        chunk = sx.recv(4096)
+        if not chunk:
+            break
+        firstParts += chunk
+except Exception:
+    pass
+gotContinue = firstParts.startswith(b'HTTP/1.1 100 Continue')
+sx.sendall(b'hello world')
+rest = b''
+try:
+    while True:
+        chunk = sx.recv(65536)
+        if not chunk:
+            break
+        rest += chunk
+except Exception:
+    pass
+sx.close()
+afterHead = rest.split(b'\r\n\r\n', 1)
+afterBody = json.loads(afterHead[1].decode()) if len(afterHead) > 1 else {}
+check('a request with Expect: 100-continue gets 100 Continue at once',
+      gotContinue and afterHead and
+      afterHead[0].startswith(b'HTTP/1.1 200') and
+      afterBody.get('len') == 11, (firstParts[:60], rest[:120]))
+
 print('FAILS:', fails)
 import sys as _s; _s.stdout.flush()
 os._exit(1 if fails else 0)
