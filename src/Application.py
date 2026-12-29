@@ -77,6 +77,10 @@ class Application():
         # by a timer (see ExternalChanges)
         s.externalChanges = ExternalChanges(s)
         s.externalChanges.key()
+        # 12.11: the Open Graph pages for the link previews of the
+        # messengers (Telegram, Viber, WhatsApp)
+        from PreviewPage import PreviewPage
+        s.preview = PreviewPage(s)
         # 8.7: blobs without exif/video metadata are filled in
         # the background at start (the task is not started when there is
         # nothing to read)

@@ -1177,6 +1177,18 @@ class Albums():
                         'done', text="Прочитано: %d, ошибок: %d" % (
                             s.metaStats.get('read', 0),
                             s.metaStats.get('errors', 0)))
+            # 29.12: an old-format video that was converted here may come
+            # again (a folder copied in by the client of a
+            # synchronization, a file dropped into albums/): its hash is
+            # known (convertedFrom), so the links move onto the converted
+            # blob and no second copy of the same video appears
+            try:
+                deduped = s.videoConvert().dedup(progress=progress)
+                if deduped:
+                    s.log.info("actualize: %d known video originals mapped "
+                               "onto their converted blobs" % deduped)
+            except Exception as e:
+                s.log.err("can't dedup the converted videos: %s" % e)
             # 17.13: the sizes of the blobs are read one file at a time
             # (thousands of files on a network disk - the last phase of
             # the actualization used to hang at 99% with no words about

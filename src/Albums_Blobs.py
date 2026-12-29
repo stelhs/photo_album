@@ -771,6 +771,35 @@ class AlbumsBlobs():
         # 27.x: left for the old callers, the rules live in Album.Tags
         return Album.Tags(tags).toList()
 
+    def convertedSuccessor(s, hash, kind=None):
+        """The converted blob an old video file already has (29.12).
+
+        A video converted by «Конвертация видео» keeps the hash of its
+        source in its metadata (convertedFrom). When the same old file
+        comes again (a folder copied in by the client of a
+        synchronization, an upload from the browser, a link by a hash),
+        the converted blob is used instead of storing a second copy of
+        the same video.
+
+        Args:
+            hash (str): the sha256 hash of the uploaded/imported file.
+            kind (str): the kind of the media ("video"); None means any.
+        Returns:
+            str or None: the blob name of the converted file, None when
+                the hash is not a known converted original.
+        """
+        if kind not in (None, 'video'):
+            return None
+        try:
+            convert = s.albums.videoConvert()
+        except Exception:
+            return None
+        try:
+            return convert.convertedFor(hash)
+        except Exception as e:
+            s.log.err("can't check the converted originals: %s" % e)
+            return None
+
     @staticmethod
     def videoContainer(meta, ext=''):
         """The container of a video blob (12.8).
@@ -1329,6 +1358,11 @@ class AlbumsBlobs():
         else:
             mime = sniffed
         hash = hashlib.sha256(body).hexdigest()
+        converted = s.convertedSuccessor(hash, kind)
+        if converted:
+            # 29.12: this very video is in the storage already converted
+            newHash = converted.split('.')[0]
+            return newHash, converted, s.meta(newHash, kind='video')
         blobName = "%s.%s" % (hash, ext)
         with s.lock:
             meta = s._storeBody(hash, blobName, body, origName=origName,
@@ -1430,6 +1464,16 @@ class AlbumsBlobs():
                 kind = AlbumsBlobs.kindForMime(sniffed) or kind
             hash = digest.hexdigest()
             blobName = "%s.%s" % (hash, ext)
+            converted = s.convertedSuccessor(hash, kind)
+            if converted:
+                # 29.12: the same video is already converted here: the
+                # folder gets a link to that blob, the old file is not
+                # stored (the temporary file is removed in finally)
+                newHash = converted.split('.')[0]
+                return {'hash': newHash, 'blobName': converted,
+                        'kind': 'video', 'meta': s.meta(newHash,
+                                                        kind='video'),
+                        'duplicate': True, 'size': size}
             with s.lock:
                 duplicate = s.exists(hash, kind)
                 if not duplicate:
@@ -1525,6 +1569,16 @@ class AlbumsBlobs():
         if kind is None:
             kind = AlbumsBlobs.kindForExt(ext) or 'photo'
         hash = hashlib.sha256(body).hexdigest()
+        converted = s.convertedSuccessor(hash, kind)
+        if converted:
+            # 29.12: the old file is the one already converted here
+            try:
+                os.remove(srcPath)
+            except OSError as e:
+                AlbumsBlobs.warnCbCall(
+                    warnCb, "не удалось удалить исходный файл %s: %s" % (
+                        srcPath, e), srcPath)
+            return converted.split('.')[0], converted
         blobName = "%s.%s" % (hash, ext)
         with s.lock:
             try:

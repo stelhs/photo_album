@@ -2089,14 +2089,15 @@ def aviBytes(tag=b'MJPG'):
                        640, 480)
     strh = bytearray(40)
     strh[0:4] = b'vids'
-    strh[4:8] = b'MJPG'
+    # the tag names the codec: the tests make files of their own content
+    strh[4:8] = tag
     struct.pack_into('<I', strh, 20, 1)
     struct.pack_into('<I', strh, 24, 25)
     struct.pack_into('<I', strh, 32, 40)
     strf = bytearray(20)
     struct.pack_into('<i', strf, 4, 640)
     struct.pack_into('<i', strf, 8, 480)
-    strf[16:20] = b'MJPG'
+    strf[16:20] = tag
     strhA = bytearray(40)
     strhA[0:4] = b'auds'
     strhA[4:8] = b'PCM '
@@ -2308,6 +2309,126 @@ st, out = admin.json('GET', '/api/status')
 ck.check('12.10: the status block is back with the real tools',
          st == 200 and 'videoConvert' in out and
          isinstance(out.get('videoConvert', {}).get('log'), list))
+
+# ===== 12.11: the Open Graph pages for the messengers =====
+
+ck.section('12.11: link previews for Telegram, Viber and the others')
+st, out = admin.json('POST', '/api/folder', {'name': 'Превью'})
+prevPath = out.get('path')
+st, out = upload(admin, prevPath, 'preview-photo.png', PNG, 'image/png')
+photoHash2 = out.get('hash')
+st, out = upload(admin, prevPath, 'preview-clip.mp4', CLIP, 'video/mp4')
+videoHash2 = out.get('hash')
+
+
+def botReq(path, agent, accept=''):
+    headers = {'User-Agent': agent}
+    if accept:
+        headers['Accept'] = accept
+    return anonAddr.req('GET', path, headers=headers, csrf=False)
+
+
+st, hdrs, data = botReq('/photos/%s.png' % photoHash2, 'TelegramBot (like TwitterBot)')
+page = data.decode('utf-8', 'replace')
+ck.check('12.11: a photo link gives Telegram a page with the Open Graph '
+         'tags (12.11)',
+         st == 200 and (hdrs.get('content-type') or '').startswith('text/html')
+         and 'property="og:image"' in page and
+         ('/photos/%s.png?raw=1' % photoHash2) in page and
+         'property="og:title"' in page and
+         'property="og:type" content="website"' in page and
+         'name="twitter:card"' in page and
+         '?raw=1' in page and 'property="og:image:width"' in page, page[:300])
+st, hdrs, data = botReq('/photos/%s.png' % photoHash2, 'TelegramBot',
+                        'image/avif,image/webp,*/*')
+ck.check('12.11: the image of the preview and an <img> get the file itself',
+         st == 200 and (hdrs.get('content-type') or '').startswith('image/png')
+         and data == PNG, (st, hdrs.get('content-type'), len(data)))
+st, hdrs, data = botReq('/photos/%s.png?raw=1' % photoHash2, 'TelegramBot')
+ck.check('12.11: ?raw=1 always gives the file (the og:image of the page)',
+         st == 200 and data == PNG, (st, len(data)))
+st, hdrs, data = botReq('/photos/%s.mp4' % videoHash2, 'Viber')
+vpage = data.decode('utf-8', 'replace')
+ck.check('12.11: a video link gives a playable video preview (og:video)',
+         st == 200 and 'property="og:video"' in vpage and
+         ('/photos/%s.mp4?raw=1' % videoHash2) in vpage and
+         'property="og:video:type" content="video/mp4"' in vpage and
+         'property="og:video:width"' in vpage and
+         'property="og:image" content="http://127.0.0.1:%d/posters/%s.jpg"' % (
+             PORT, videoHash2) in vpage and
+         'property="og:type" content="video.other"' in vpage, vpage[:400])
+st, hdrs, data = botReq('/posters/%s.jpg' % videoHash2, 'TelegramBot')
+ck.check('12.11: the poster of a video is open without a session (og:image)',
+         st == 200 and (hdrs.get('content-type') or '') == 'image/jpeg' and
+         len(data) > 100, (st, hdrs.get('content-type'), len(data)))
+st, hdrs, data = botReq('/photos/%s.mp4?raw=1' % videoHash2, 'TelegramBot')
+ck.check('12.11: the video of the preview gets the mp4 itself',
+         st == 200 and (hdrs.get('content-type') or '').startswith('video/mp4'),
+         (st, hdrs.get('content-type')))
+st, hdrs, data = botReq('/photos/%s.png' % ('0' * 64), 'TelegramBot')
+ck.check('12.11: a photo the storage has not is 404 to a crawler too',
+         st == 404, (st, data[:120]))
+# the public share link: the crawler gets the page, a browser the SPA
+st, out = admin.json('POST', '/api/folder/share', {'path': prevPath,
+                                                   'enable': True})
+prevToken = out.get('shareToken') or ''
+st, hdrs, data = botReq('/s/%s' % prevToken, 'Viber')
+shpage = data.decode('utf-8', 'replace')
+ck.check('12.11: a share link gives the messenger the folder preview',
+         st == 200 and (hdrs.get('content-type') or '').startswith('text/html')
+         and 'property="og:title" content="Превью"' in shpage and
+         'property="og:image"' in shpage and
+         '/api/share/%s/photo/' % prevToken in shpage and
+         'Превью' in shpage, shpage[:400])
+st, hdrs, data = botReq('/s/%s' % prevToken,
+                        'Mozilla/5.0 (X11; Linux x86_64)')
+ck.check('12.11: a browser still gets the share page of the site',
+         st == 200 and b'Share.js' in data and
+         b'og:title' not in data, (st, len(data)))
+st, hdrs, data = botReq('/s/%s' % ('0' * 32), 'TelegramBot')
+ck.check('12.11: a wrong share token is not previewed',
+         st == 200 and b'Share.js' in data, (st, len(data)))
+st, hdrs, data = botReq('/s/%s' % prevToken, 'TelegramBot')
+coverUrl = ''
+for part in data.decode('utf-8', 'replace').split('"'):
+    if '/api/share/%s/' % prevToken in part:
+        coverUrl = part
+        break
+coverPath = ''
+if '://' in coverUrl:
+    coverPath = '/' + coverUrl.split('://', 1)[1].split('/', 1)[1]
+st2, hdrs2, data2 = botReq(coverPath, 'TelegramBot') if coverPath else (0, {}, b'')
+ck.check('12.11: the cover of the shared folder is open without a session',
+         bool(coverUrl) and st2 == 200 and
+         (hdrs2.get('content-type') or '').startswith('image/') and
+         len(data2) > 50, (coverUrl, st2, hdrs2.get('content-type'),
+                           len(data2)))
+
+# ===== 29.12: the old video that was converted does not come back =====
+
+ck.section('29.12: a converted video is not stored twice')
+ck.check('29.12: the converted blob keeps the hash of its source',
+         (pa.albums.blobs.meta(convNew, kind='video') or {}).get(
+             'convertedFrom') == aviHash,
+         pa.albums.blobs.meta(convNew, kind='video'))
+st, out = upload(admin, convPath, 'old-again.avi', aviBytes(),
+                 'video/x-msvideo')
+ck.check('29.12: the same old AVI uploaded again becomes a link to the '
+         'converted MP4',
+         st == 200 and out.get('hash') == convNew and
+         (out.get('photo') or {}).get('container') == 'mp4' and
+         (out.get('photo') or {}).get('hash') == convNew, out)
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(convPath))
+vrows2 = (out.get('folder') or {}).get('videos') or []
+ck.check('29.12: the folder has no second copy of the same video',
+         len([r for r in vrows2 if r.get('hash') == convNew]) >= 1 and
+         all(r.get('hash') != aviHash for r in vrows2) and
+         not pa.albums.blobs.exists(aviHash, 'video'), vrows2)
+st, out = admin.json('POST', '/api/folder/photo/link',
+                     {'path': convPath, 'name': 'by-hash.avi',
+                      'hash': aviHash})
+ck.check('29.12: a link by the hash of the old file points at the MP4',
+         st == 200 and out.get('hash') == convNew, (st, out))
 
 # ===== final =====
 

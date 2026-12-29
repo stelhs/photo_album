@@ -3413,12 +3413,125 @@ ck.check('12.10: the next run converts what the cancelled one left (10.4)',
          not convert.pending(),
          (slowBlob, albums.albumByPath(convPath).links.get('slow.avi'),
           [(r['name'], r['mode']) for r in convert.pending()]))
+# ----- 29.12: the old video that was converted does not come back -----
+ck.section('29.12: a converted video is not stored twice')
+ck.check('29.12: the converted blob keeps the hash of its source (29.12)',
+         blobs.meta(convertedHash, kind='video').get('convertedFrom') ==
+         aviHash and
+         convert.convertedFor(aviHash) == convertedBlob and
+         convert.convertedFor(convertedHash) is None,
+         (blobs.meta(convertedHash, kind='video').get('convertedFrom'),
+          convert.convertedFor(aviHash), convertedBlob))
+# (a) a folder copied in by the client: the old blob and its symlink
+dupFolder = albums.createAlbum(convPath, 'Копия', createdBy=1)
+dupPath = dupFolder.path()
+write_bytes(blobs.blobPath('%s.avi' % aviHash, kind='video'), aviBytes)
+dupLink = os.path.join(STORAGE, 'albums', dupPath, 'old-copy.avi')
+if os.path.lexists(dupLink):
+    os.remove(dupLink)
+os.symlink('../../../blob_video/%s.avi' % aviHash, dupLink)
+dupWarnings = albums.actualize()
+dupAlbum = albums.albumByPath(dupPath)
+ck.check('29.12: the old AVI brought by a sync becomes a link to the MP4',
+         dupAlbum.links.get('old-copy.avi') == convertedBlob and
+         not os.path.isfile(blobs.blobPath('%s.avi' % aviHash,
+                                           kind='video')) and
+         os.path.isfile(os.path.join(convert.originalsDir(),
+                                     '%s.avi' % aviHash)) and
+         aviHash not in blobs.physicalVideo and
+         not [w for w in dupWarnings
+              if 'видео' in str(w).lower()],
+         (dupAlbum.links, [str(w) for w in dupWarnings]))
+ck.check('29.12: the storage has one blob of that video and no warning',
+         albums.checkIntegrity().get('problemsCount') == 0 and
+         len([h for h in blobs.physicalVideo
+              if h in (aviHash, convertedHash)]) == 1,
+         list(blobs.physicalVideo.keys())[:5])
+# (b) the same old file uploaded again through the upload path
+stored = blobs.importBytes('again.avi', aviBytes, 'video/x-msvideo')
+ck.check('29.12: importBytes of the converted original gives the MP4',
+         stored[0] == convertedHash and stored[1] == convertedBlob,
+         (stored[0], stored[1]))
+photoAlbum = albums.createAlbum('', 'Превью', createdBy=1)
+photoRow = albums.uploadPhoto(photoAlbum.path(), 'preview.jpg',
+                              EXIF_JPG, 'image/jpeg', createdBy=1)
+albumPhotoHash = photoRow.get('hash')
+photoAlbum.delete()
+dupAlbum.delete()
 blobs.ffmpeg = realFfmpeg
 albums.albumByPath(convPath).delete()
 convWarningsEnd = albums.actualize()
 ck.check('12.10: the conversion checks closed the storage cleanly',
          len(convWarningsEnd) == 0 and
          albums.checkIntegrity().get('problemsCount') == 0)
+
+# ===== 12.11: the preview pages for the messengers =====
+
+ck.section('12.11: Open Graph pages for the messengers')
+
+
+class FakeConn():
+    """A connection of the tests: only the headers of the request."""
+
+    def __init__(s, headers):
+        s._headers = {str(k).lower(): str(v) for k, v in headers.items()}
+
+    def headerOr(s, name, default=''):
+        return s._headers.get(str(name).lower(), default)
+
+
+preview = pa.preview
+tgConn = FakeConn({'User-Agent': 'TelegramBot (like TwitterBot)',
+                   'Host': 'sr90.org:4080', 'Accept': '*/*'})
+viberConn = FakeConn({'User-Agent': 'Viber/17.2.0', 'Host': 'sr90.org:4080',
+                      'Accept': 'text/html, */*; q=0.01'})
+tabConn = FakeConn({'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)',
+                    'Accept': 'text/html,application/xhtml+xml',
+                    'Host': 'sr90.org:4080'})
+imgConn = FakeConn({'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)',
+                    'Accept': 'image/avif,image/webp,*/*;q=0.8',
+                    'Host': 'sr90.org:4080'})
+plainConn = FakeConn({'Host': 'sr90.org:4080'})
+rawConn = FakeConn({'User-Agent': 'TelegramBot (like TwitterBot)',
+                    'Host': 'sr90.org:4080'})
+ck.check('12.11: the crawlers and a browser tab get the page, <img> the file',
+         preview.isCrawler(tgConn) is True and
+         preview.isCrawler(viberConn) is True and
+         preview.isCrawler(tabConn) is False and
+         preview.wantsPage(tgConn) is True and
+         preview.wantsPage(tabConn) is True and
+         preview.wantsPage(imgConn) is False and
+         preview.wantsPage(plainConn) is False and
+         preview.wantsPage(rawConn, {'raw': '1'}) is False and
+         preview.wantsPage(rawConn, {'download': '1'}) is False and
+         preview.origin(tgConn) == 'http://sr90.org:4080',
+         (preview.isCrawler(tgConn), preview.wantsPage(imgConn)))
+# the storage of this test has the clip.mp4 uploaded at the start
+videoHash = clipHash
+pageVideo = preview.blobPage(videoHash, blobs.blobNameByHash(
+    videoHash, kind='video'), tgConn).data().decode('utf-8')
+ck.check('12.11: a video page carries og:video, its poster and the sizes',
+         'property="og:video" content="http://sr90.org:4080/photos/%s.mp4'
+         '?raw=1"' % videoHash in pageVideo and
+         'property="og:video:type" content="video/mp4"' in pageVideo and
+         'property="og:image" content="http://sr90.org:4080/posters/%s.jpg"'
+         % videoHash in pageVideo and
+         'property="og:type" content="video.other"' in pageVideo and
+         '<video controls' in pageVideo, pageVideo[:400])
+photoHash = albumPhotoHash
+pagePhoto = preview.blobPage(photoHash, '%s.jpg' % photoHash,
+                             tgConn).data().decode('utf-8')
+ck.check('12.11: a photo page carries og:image with ?raw=1 and its size',
+         'property="og:image" content="http://sr90.org:4080/photos/%s.jpg'
+         '?raw=1"' % photoHash in pagePhoto and
+         'property="og:image:width" content="64"' in pagePhoto and
+         'name="twitter:card" content="summary_large_image"' in pagePhoto and
+         '<img src="http://sr90.org:4080/photos/%s.jpg?raw=1"' %
+         photoHash in pagePhoto, pagePhoto[:400])
+ck.check('12.11: the text of the page is escaped',
+         preview.escape('<b>"x" & \'y\'</b>') ==
+         '&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;' and
+         'property="og:site_name"' in pagePhoto)
 
 # ===== 12.10 (29.12): the long-poll of the task state and the progress
 # updates of a task do not deadlock =====

@@ -533,6 +533,12 @@ export class ModStatus extends ModuleBase {
             'percent': percent, 'started': convert['started'],
             'finished': convert['finished']}
         const signature = JSON.stringify(headData)
+        // 29.12: the bar is only for a run that goes on (or was stopped
+        // in the middle); a finished run leaves its report and no bar.
+        // The button says "Продолжить" only after a stop, otherwise
+        // "Запустить конвертацию"
+        const stopped = !running && convert['state'] == 'stopped' &&
+            percent > 0 && percent < 100
         if (head.dataset.signature !== signature) {
             head.dataset.signature = signature
             const tpl = this.ui.tplOpen('w_status_videoconvert.html')
@@ -540,9 +546,12 @@ export class ModStatus extends ModuleBase {
                 'state_text': escapeHtml(this.convertStateText(convert)),
                 'totals_text': escapeHtml(this.convertTotalsText(convert)),
                 'percent': percent,
-                'percent_bar': convert['state'] == 'done' && !running ?
-                    100 : percent,
+                'percent_bar': percent,
+                'start_text': stopped ? 'Продолжить' :
+                    'Запустить конвертацию',
                 'started_text': escapeHtml(this.convertTimesText(convert))})
+            if (running || stopped)
+                tpl.assign('bar')
             if (running)
                 tpl.assign('stop_btn')
             else

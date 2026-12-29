@@ -6,8 +6,9 @@
      (#status_videoconvert_log): its lines are appended one by one, so
      the scroll and the text selection survive the polling (29.12).
      Marks: state_text, totals_text, percent, percent_bar, started_text,
-            current_html.
+            start_text, current_html.
      Blocks:
+       bar      - the common progress bar (only while the run goes on)
        stop_btn - the red cross: stop the task (the task is running)
        start_btn - the green play: start or carry on the task
        current  - the file the conversion works on now
@@ -18,9 +19,14 @@
         <span class="convert_state">{state_text}</span>
         <span class="convert_totals">{totals_text}</span>
     </div>
-    <div class="convert_bar">
-        <div class="convert_bar_fill" style="width: {percent_bar}%"></div>
-    </div>
+    <!-- 29.12: the bar is shown only while something is going on (the
+         run is going or was stopped in the middle): a finished run
+         shows its report and no green bar at 100% -->
+    <!-- START BLOCK: bar -->
+        <div class="convert_bar">
+            <div class="convert_bar_fill" style="width: {percent_bar}%"></div>
+        </div>
+    <!-- END BLOCK: bar -->
     <div class="convert_times">{started_text}</div>
     <!-- START BLOCK: current -->
         {current_html}
@@ -37,7 +43,7 @@
             <a class="btn btn_small convert_start"
                id="status_videoconvert_start"
                title="Запустить или продолжить конвертацию"
-               onclick="ui.pushUiEvent('videoConvertStart')">&#9654; Продолжить
+               onclick="ui.pushUiEvent('videoConvertStart')">&#9654; {start_text}
             </a>
         <!-- END BLOCK: start_btn -->
     </div>

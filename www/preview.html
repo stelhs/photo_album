@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ru">
+    <!-- 12.11: the page a messenger (Telegram, Viber, WhatsApp) reads for
+         a link preview: the Open Graph meta tags are built by
+         PreviewPage (src/PreviewPage.py). A browser never gets this file
+         for /photos/... - it gets the file itself; the page is what the
+         crawler of a messenger sees. Marks: title, description, meta,
+         body. -->
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>{title}</title>
+{meta}
+        <style>
+            body {
+                margin: 0;
+                background: #101a24;
+                color: #e8eef4;
+                font-family: system-ui, -apple-system, "Segoe UI", Roboto,
+                             sans-serif;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                min-height: 100vh;
+            }
+            .preview {
+                padding: 16px;
+                text-align: center;
+                max-width: 100%;
+            }
+            .preview img,
+            .preview video {
+                max-width: 100%;
+                max-height: 80vh;
+                border-radius: 10px;
+                box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+            }
+            .preview_title {
+                margin-top: 12px;
+                font-size: 16px;
+                font-weight: 600;
+            }
+            .preview_text {
+                margin-top: 6px;
+                font-size: 14px;
+                opacity: 0.85;
+            }
+            .preview_link {
+                display: inline-block;
+                margin-top: 14px;
+                color: #8fc4f5;
+                font-size: 14px;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="preview">
+{body}
+        </div>
+    </body>
+</html>

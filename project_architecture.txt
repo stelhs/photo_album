@@ -636,6 +636,14 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   ссылки через albums._replaceSymlink, метаданные — blobs.saveMeta,
   карты — albums.saveLinkMap/saveTree; журнал и оригиналы —
   .cache/videoconvert.json и .cache/video-originals/.
+  Уже сконвертированное не приходит второй раз (12.10.11, 29.12):
+  convertedIndex()/convertedFor(hash) — карта «хеш старого файла -> его
+  сконвертированный блоб» по полю convertedFrom в метаданных видео;
+  dedup() (зовёт Albums.actualize) переводит ссылки старого файла на
+  сконвертированный блоб (relinkTo) и убирает старый файл в
+  .cache/video-originals/; Blobs.convertedSuccessor(hash, kind) —
+  проверка перед сохранением в importBytes/importStream/importFile и в
+  Album.linkBlob.
   Порядок подмены (10.1): ffmpeg -> .cache/convert/<hash>-<pid>.mp4.part
   (вне blob_video/) -> verify (mp4 + h264 + длительность ±1 с + размер >=
   1% исходного) -> install (fsync + os.replace в blob_video/<новый>.mp4,
@@ -647,6 +655,26 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   короткие шаги), оригинал не теряется до успешной проверки, обрыв на
   любом шаге оставляет хранилище согласованным, повторный запуск
   продолжает с места обрыва (resumeSwap по newHash в журнале).
+
+4.2.2. PreviewPage (src/PreviewPage.py, в консоли pa.preview) — страницы
+  Open Graph для разворота ссылок в мессенджерах (12.11).
+  isCrawler(conn) — робот ли это (TelegramBot, Viber, WhatsApp, Twitterbot,
+  facebookexternalhit, Slackbot, Discordbot, ... — по User-Agent);
+  wantsPage(conn, args) — отдавать ли страницу вместо файла по адресу
+  /photos/<hash>.<ext> (?raw=1 и ?download=1 — всегда файл; Accept,
+  начинающийся с image/, video/, audio/, application/ — файл; робот или
+  Accept: text/html — страница); origin(conn) — абсолютный адрес сайта по
+  заголовку Host; blobPage(hash, blobName, conn) — страница превью блоба
+  (фото: og:image = сам файл ?raw=1 + ширины/высоты; видео: og:video = mp4
+  ?raw=1, og:video:type, og:image = /posters/<hash>.jpg, og:video:duration);
+  sharePage(token, album, relPath, conn) — страница превью публичной папки
+  (название, описание, «N фото, M видео», обложка /api/share/<token>/...);
+  metaTags/metaLine/render — мета-теги и заполнение шаблона
+  www/preview.html. Кто зовёт: UiHttpHandlers.photoAddress (робот или
+  вкладка браузера по /photos/...) и UiShareHandlers.sharePage (робот по
+  /s/...; браузер получает share.html SPA); изображения og:image открывает
+  UiHttpHandlers.posterAddress (GET /posters/<hash>.jpg, без сессии).
+  Сессии сервис не требует: секрет адреса — хэш блоба или токен ссылки.
 
 4.3. Audit (src/Audit.py) — audit.log: log(user, action, target, details),
   чтение с фильтрами и страницами для администратора.
@@ -1639,6 +1667,15 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     доступ для None) — доменные методы зовут его, чтобы не проверять
     None в каждом вызове.
 
+11.15.0. Превью ссылок в мессенджерах (12.11)
+    pa.preview                          # PreviewPage:preview
+    pa.preview.isCrawler(conn)          # робот ли это (нужен объект conn)
+    pa.preview.blobPage(hash, '<hash>.jpg', conn)   # Response с HTML
+    pa.preview.sharePage(token, album, '', conn)
+    pa.preview.metaTags({'title': 'x', 'image': 'http://...'})  # текстом
+    # руками: откройте /photos/<hash>.jpg в браузере (вкладка получает
+    # страницу с og-тегами) или curl -A TelegramBot .../photos/<hash>.jpg
+
 11.15.1. Конвертация видео (12.10, todo6)
     conv = pa.albums.videoConvert()     # AlbumsVideoConvert:videoConvert
     conv.settings()                     # настройки videoConvert* из конфига
@@ -1658,6 +1695,10 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     conv.conversionState(hash)          # что показать в просмотрщике
     conv.journalLoad()                  # журнал последнего прогона
     conv.cleanupTmp(), conv.cleanupOriginals()
+    conv.convertedFor(hash)             # блоб, в который уже сконвертирован
+                                        #   этот старый файл (или None)
+    conv.dedup()                        # перевести ссылки известных старых
+                                        #   файлов на сконвертированные
     # то же через задачу Status (как кнопка «Продолжить» в «Статусе»):
     pa.status.startVideoConvert()       # фоновая задача «Конвертация видео»
     pa.status.wait(60)                  # подождать её (консоль/скрипт)

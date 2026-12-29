@@ -42,7 +42,8 @@ class UiHttpHandlers():
     """
     MAINTENANCE_OPEN = ('/api/setup', '/api/user', '/api/login',
                         '/api/logout', '/api/task', '/api/task/stop',
-                        '/photos/{name}', '/api/videoconvert/state')
+                        '/photos/{name}', '/posters/{name}',
+                        '/api/videoconvert/state')
 
     def __init__(s, ui):
         """Creates the object.
@@ -143,6 +144,9 @@ class UiHttpHandlers():
                                    s.mediaInfo)
         # 11.13: the direct address of a blob: <origin>/photos/<hash>.<ext>
         s.httpServer.setReqHandler("GET", "/photos/{name}", s.photoAddress,
+                                   retJson=False)
+        # 12.11: the poster of a video for the preview of a link
+        s.httpServer.setReqHandler("GET", "/posters/{name}", s.posterAddress,
                                    retJson=False)
         s.httpServer.setReqHandler("GET", "/api/media/{hash}", s.media,
                                    retJson=False)
@@ -1968,10 +1972,55 @@ class UiHttpHandlers():
         path = blobs.blobPath(blobName)
         if not path or not os.path.isfile(path):
             raise HttpHandlerError("file is not found", "notFound")
+        # 12.11: a messenger that builds a link preview (Telegram, Viber,
+        # WhatsApp) and a browser tab get the HTML page with the Open
+        # Graph tags; <img>, <video> and a download (?raw=1) get the file
+        preview = getattr(s.pa, 'preview', None)
+        if preview is not None and preview.wantsPage(conn, args):
+            return preview.blobPage(hash, blobName, conn)
         kind = blobs.kindOfBlob(blobName)
         return FileResponse(
             path, s.blobMime(path, kind),
             cacheControl='public, max-age=31536000, immutable')
+
+    def posterAddress(s, args, conn):
+        """The poster of a video without a session (12.11).
+
+        GET /posters/<hash>.jpg: the picture of the video for the
+        og:image of a link preview (Telegram, Viber, WhatsApp fetch the
+        image themselves, without the cookies of a session). Like the
+        direct address of a blob, the 256-bit hash is the secret of the
+        link.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query
+                         string and the groups of the route) or the
+                         arguments of the call
+            conn (HttpServer.Connection): the client connection: the
+                                          request body, the cookies and
+                                          the answer
+        Returns:
+            HttpServer.FileResponse: the poster of the video.
+        """
+        name = str(args.get('name') or '')
+        hash = name.split('.')[0].strip().lower()
+        blobs = s.albums.blobs
+        if not hash or not AlbumsBlobs.HASH_RE.match(hash):
+            raise HttpHandlerError("poster is not found", "notFound")
+        blobName = blobs.blobNameByHash(hash)
+        if not blobName or blobs.kindOfBlob(blobName) != 'video':
+            raise HttpHandlerError("poster is not found", "notFound")
+        path = blobs.posterPath(hash)
+        if not os.path.isfile(path):
+            try:
+                blobs.ensurePoster(hash)
+            except Exception as e:
+                s.pa.log.err("poster error for %s: %s" % (hash, e))
+            path = blobs.posterPath(hash)
+        if not os.path.isfile(path):
+            raise HttpHandlerError("poster is not found", "notFound")
+        return FileResponse(path, 'image/jpeg',
+                            cacheControl='public, max-age=86400')
 
     # ----- media: photos and videos (10.8, 15.2) -----
 

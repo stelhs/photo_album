@@ -64,6 +64,9 @@ class AlbumsVideoConvert():
         s.log = albums.log
         s.rules = AlbumsVideoConvertRules()
         s._active = False
+        # 29.12: the map «hash of the old file -> blob it was converted
+        # into», built once from the metadata of the video blobs
+        s._index = None
 
     def name(s):
         return s._name
@@ -1097,6 +1100,7 @@ class AlbumsVideoConvert():
         data['size'] = size
         data['convertedFrom'] = oldHash
         data['convertedAt'] = now()
+        s._index = None
         data['codec'] = block.get('codec')
         data['duration'] = block.get('duration')
         data['width'] = block.get('width') or data.get('width')
@@ -1217,6 +1221,146 @@ class AlbumsVideoConvert():
             s.blobs.metaCacheClear()
             s.albums._snapshots.clear()
         return dst
+
+    # ----- the known originals: the same old file does not come twice (29.12) -----
+
+    def convertedIndex(s, rebuild=False):
+        """The map «hash of an old file -> the blob it was converted into».
+
+        29.12: the metadata of a converted blob keeps convertedFrom (10.1
+        Ш5), so the storage recognises the file it came from long after
+        the original in .cache/video-originals has been removed (30
+        days). The map is what keeps the same old video from coming
+        back: a copy of the folder with the old AVI, sent by the client
+        of a synchronization or uploaded again, is not stored as a
+        second blob - it becomes a link to the converted MP4. The map is
+        built once from the metadata of the video blobs (the metadata
+        cache makes it cheap) and is dropped when a conversion writes a
+        new convertedFrom.
+
+        Args:
+            rebuild (bool): read the metadata of all video blobs again.
+        Returns:
+            dict: the hash of the source file -> the blob name of the
+                converted file ("<hash>.mp4").
+        """
+        if s._index is not None and not rebuild:
+            return s._index
+        index = {}
+        try:
+            hashes = list(s.blobs.physicalVideo.keys())
+        except Exception:
+            hashes = []
+        for hash in hashes:
+            try:
+                meta = s.blobs.meta(hash, kind='video')
+            except Exception:
+                continue
+            old = meta.get('convertedFrom')
+            if not old:
+                continue
+            blobName = s.blobs.physicalVideo.get(hash) or ("%s.mp4" % hash)
+            index[str(old)] = blobName
+        s._index = index
+        return index
+
+    def convertedFor(s, hash):
+        """The blob a file has already been converted into (29.12).
+
+        Args:
+            hash (str): the sha256 hash of a file (the content).
+        Returns:
+            str or None: the blob name of the converted video, None
+                when the hash is not a known converted original (or the
+                converted blob is gone).
+        """
+        if not hash:
+            return None
+        blobName = s.convertedIndex().get(str(hash))
+        if not blobName:
+            return None
+        if not os.path.isfile(s.blobs.blobPath(blobName, kind='video')):
+            return None
+        return blobName
+
+    def dedup(s, progress=None):
+        """Maps old-format originals that arrived again onto the MP4 (29.12).
+
+        A folder copied in from the client of a synchronization (or a
+        file dropped into albums/ by hand) brings the OLD AVI that was
+        already converted here: its hash is in convertedIndex(), and the
+        converted MP4 is in blob_video/. Rather than keeping two blobs
+        of the same video (or converting it once more), every link of
+        the old file is moved onto the converted blob and the old file
+        goes to .cache/video-originals/ — exactly what a fresh
+        conversion would do.
+
+        Args:
+            progress (StatusProgress or None): the progress of the
+                running task (a cancel point between the files).
+        Returns:
+            int: how many old files were mapped onto their converted
+                blobs.
+        """
+        index = s.convertedIndex(rebuild=True)
+        if not index:
+            return 0
+        moved = 0
+        for oldHash, newBlob in list(index.items()):
+            if progress:
+                progress.checkCancelled()
+            oldBlob = s.blobs.physicalVideo.get(oldHash)
+            if not oldBlob or oldBlob == newBlob:
+                continue
+            newHash = newBlob.split('.')[0]
+            if not os.path.isfile(s.blobs.blobPath(newBlob, kind='video')):
+                continue
+            count = s.relinkTo(oldHash, oldBlob, newBlob)
+            s.retire(oldHash, oldBlob, newHash)
+            s.cachesMove(oldHash, newHash)
+            moved += 1
+            s.log.info("video convert: %s (%s) is the converted original "
+                       "of %s, links moved: %d" % (
+                           oldBlob, oldHash[:12], newBlob, count))
+            if progress:
+                progress.setMessage(
+                    "Известный оригинал видео заменён сконвертированным: %s"
+                    % oldBlob)
+        if moved:
+            s.rebuildMaps()
+            s.albums._snapshots.clear()
+        return moved
+
+    def relinkTo(s, oldHash, oldBlob, newBlobName):
+        """Moves every link of the old blob name onto the new one.
+
+        Unlike relink() (that one reads the link map of a fresh
+        conversion) this one walks the albums themselves: it is called
+        from the actualization, where the link map may be a step behind.
+
+        Args:
+            oldHash (str): the hash of the old blob (for the log only).
+            oldBlob (str): the blob file name of the old file
+                ("<hash>.avi"); a link that points at it is the link of
+                the old file.
+            newBlobName (str): the blob name of the converted file.
+        Returns:
+            int: how many links were moved.
+        """
+        moved = 0
+        with s.albums.lock:
+            for album in list(s.albums.albums.values()):
+                for linkName in list(album.links.keys()):
+                    blobName = album.links.get(linkName) or ''
+                    if blobName != oldBlob:
+                        continue
+                    if not s.albums._replaceSymlink(album, linkName,
+                                                    newBlobName):
+                        continue
+                    album.links[linkName] = newBlobName
+                    moved += 1
+            s.blobs.metaCacheClear()
+        return moved
 
     # ----- the housekeeping (2.5, 10.2) -----
 

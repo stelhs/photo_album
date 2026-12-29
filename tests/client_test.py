@@ -1461,6 +1461,17 @@ ck.check('12.10: the ✕ and ▶ buttons call the API (2.10)',
          "this.runOperation('/api/status/videoconvert'," in statusJs2 and
          "{'action': 'start'}" in statusJs2 and
          "{'action': 'stop'}" in statusJs2)
+ck.check('29.12: «Запустить конвертацию» and no bar after the run is over',
+         'START BLOCK: bar' in convTpl and
+         '{start_text}' in convTpl and
+         "start_text': stopped ? 'Продолжить' :" in statusJs2.replace(
+             '"start_text"', "'start_text'") and
+         'Запустить конвертацию' in statusJs2 and
+         "const stopped = !running && convert['state'] == 'stopped' &&" in
+         statusJs2 and
+         'if (running || stopped)' in statusJs2 and
+         "tpl.assign('bar')" in statusJs2 and
+         'percent_bar' in statusJs2)
 ck.check('12.10: the block tells the state, the sizes and the speed',
          'convertStateText(convert) {' in statusJs2 and
          'convertTotalsText(convert) {' in statusJs2 and

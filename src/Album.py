@@ -628,6 +628,12 @@ class Album():
             raise BlobHashError("not a blob hash: %s" % hash)
         blobName = s.albums.blobs.blobNameByHash(str(value))
         if not blobName:
+            # 29.12: the hash of an old video that was converted here
+            # points at the converted blob (convertedFrom in its meta)
+            converted = s.albums.blobs.convertedSuccessor(str(value))
+            if converted:
+                blobName = converted
+        if not blobName:
             raise BlobNotFound("blob %s is not in the storage" % value)
         kind = s.albums.blobs.kindOfBlob(blobName)
         linkNameOrig = s.albums.cleanLinkName(origName or 'media')

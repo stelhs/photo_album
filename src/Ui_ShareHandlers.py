@@ -133,13 +133,25 @@ class UiShareHandlers():
             HttpServer.FileResponse: the share page
         """
         token = str(args.get('shareToken', ''))
+        root = None
         try:
-            s.folderByToken(token, conn)
+            root = s.folderByToken(token, conn)
         except HttpHandlerError:
             # 12.2: the link may be revoked or expired - the page opens
             # and explains the reason instead of a raw JSON answer
             # (noteFail has already logged the failure and delayed)
             pass
+        # 12.11: a messenger that builds a link preview gets the page
+        # with the Open Graph tags (the name of the folder, its
+        # description and its cover): the SPA page of the share link has
+        # no meta tags - a crawler cannot run its JavaScript
+        preview = getattr(s.pa, 'preview', None)
+        if root is not None and preview is not None and \
+                preview.isCrawler(conn):
+            relPath = s.albums.normalizePath(args.get('relPath', ''))
+            page = preview.sharePage(token, root, relPath, conn)
+            if page is not None:
+                return page
         shareFile = "%s/share.html" % s.conf.photoalbum['web_www']
         if not os.path.isfile(shareFile):
             raise HttpHandlerError("share page is not found", "notFound")
