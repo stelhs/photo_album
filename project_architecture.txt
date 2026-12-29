@@ -71,7 +71,8 @@ HTTP-запросы и фоновые задачи.
                |                            UiHttpHandlers  (/api/*, личное)
                |                            UiShareHandlers (/s/, /api/share/)
                |
-      lib/: HttpServer, Task, Syslog, ConfParser, common, Storage, HttpClient
+      lib/: HttpServer, Task, Syslog, ConfParser, common, Storage, HttpClient,
+            StrontiumTpl (шаблонизатор серверных страниц, 4.7)
 
 Кто «владеет» данными (важно понимать, у кого спрашивать):
   - один альбом: путь, metadata.json, ссылки, родитель и дети,
@@ -636,6 +637,17 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   ссылки через albums._replaceSymlink, метаданные — blobs.saveMeta,
   карты — albums.saveLinkMap/saveTree; журнал и оригиналы —
   .cache/videoconvert.json и .cache/video-originals/.
+  Метаданные съёмки переезжают в новый файл (12.10.13, 29.12):
+  metaMove зовёт carryVideoFields(block, oldVideoBlock) — блок video
+  нового блоба получает поля съёмки исходника (dateRecorded,
+  dateRecordedRaw, tzOffset, cameraMake/Model, software, title, comment,
+  artist, gps), а технические поля остаются у нового файла; transcode
+  добавляет ffmpeg `-map_metadata 0` и `-metadata creation_time=<UTC>`
+  (creationTime(meta) по dateRecordedRaw, иначе dateRecorded + tzOffset);
+  restoreMeta() (зовёт dedup в actualize) возвращает потерянные поля уже
+  сконвертированным видео из .cache/video-originals/<hash>.json
+  (originalMeta(hash)); Album.Presenter.photoDict отдаёт dateRecorded в
+  строке видео (просмотрщик и «Сведения» показывают дату съёмки).
   Уже сконвертированное не приходит второй раз (12.10.11, 29.12):
   convertedIndex()/convertedFor(hash) — карта «хеш старого файла -> его
   сконвертированный блоб» по полю convertedFrom в метаданных видео;
@@ -669,11 +681,18 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   ?raw=1, og:video:type, og:image = /posters/<hash>.jpg, og:video:duration);
   sharePage(token, album, relPath, conn) — страница превью публичной папки
   (название, описание, «N фото, M видео», обложка /api/share/<token>/...);
-  metaTags/metaLine/render — мета-теги и заполнение шаблона
-  www/preview.html. Кто зовёт: UiHttpHandlers.photoAddress (робот или
-  вкладка браузера по /photos/...) и UiShareHandlers.sharePage (робот по
-  /s/...; браузер получает share.html SPA); изображения og:image открывает
-  UiHttpHandlers.posterAddress (GET /posters/<hash>.jpg, без сессии).
+  metaRows(fields) — строки мета-тегов (attr, name, content; значения
+  экранированы escape()); render(fields) собирает страницу шаблонизатором
+  lib/StrontiumTpl.py (4.7): метка title — заголовок вкладки, блок meta —
+  одна строка мета-тега (assign зовётся на каждую строку), блоки photo
+  (src/alt), video (src/poster), caption (text), text (text) и link
+  (href/text) — то, что видно на странице; невыделенные блоки шаблона в
+  результат не попадают, поэтому страница фото и страница видео — один и
+  тот же www/preview.html. Кто зовёт: UiHttpHandlers.photoAddress (робот
+  или вкладка браузера по /photos/...) и UiShareHandlers.sharePage (робот
+  по /s/...; браузер получает share.html SPA); изображения og:image
+  открывает UiHttpHandlers.posterAddress (GET /posters/<hash>.jpg, без
+  сессии).
   Сессии сервис не требует: секрет адреса — хэш блоба или токен ссылки.
   Постер делает AlbumsBlobs.ensurePoster (12.10.12): ffmpeg сначала
   получает входные цветовые опции -color_primaries/-color_trc/-colorspace
@@ -682,6 +701,21 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   пробуются кадры без этих опций (с масштабом и без, на 10% длительности и
   на нулевой секунде); попытка, убитая таймаутом ffmpeg (10 с), прекращает
   перебор — это медленный декодер, а не неподходящие аргументы.
+
+4.7. StrontiumTpl (lib/StrontiumTpl.py) — движок шаблонов для серверных
+  страниц (21.19 ТЗ): тот же язык шаблонов, что у www/js/StrontiumTpl.js
+  (метки {имя}, парные блоки BLOCK), плюс INSERT (блок заменяется файлом
+  шаблона) и статический ASSIGN (блоки и метки <метка>значение</метка>
+  вставляемого шаблона заполняются при вставке) из PHP-версии владельца.
+  open(text|файл)/openFile(файл)/openBuffer(текст) — открыть шаблон,
+  assign(блок, данные) — заполнить блок (сколько вызовов, столько тел),
+  assign_array(дерево) — заполнить по дереву статического присваивания,
+  setDefaultMarks(данные) — метки по умолчанию, result() — готовый текст
+  (незаполненные блоки и метки выбрасываются; состояние не портится),
+  blockNames()/loadBlock(имя)/blocks(), stripComments(text).
+  Ошибки — StrontiumTplError (он же StrontiumTpl.Error, отдельный файл
+  lib/StrontiumTpl_Error.py): нет END BLOCK, нет блока, нет файла INSERT.
+  Первый потребитель — PreviewPage (4.2.2), шаблон www/preview.html.
 
 4.3. Audit (src/Audit.py) — audit.log: log(user, action, target, details),
   чтение с фильтрами и страницами для администратора.
@@ -731,6 +765,14 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   (ModStatus.js + шаблон mod_status.html) показывает выпадающий список
   серверов (config.syncServers из /api/setup) и кнопку
   «Синхронизировать».
+  Клиент не хранит видео (29.12, 18.12 ТЗ): сразу после фазы «Отправка
+  на сервер» runWork зовёт uploadedVideoHashes(plan['push']) — хеши блобов
+  blob_video/ из списка отправки — и discardUploadedVideos(conf, hashes,
+  progress): Albums.deleteVideoBlobs снимает ссылки во всех альбомах,
+  удаляет блобы, их <hash>.json, постеры и превью (фаза «Удаление
+  отправленных видео с клиента», счётчик deletedVideos в результате и
+  «видео с клиента N» в сообщении задачи; при allowDownloadVideo=true в
+  задачу идёт предупреждение, что видео скачаются обратно).
   Замок сайта на сервере (17.10): после проверки SSH клиент зовёт
   startLock() — отправляет .cache/sync.lock (sendLock -> putRemoteFile
   через rsync) и заводит периодическую задачу heartbeat (lockTaskName
@@ -1228,6 +1270,19 @@ value-помощники), где это не вредит скорости и �
   GET /api/videoconvert/state?hash=... и пишет строку состояния
   конвертации (таймера на страницах, кроме «Статуса», нет).
 
+8.5.1. Удаление всех видео клиента (29.12, 18.13 ТЗ).
+  В блоке «Хранилище» страницы «Статус» (mod_status.html, блок
+  delete_videos) есть кнопка «Удалить все видео»; блок выводится только
+  на роли client (ModStatus.html -> syncIsClient() -> tpl.assign
+  ('delete_videos')). Нажатие: ModStatus.onDeleteAllVideos -> два вопроса
+  confirm -> POST /api/status/videos/delete -> UiHttpHandlers.
+  statusDeleteVideos (админ; роль не client -> 403 accessDenied) ->
+  Status.startDeleteVideos -> задача «Удаление всех видео»
+  (_taskDeleteVideos) -> Albums.deleteAllVideos(progress) ->
+  deleteVideoBlobs(все хеши physicalVideo) -> ссылки из альбомов,
+  removeBlob каждого видео, recalcMetadataFile, saveTree/saveLinkMap;
+  в аудит — deleteAllVideos.
+
 8.5. Синхронизация клиента.
   ModStatus (список серверов + кнопка) -> POST /api/status/sync
   {"server": "<имя>"} -> Status.startSync(user, server) -> задача ->
@@ -1237,7 +1292,10 @@ value-помощники), где это не вредит скорости и �
   манифеста -> запрос актуализации на сервер (notifyServer: POST
   /api/actualize/request с ключом, запасной путь — файл actualize.request)
   -> актуализация -> stopLock (замок снят сразу) -> lastSync в
-  status.json (виден в «Статусе»).
+  status.json (виден в «Статусе»). Сразу после отправки видео клиент
+  удаляет их у себя (Sync.discardUploadedVideos -> Albums.
+  deleteVideoBlobs, 18.12 ТЗ): ссылки, блобы, метаданные и превью видео,
+  ушедших на сервер; фотографии остаются.
   На сервере в это время: любой HTTP-запрос -> maintenanceGuard ->
   ExternalChanges.check -> checkSyncLock ->
   Status.setSyncLock -> maintenanceTask() отдаёт псевдо-задачу sync ->
@@ -1479,6 +1537,13 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
                                                   #   (блоб остаётся)
     Блоб (сам файл) удаляется отдельно:
     pa.albums.deleteMediaHash(hash)   # все ссылки + файл + метаданные
+    pa.albums.deleteVideoBlobs([h1, h2])  # пачкой: ссылки, блобы, метаданные
+                                      #   и карты один раз; вернёт {videos,
+                                      #   links, bytes, missing}
+    pa.albums.deleteAllVideos()       # кнопка «Удалить все видео» клиента:
+                                      #   все видео хранилища со ссылками
+                                      #   (фото остаются), {videos, links,
+                                      #   bytes, total}
     album.photo('море.jpg').remove()  # только блоб, ссылки отдельно
     album.photo('море.jpg').quarantine()  # битый файл в .cache/quarantine
     album.delete()                    # удалить альбом со ссылками
@@ -1612,6 +1677,12 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     sync.actualizeRequest(conf)  # POST /api/actualize/request с ключом
     sync.run(progress, 'sr90')   # синхронизация с выбранным сервером
     pa.status.startSync(server='sr90')   # то же задачей Status
+    sync.uploadedVideoHashes(['blob_video/<hash>.mp4',
+                              'blob_video/<hash>.json'])  # ['<hash>']
+    sync.discardUploadedVideos(conf, [hash])  # удалить у себя видео,
+                                      #   ушедшие на сервер (18.12)
+    pa.status.startDeleteVideos()  # задача «Удаление всех видео» (18.13)
+    pa.status.wait(60)             # её результат: videos, links, bytes
 
     # 17.15: отчёт о только что закончившейся задаче (окно с «Закрыть»)
     pa.status.finishedTask(pa.user('admin'))   # строка задачи или None
@@ -1679,7 +1750,18 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     pa.preview.isCrawler(conn)          # робот ли это (нужен объект conn)
     pa.preview.blobPage(hash, '<hash>.jpg', conn)   # Response с HTML
     pa.preview.sharePage(token, album, '', conn)
-    pa.preview.metaTags({'title': 'x', 'image': 'http://...'})  # текстом
+    pa.preview.metaRows({'title': 'x', 'image': 'http://...'})  # строки
+    # мета-тегов: [{'attr': 'property', 'name': 'og:image', ...}, ...]
+    # страница превью так же собирается шаблоном вручную:
+    from StrontiumTpl import StrontiumTpl
+    tpl = StrontiumTpl()
+    tpl.openFile(pa.preview.templatePath())    # www/preview.html
+    tpl.blockNames()      # ['meta', 'photo', 'video', 'caption', 'text',
+                          #  'link', 'link']
+    tpl.assign(None, {'title': 'Заголовок'})
+    tpl.assign('caption', {'text': 'Фото 1'})
+    tpl.assign('text', {'text': 'описание'})
+    tpl.result()          # готовая страница
     # руками: откройте /photos/<hash>.jpg в браузере (вкладка получает
     # страницу с og-тегами) или curl -A TelegramBot .../photos/<hash>.jpg
 
@@ -1706,6 +1788,12 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
                                         #   этот старый файл (или None)
     conv.dedup()                        # перевести ссылки известных старых
                                         #   файлов на сконвертированные
+    conv.creationTime(meta)             # дата съёмки как UTC для ffmpeg
+                                        #   ('2016-07-09T09:34:56Z' или '')
+    conv.carryVideoFields(block, oldBlock)  # блок нового файла + поля
+                                        #   съёмки исходника (дата, камера)
+    conv.restoreMeta()                  # вернуть потерянные поля съёмки
+                                        #   сконвертированным видео
     # то же через задачу Status (как кнопка «Продолжить» в «Статусе»):
     pa.status.startVideoConvert()       # фоновая задача «Конвертация видео»
     pa.status.wait(60)                  # подождать её (консоль/скрипт)

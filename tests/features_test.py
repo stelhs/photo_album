@@ -1398,6 +1398,13 @@ st, out = admin.json('POST', '/api/status/sync')
 ck.check('sync is disabled on the server role',
          out.get('status') == 'error' and
          out.get('errCode') == 'syncDisabled', (st, out))
+# 29.12: the button «Удалить все видео» is the client's one
+st, out = admin.json('POST', '/api/status/videos/delete')
+ck.check('29.12: deleting all videos is refused on the server role',
+         st == 403 and out.get('errCode') == 'accessDenied', (st, out))
+st, out = alice.json('POST', '/api/status/videos/delete')
+ck.check('29.12: a user without the administrator rights cannot delete '
+         'all the videos', st == 403, (st, out))
 
 # 13.10: several servers of sync.conf: the list comes with /api/setup,
 # the request names the server to synchronise with

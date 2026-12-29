@@ -1405,6 +1405,43 @@ class Status():
             "Восстановление завершено: создано ссылок %d" % restored)
         return result
 
+    def startDeleteVideos(s, user=None):
+        """Starts the task «Удалить все видео» (29.12).
+
+        The operation of the synchronization client: its videos live on
+        the server after a synchronization, so the client may remove all
+        of them from its own storage (the button of the status page asks
+        the owner twice before it calls this).
+
+        Args:
+            user (UsersUser): the user of the request (the author of
+                the operation in the audit log).
+        Returns:
+            dict or None: the row of the started task, None when another
+                task runs (StatusBusy is raised by startTask).
+        """
+        return s.startTask('deleteVideos', 'Удаление всех видео',
+                           s._taskDeleteVideos, user=user)
+
+    def _taskDeleteVideos(s, progress):
+        """The work of the task «Удалить все видео» (29.12).
+
+        Args:
+            progress (StatusProgress): the progress of the running task:
+                it reports the steps and stops the task on cancel.
+        Returns:
+            dict: what was removed: videos, links, bytes and total.
+        """
+        result = s.pa.albums.deleteAllVideos(progress)
+        progress.setMessage(
+            "Удалено видео: %d, ссылок: %d, освобождено %s" % (
+                result.get('videos', 0), result.get('links', 0),
+                humanSize(result.get('bytes', 0))))
+        s.log.info("all videos removed: %d blobs, %d links, %s" % (
+            result.get('videos', 0), result.get('links', 0),
+            humanSize(result.get('bytes', 0))))
+        return result
+
     def startIntegrity(s, user=None):
         """Starts the integrity.
 

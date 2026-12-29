@@ -1,6 +1,7 @@
 import os
 
 from HttpServer import Response
+from StrontiumTpl import StrontiumTpl, StrontiumTplError
 from Exceptions import *
 from common import *
 
@@ -24,6 +25,12 @@ class PreviewPage():
     256-bit hash (the blob) or the share token (the folder). A browser
     keeps getting the file itself from /photos/... (so <img> and <video>
     of the pages keep working) and the usual page from /s/...
+
+    The markup of the page lives in www/preview.html and is filled by
+    the server template engine lib/StrontiumTpl.py (21.19): the meta
+    tags are the rows of the block "meta", the picture or the player
+    are the blocks "photo" and "video", the lines under them are the
+    blocks "caption", "text" and "link".
     """
     # 12.11: the crawlers of the messengers (a part of the name is enough:
     # "TelegramBot (like TwitterBot)", "WhatsApp/2.23...", "Viber/..."):
@@ -35,6 +42,23 @@ class PreviewPage():
                 'applebot', 'yandexbot', 'googlebot', 'bingbot',
                 'duckduckbot', 'msnbot', 'mailru', 'sogou')
     SITE_NAME = 'Фотоальбом'
+    # 12.11: the page of the site when www/preview.html is not readable
+    FALLBACK = ('<!DOCTYPE html><html><head><meta charset="utf-8">'
+                '<title>{title}</title>'
+                '<!-- START BLOCK: meta -->'
+                '<meta {attr}="{name}" content="{content}">'
+                '<!-- END BLOCK: meta --></head><body>'
+                '<!-- START BLOCK: photo --><img src="{src}" alt="{alt}">'
+                '<!-- END BLOCK: photo -->'
+                '<!-- START BLOCK: video --><video controls poster="{poster}"'
+                ' src="{src}"></video><!-- END BLOCK: video -->'
+                '<!-- START BLOCK: caption --><div>{text}</div>'
+                '<!-- END BLOCK: caption -->'
+                '<!-- START BLOCK: text --><div>{text}</div>'
+                '<!-- END BLOCK: text -->'
+                '<!-- START BLOCK: link -->'
+                '<a href="{href}">{text}</a><!-- END BLOCK: link -->'
+                '</body></html>')
 
     def __init__(s, pa):
         """Binds the page builder to the application.
@@ -183,93 +207,111 @@ class PreviewPage():
         value = value.replace("'", '&#39;')
         return ' '.join(value.split())
 
-    def metaTags(s, fields):
-        """The Open Graph and Twitter meta tags of the page.
+    def metaRows(s, fields):
+        """The rows of the meta tags of the page (the block "meta").
 
         Args:
             fields (dict): title, description, url, type, image and image
                 sizes, video and its sizes and type, site (the site name).
         Returns:
-            str: the meta tags, one per line.
+            list: the rows: {attr, name, content} of every meta tag in
+                the order they go to the page.
         """
         rows = []
-        rows.append(s.metaLine('name', 'description',
-                               fields.get('description') or ''))
-        rows.append(s.metaLine('property', 'og:site_name',
-                               fields.get('site') or PreviewPage.SITE_NAME))
-        rows.append(s.metaLine('property', 'og:title',
-                               fields.get('title') or ''))
-        rows.append(s.metaLine('property', 'og:description',
-                               fields.get('description') or ''))
-        rows.append(s.metaLine('property', 'og:url', fields.get('url') or ''))
-        rows.append(s.metaLine('property', 'og:type',
-                               fields.get('type') or 'website'))
+        rows.append({'attr': 'name', 'name': 'description',
+                     'content': fields.get('description') or ''})
+        rows.append({'attr': 'property', 'name': 'og:site_name',
+                     'content': fields.get('site') or PreviewPage.SITE_NAME})
+        rows.append({'attr': 'property', 'name': 'og:title',
+                     'content': fields.get('title') or ''})
+        rows.append({'attr': 'property', 'name': 'og:description',
+                     'content': fields.get('description') or ''})
+        rows.append({'attr': 'property', 'name': 'og:url',
+                     'content': fields.get('url') or ''})
+        rows.append({'attr': 'property', 'name': 'og:type',
+                     'content': fields.get('type') or 'website'})
         if fields.get('image'):
-            rows.append(s.metaLine('property', 'og:image',
-                                   fields['image']))
+            rows.append({'attr': 'property', 'name': 'og:image',
+                         'content': fields['image']})
             if fields.get('imageWidth'):
-                rows.append(s.metaLine('property', 'og:image:width',
-                                       fields['imageWidth']))
+                rows.append({'attr': 'property', 'name': 'og:image:width',
+                             'content': fields['imageWidth']})
             if fields.get('imageHeight'):
-                rows.append(s.metaLine('property', 'og:image:height',
-                                       fields['imageHeight']))
-            rows.append(s.metaLine('name', 'twitter:card',
-                                   'summary_large_image'))
-            rows.append(s.metaLine('name', 'twitter:image',
-                                   fields['image']))
+                rows.append({'attr': 'property', 'name': 'og:image:height',
+                             'content': fields['imageHeight']})
+            rows.append({'attr': 'name', 'name': 'twitter:card',
+                         'content': 'summary_large_image'})
+            rows.append({'attr': 'name', 'name': 'twitter:image',
+                         'content': fields['image']})
         if fields.get('video'):
-            rows.append(s.metaLine('property', 'og:video',
-                                   fields['video']))
-            rows.append(s.metaLine('property', 'og:video:type',
-                                   fields.get('videoType') or 'video/mp4'))
+            rows.append({'attr': 'property', 'name': 'og:video',
+                         'content': fields['video']})
+            rows.append({'attr': 'property', 'name': 'og:video:type',
+                         'content': fields.get('videoType') or 'video/mp4'})
             if fields.get('videoWidth'):
-                rows.append(s.metaLine('property', 'og:video:width',
-                                       fields['videoWidth']))
+                rows.append({'attr': 'property', 'name': 'og:video:width',
+                             'content': fields['videoWidth']})
             if fields.get('videoHeight'):
-                rows.append(s.metaLine('property', 'og:video:height',
-                                       fields['videoHeight']))
+                rows.append({'attr': 'property', 'name': 'og:video:height',
+                             'content': fields['videoHeight']})
             if fields.get('videoDuration'):
-                rows.append(s.metaLine('property', 'og:video:duration',
-                                       int(fields['videoDuration'])))
-        return "\n".join(row for row in rows if row)
-
-    def metaLine(s, kind, name, value):
-        """One meta tag.
-
-        Args:
-            kind (str): "name" or "property".
-            name (str): the name of the tag.
-            value (str): its value.
-        Returns:
-            str: the tag or "" when the value is empty.
-        """
-        text = s.escape(value)
-        if not text:
-            return ''
-        return '        <meta %s="%s" content="%s">' % (kind, name, text)
+                rows.append({'attr': 'property', 'name': 'og:video:duration',
+                             'content': int(fields['videoDuration'])})
+        result = []
+        for row in rows:
+            content = s.escape(row.get('content'))
+            if not content:
+                continue
+            result.append({'attr': row['attr'], 'name': row['name'],
+                           'content': content})
+        return result
 
     def render(s, fields):
-        """Fills the page template (www/preview.html).
+        """Fills the page template (www/preview.html) with the data.
+
+        The template is filled by the server template engine
+        lib/StrontiumTpl.py (21.19): the marks of the page are the
+        title, the rows of the meta tags are the block "meta", the
+        picture and the player are the blocks "photo" and "video", the
+        lines under them are "caption", "text" and "link".
 
         Args:
-            fields (dict): template, title, description, meta, body.
+            fields (dict): template (the file of the template), title,
+                description, meta (the rows of metaRows), photo ({src,
+                alt}), video ({src, poster}), caption, text, link ({href,
+                text}).
         Returns:
             bytes: the HTML page in UTF-8.
         """
         path = fields.get('template') or s.templatePath()
+        tpl = StrontiumTpl()
         try:
-            text = fileGetContent(path)
-        except FileError as e:
-            s.log.err("can't read the preview template %s: %s" % (path, e))
-            text = ("<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
-                    "<title>{title}</title>{meta}</head>"
-                    "<body>{body}</body></html>")
-        text = text.replace('{title}', s.escape(fields.get('title')))
-        text = text.replace('{description}',
-                            s.escape(fields.get('description')))
-        text = text.replace('{meta}', str(fields.get('meta') or ''))
-        text = text.replace('{body}', str(fields.get('body') or ''))
-        return text.encode('utf-8')
+            tpl.openFile(path)
+        except StrontiumTplError as e:
+            s.log.err("can't open the preview template %s: %s" % (path, e))
+            tpl.openBuffer(PreviewPage.FALLBACK)
+        tpl.assign(None, {'title': s.escape(fields.get('title'))})
+        for row in (fields.get('meta') or []):
+            tpl.assign('meta', row)
+        photo = fields.get('photo')
+        if photo and photo.get('src'):
+            tpl.assign('photo', {'src': s.escape(photo.get('src')),
+                                 'alt': s.escape(photo.get('alt') or
+                                                 fields.get('title'))})
+        video = fields.get('videoTag')
+        if video and video.get('src'):
+            tpl.assign('video', {'src': s.escape(video.get('src')),
+                                 'poster': s.escape(video.get('poster'))})
+        if fields.get('caption'):
+            tpl.assign('caption', {'text': s.escape(fields['caption'])})
+        if fields.get('text'):
+            tpl.assign('text', {'text': s.escape(fields['text'])})
+        link = fields.get('link')
+        if link and link.get('href'):
+            tpl.assign('link', {'href': s.escape(link.get('href')),
+                                'text': s.escape(link.get('text') or
+                                                 'Открыть')})
+        return tpl.result().encode('utf-8')
 
     def pageResponse(s, fields):
         """The HTTP answer with the preview page.
@@ -353,8 +395,8 @@ class PreviewPage():
         mime = str(meta.get('mime') or s.blobs.mimeByExt(ext) or '')
         fields = {'title': title, 'description': description,
                   'url': pageUrl, 'type': 'website',
-                  'site': PreviewPage.SITE_NAME}
-        body = []
+                  'site': PreviewPage.SITE_NAME,
+                  'caption': title, 'text': description}
         if kind == 'video':
             fields['type'] = 'video.other'
             poster = "%s/posters/%s.jpg" % (origin, hash)
@@ -372,44 +414,15 @@ class PreviewPage():
                 if width and height:
                     fields['videoWidth'] = width
                     fields['videoHeight'] = height
-            body.append('            <video controls playsinline '
-                        'poster="%s" src="%s"></video>' % (
-                            s.escape(poster), s.escape(fileUrl)))
+            fields['videoTag'] = {'src': fileUrl, 'poster': poster}
         else:
             fields['image'] = fileUrl
             if width and height:
                 fields['imageWidth'] = width
                 fields['imageHeight'] = height
-            body.append('            <img src="%s" alt="%s">' % (
-                s.escape(fileUrl), s.escape(title)))
-        body.append(s.textHtml(title, description))
-        fields['meta'] = s.metaTags(fields)
-        fields['body'] = "\n".join(body)
+            fields['photo'] = {'src': fileUrl, 'alt': title}
+        fields['meta'] = s.metaRows(fields)
         return s.pageResponse(fields)
-
-    def textHtml(s, title, description, link=None, linkTitle=''):
-        """The text lines under the media of the preview page.
-
-        Args:
-            title (str): the name of the file or of the folder.
-            description (str): the line under the name.
-            link (str or None): where the "open the album" link leads.
-            linkTitle (str): the text of the link.
-        Returns:
-            str: the HTML of the text lines.
-        """
-        rows = []
-        if title:
-            rows.append('            <div class="preview_title">%s</div>' %
-                        s.escape(title))
-        if description:
-            rows.append('            <div class="preview_text">%s</div>' %
-                        s.escape(description))
-        if link:
-            rows.append('            <a class="preview_link" href="%s">%s'
-                        '</a>' % (s.escape(link),
-                                  s.escape(linkTitle or 'Открыть')))
-        return "\n".join(rows)
 
     def sharePage(s, token, album, relPath, conn):
         """The preview page of a public share link (12.11).
@@ -467,15 +480,12 @@ class PreviewPage():
             pageUrl += "/" + rel
         fields = {'title': title, 'description': ', '.join(parts),
                   'url': pageUrl, 'type': 'website', 'image': photoUrl,
-                  'site': PreviewPage.SITE_NAME}
-        body = []
+                  'site': PreviewPage.SITE_NAME,
+                  'caption': title, 'text': ', '.join(parts),
+                  'link': {'href': pageUrl, 'text': 'Открыть папку'}}
         if photoUrl:
-            body.append('            <img src="%s" alt="%s">' % (
-                s.escape(photoUrl), s.escape(title)))
-        body.append(s.textHtml(title, fields['description'], pageUrl,
-                               'Открыть папку'))
-        fields['meta'] = s.metaTags(fields)
-        fields['body'] = "\n".join(body)
+            fields['photo'] = {'src': photoUrl, 'alt': title}
+        fields['meta'] = s.metaRows(fields)
         return s.pageResponse(fields)
 
     def __repr__(s):

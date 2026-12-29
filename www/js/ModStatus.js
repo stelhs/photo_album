@@ -43,6 +43,10 @@ export class ModStatus extends ModuleBase {
             tpl.assign('sync_btn')
         if (this.syncIsClient())
             tpl.assign('sync_section')
+        // 29.12: the client keeps no videos - the button of the
+        // "Storage" block removes all of them
+        if (this.syncIsClient())
+            tpl.assign('delete_videos')
         const result = tpl.result()
         setTimeout(() => {
             this.fillSyncServers()
@@ -902,6 +906,23 @@ export class ModStatus extends ModuleBase {
         return this.runOperation('/api/status/integrity')
     }
 
+    // 29.12: the client sends its videos to the server with the
+    // synchronization and keeps none of them: the button removes every
+    // video of this storage with all the links. The question is asked
+    // twice (the second answer is the last one before the files go)
+    onDeleteAllVideos() {
+        if (!this.syncIsClient())
+            return
+        if (!confirm('Удалить ВСЕ видеофайлы этого компьютера вместе со ' +
+                     'всеми ссылками на них? Видео останутся только на ' +
+                     'сервере.'))
+            return
+        if (!confirm('Точно удалить все видео? Это действие нельзя ' +
+                     'отменить: файлы будут удалены с диска.'))
+            return
+        return this.runOperation('/api/status/videos/delete')
+    }
+
     // 13.2: a click on a video in "Heaviest video files" opens the
     // video viewer, like in the album
     onVideoPlay(evData={}) {
@@ -1022,6 +1043,9 @@ export class ModStatus extends ModuleBase {
             return this.onRunRestore()
         case 'runIntegrity':
             return this.onRunIntegrity()
+        // 29.12: the button «Удалить все видео» of the client
+        case 'deleteAllVideos':
+            return this.onDeleteAllVideos()
         // 12.10: the buttons of the block «Конвертация видео» (todo6 2.10)
         case 'videoConvertStart':
             return this.onVideoConvertStart()

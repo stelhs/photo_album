@@ -26,6 +26,7 @@ class Sync():
             ('Актуализация перед синхронизацией', 8),
             ('Сравнение файлов: локально и на сервере', 4),
             ('Отправка на сервер (клиент -> сервер)', 34),
+            ('Удаление отправленных видео с клиента', 3),
             ('Получение с сервера (сервер -> клиент)', 34),
             ('Удаление лишних файлов', 3),
             ('Уведомление сервера о новых файлах', 1),
@@ -1109,6 +1110,22 @@ class Sync():
                 fromPath=local, toPath=remoteName,
                 text="На сервере уже есть все локальные файлы")
             progress.endPhase('done')
+        # 29.12: the client keeps no videos: the ones that went to the
+        # server are removed here with all their links (the server is
+        # the place the videos live in)
+        pushedVideos = s.uploadedVideoHashes(plan['push'])
+        if progress:
+            progress.beginPhase(
+                "Удаление отправленных видео с клиента",
+                total=len(pushedVideos),
+                text="Видео, ушедших на сервер: %d" % len(pushedVideos))
+        discarded = s.discardUploadedVideos(conf, pushedVideos, progress)
+        if progress:
+            progress.endPhase(
+                'done', text="Удалено видео: %d (%s), ссылок: %d" % (
+                    discarded.get('videos', 0),
+                    humanSize(discarded.get('bytes', 0)),
+                    discarded.get('links', 0)))
         if progress:
             progress.beginPhase(
                 "Получение с сервера (сервер -> клиент)",
@@ -1155,6 +1172,7 @@ class Sync():
             'uploadedFiles': push['files'],
             'uploadedBytes': push['bytes'],
             'deleted': deleted,
+            'deletedVideos': discarded.get('videos', 0),
             'copied': pull['files'] + push['files'],
             'runs': 1 + (1 if plan['push'] else 0),
             'duration': now() - startedAt,
@@ -1165,15 +1183,90 @@ class Sync():
         if progress:
             progress.setMessage(
                 "Синхронизация завершена за %d с: получено %d файлов "
-                "(%s), отправлено %d файлов (%s), удалено локально %d%s" % (
+                "(%s), отправлено %d файлов (%s), удалено локально %d, "
+                "видео с клиента %d%s" % (
                     int(result['duration']),
                     result['downloadedFiles'],
                     humanSize(result['downloadedBytes']),
                     result['uploadedFiles'],
                     humanSize(result['uploadedBytes']),
                     result['deleted'],
+                    result['deletedVideos'],
                     ('' if result['allowDownloadVideo'] else
                      ', видео с сервера не скачиваются')))
+        return result
+
+    def uploadedVideoHashes(s, pushed):
+        """The video blobs of the push list (29.12).
+
+        The files of the push are the paths of the storage: a video
+        blob is "blob_video/<hash>.<ext>" with its metadata in
+        "blob_video/<hash>.json". The links inside the albums are not
+        needed here: every link of a video blob is removed together
+        with the blob (Albums.deleteVideoBlobs).
+
+        Args:
+            pushed (list): the relative paths that went to the server.
+        Returns:
+            list: the sha256 hashes of the video blobs, in the order of
+                the list, without repeats.
+        """
+        hashes = []
+        for rel in (pushed or []):
+            rel = str(rel or '')
+            if not rel.startswith('blob_video/'):
+                continue
+            name = rel.split('/', 1)[1]
+            hash = name.split('.')[0]
+            if not re.match(r'^[0-9a-f]{64}$', hash or ''):
+                continue
+            if hash not in hashes:
+                hashes.append(hash)
+        return hashes
+
+    def discardUploadedVideos(s, conf, hashes, progress=None):
+        """Removes the videos that went to the server from this machine.
+
+        The client of the synchronization keeps no videos: after the
+        push the blobs are removed from its storage with every link of
+        every album, the metadata and the derived posters and
+        thumbnails. Photos and everything else stay as they are.
+
+        With allowDownloadVideo turned on the server sends the videos
+        back at the next synchronization: the setting and the removal
+        are opposite wishes, the setting wins (a warning is added to
+        the task).
+
+        Args:
+            conf (dict): the settings of the server the files went to.
+            hashes (list): the hashes of the video blobs that were
+                pushed.
+            progress (StatusProgress or None): the progress of the
+                running task: it reports the steps and stops the task on
+                cancel.
+        Returns:
+            dict: what was removed: videos, links, bytes, missing.
+        """
+        result = {'videos': 0, 'links': 0, 'bytes': 0, 'missing': 0}
+        if not hashes:
+            return result
+        if s.allowDownloadVideo(conf) and progress:
+            progress.addWarning(
+                "видео удалены с клиента, но allowDownloadVideo включён: "
+                "при следующей синхронизации они скачаются обратно")
+        try:
+            result = s.pa.albums.deleteVideoBlobs(hashes, progress)
+        except StatusCancelled:
+            raise
+        except Exception as e:
+            s.log.err("can't remove the uploaded videos: %s" % e)
+            if progress:
+                progress.addWarning(
+                    "не удалось удалить отправленные видео: %s" % e)
+            return result
+        s.log.info("sync: removed %d videos (%d links, %s) the server has "
+                   "now" % (result.get('videos', 0), result.get('links', 0),
+                            humanSize(result.get('bytes', 0))))
         return result
 
     def notifyServer(s, conf, progress=None):

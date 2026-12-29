@@ -4,6 +4,7 @@ import json
 import time
 import shutil
 import hashlib
+import calendar
 import subprocess
 
 from Exceptions import *
@@ -47,6 +48,14 @@ class AlbumsVideoConvert():
     TIME_RE = re.compile(r'^(?:out_time_us|out_time_ms)=(\d+)\s*$')
     SPEED_RE = re.compile(r'^speed=\s*([0-9.]+)x\s*$')
     STATE_RE = re.compile(r'^progress=(\w+)\s*$')
+    # 10.1: the fields of the video block that describe the recording,
+    # not the file: they must survive the conversion
+    AUTHOR_FIELDS = ('dateRecorded', 'dateRecordedRaw', 'tzOffset',
+                     'cameraMake', 'cameraModel', 'software', 'title',
+                     'comment', 'artist', 'gps')
+    ISO_RE = re.compile(r'^(\d{4})-(\d{2})-(\d{2})[T ]'
+                        r'(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?'
+                        r'(Z|[+-]\d{2}:?\d{2})?$')
 
     def __init__(s, albums):
         """Binds the service to the albums collection.
@@ -799,6 +808,13 @@ class AlbumsVideoConvert():
                 s.convertDir(), e))
         mode = row.get('mode')
         args = ['-v', 'error', '-nostdin', '-y', '-i', srcPath]
+        # 10.1: the tags of the source go into the new file too, and the
+        # date of the recording (the conversion writes a file without
+        # it: the site would lose the date of the video)
+        args += ['-map_metadata', '0']
+        created = s.creationTime(meta)
+        if created:
+            args += ['-metadata', 'creation_time=%s' % created]
         if mode == s.rules.REMUX:
             args += ['-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy',
                      '-movflags', '+faststart']
@@ -1106,7 +1122,11 @@ class AlbumsVideoConvert():
         data['width'] = block.get('width') or data.get('width')
         data['height'] = block.get('height') or data.get('height')
         data['unknownContainer'] = False
-        data['video'] = block
+        # 10.1: the date of the recording, the camera and the other
+        # fields of the source describe the video, not the file: the
+        # probe of the new file knows nothing about them
+        oldBlock = meta.get('video') if isinstance(meta, dict) else None
+        data['video'] = s.carryVideoFields(block, oldBlock)
         # 10.1 Ш6: the poster of the old blob is the poster of the new
         # one (the picture of the middle frame does not change)
         if s.copyPoster(oldHash, newHash):
@@ -1117,6 +1137,156 @@ class AlbumsVideoConvert():
         with s.blobs.lock:
             s.blobs.saveMeta(newHash, data, kind='video', touch=False)
         return data
+
+    def carryVideoFields(s, block, oldBlock):
+        """Keeps the fields of the recording in the block of the new file.
+
+        The video block of the source describes the recording: the date
+        and the moment it was made (dateRecorded, dateRecordedRaw,
+        tzOffset), the camera, the software, the title, the comment, the
+        author and the coordinates. The probe of the converted file
+        knows none of that, so the fields of the source are copied into
+        the block of the new file (the technical fields - codec, sizes,
+        fps, audio - stay those of the new file) (10.1).
+
+        Args:
+            block (dict): the video block read from the new file.
+            oldBlock (dict): the video block of the source file.
+        Returns:
+            dict: the block of the new file with the fields of the
+                source that it does not have itself.
+        """
+        result = dict(block or {})
+        if not isinstance(oldBlock, dict):
+            return result
+        for name in AlbumsVideoConvert.AUTHOR_FIELDS:
+            value = oldBlock.get(name)
+            if value in (None, '', [], {}):
+                continue
+            if result.get(name) in (None, '', [], {}):
+                result[name] = value
+        return result
+
+    def creationTime(s, meta):
+        """The moment of the recording as the UTC time of the file.
+
+        ffmpeg writes the date into the mp4 (creation_time) when it is
+        told; without it the date of the video is only in our JSON. The
+        date comes from the video block of the source:
+        dateRecordedRaw (UTC, from the container), or dateRecorded (the
+        local time of the site) with tzOffset.
+
+        Args:
+            meta (dict): the metadata of the source blob.
+        Returns:
+            str: "2026-12-29T10:00:00Z", or "" when the date is unknown.
+        """
+        video = meta.get('video') if isinstance(meta, dict) else None
+        if not isinstance(video, dict):
+            return ''
+        raw = str(video.get('dateRecordedRaw') or '').strip()
+        match = AlbumsVideoConvert.ISO_RE.match(raw)
+        if match:
+            groups = match.groups()
+            local = '%s-%s-%sT%s:%s:%s' % groups[:6]
+            try:
+                ts = calendar.timegm(
+                    time.strptime(local, '%Y-%m-%dT%H:%M:%S'))
+            except (ValueError, OverflowError):
+                return ''
+            zone = groups[6]
+            if zone and zone != 'Z':
+                digits = zone[1:].replace(':', '')
+                if len(digits) == 4 and digits.isdigit():
+                    minutes = int(digits[:2]) * 60 + int(digits[2:])
+                    if zone[0] == '-':
+                        minutes = -minutes
+                    ts -= minutes * 60
+            try:
+                return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ts))
+            except (ValueError, OverflowError):
+                return ''
+        # only the local time of the site is known: the offset of the
+        # camera tells the UTC time
+        local = str(video.get('dateRecorded') or '').strip()
+        match = AlbumsVideoConvert.ISO_RE.match(local)
+        if not match:
+            return ''
+        groups = match.groups()
+        try:
+            ts = calendar.timegm(time.strptime(
+                '%s-%s-%sT%s:%s:%s' % groups[:6], '%Y-%m-%dT%H:%M:%S'))
+            offset = int(video.get('tzOffset') or 0)
+            return time.strftime('%Y-%m-%dT%H:%M:%SZ',
+                                 time.gmtime(ts - offset * 60))
+        except (ValueError, OverflowError, TypeError):
+            return ''
+
+    def originalMeta(s, oldHash):
+        """The metadata of a converted original kept in .cache.
+
+        retire() moves the metadata of the converted file into
+        .cache/video-originals/<hash>.json; it is what tells the date
+        and the camera of the video afterwards (10.1 Ш8).
+
+        Args:
+            oldHash (str): the hash of the original blob.
+        Returns:
+            dict: the metadata of the original, {} when it is not kept.
+        """
+        path = "%s/%s.json" % (s.originalsDir(), oldHash)
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def restoreMeta(s, progress=None):
+        """Gives the recording fields back to the converted videos.
+
+        The conversions of the first version wrote only the video block
+        of the new file: the date of the recording, the camera and the
+        other fields of the source were lost. The metadata of every
+        original is kept for videoConvertKeepDays days in
+        .cache/video-originals/, so the missing fields are taken from
+        there at every actualization until the original is gone.
+
+        Args:
+            progress (StatusProgress or None): the progress of the
+                running task (a cancel point between the files).
+        Returns:
+            int: how many converted blobs got their fields back.
+        """
+        index = s.convertedIndex()
+        if not index:
+            return 0
+        restored = 0
+        for oldHash, newBlob in list(index.items()):
+            if progress:
+                progress.checkCancelled()
+            newHash = newBlob.split('.')[0]
+            meta = s.blobs.meta(newHash, kind='video')
+            if not isinstance(meta, dict) or not meta:
+                continue
+            block = meta.get('video')
+            if not isinstance(block, dict):
+                block = {}
+            oldBlock = s.originalMeta(oldHash).get('video')
+            merged = s.carryVideoFields(block, oldBlock)
+            if merged == block:
+                continue
+            meta = dict(meta)
+            meta['video'] = merged
+            if merged.get('dateRecorded') and not meta.get('dateRecorded'):
+                meta['dateRecorded'] = merged.get('dateRecorded')
+            with s.blobs.lock:
+                s.blobs.saveMeta(newHash, meta, kind='video', touch=False)
+            restored += 1
+        if restored:
+            s.log.info("video convert: the recording fields are back for "
+                       "%d converted videos" % restored)
+        return restored
 
     def copyPoster(s, oldHash, newHash):
         """Copies the poster of the old blob to the new hash (Ш6).
@@ -1302,6 +1472,7 @@ class AlbumsVideoConvert():
             int: how many old files were mapped onto their converted
                 blobs.
         """
+        s.restoreMeta(progress)
         index = s.convertedIndex(rebuild=True)
         if not index:
             return 0

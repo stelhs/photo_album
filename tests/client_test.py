@@ -1497,4 +1497,31 @@ ck.check('12.10: the video viewer asks the state once and writes the line '
          'this.errorConvert.textContent = text' in videoJs2 and
          'setInterval' not in videoJs2)
 
+# ===== 29.12: the button «Удалить все видео» of the client =====
+
+ck.section('29.12: the button «Удалить все видео»')
+deleteBody = ''
+if 'onDeleteAllVideos() {' in statusJs2:
+    deleteBody = statusJs2.split('onDeleteAllVideos() {', 1)[1]
+    deleteBody = deleteBody.split('\n    }', 1)[0]
+ck.check('29.12: the button sits in the "Storage" block, client role only',
+         'START BLOCK: delete_videos' in statusTpl2 and
+         'id="status_delete_videos"' in statusTpl2 and
+         'Удалить все видео' in statusTpl2 and
+         statusTpl2.index('id="status_delete_videos"') >
+         statusTpl2.index('<div class="section_title">Хранилище</div>') and
+         statusTpl2.index('id="status_delete_videos"') <
+         statusTpl2.index('id="status_warnings"') and
+         "tpl.assign('delete_videos')" in statusJs2 and
+         "if (this.syncIsClient())" in
+         statusJs2.split("tpl.assign('delete_videos')", 1)[0][-120:])
+ck.check('29.12: the deletion asks the owner twice before it posts',
+         "case 'deleteAllVideos':" in statusJs2 and
+         "return this.onDeleteAllVideos()" in statusJs2 and
+         deleteBody.count('confirm(') == 2 and
+         "'/api/status/videos/delete'" in deleteBody and
+         'if (!this.syncIsClient())' in deleteBody and
+         deleteBody.index('confirm(') <
+         deleteBody.index("'/api/status/videos/delete'"))
+
 ck.finish('client checks')

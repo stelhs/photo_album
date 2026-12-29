@@ -3511,6 +3511,99 @@ class Albums():
             return {'hash': hash, 'links': removedLinks,
                     'folders': s.linkMap().get(hash, [])}
 
+    def deleteVideoBlobs(s, hashes, progress=None):
+        """Deletes video blobs with every link that points at them (29.12).
+
+        One pass over the albums for the whole list: the links are
+        removed first, then the blobs with their metadata and derived
+        caches, then the maps are saved once (deleteMediaHash does the
+        same for one blob and rewrites the maps each time, which is
+        slow for a list of hundreds of videos in a file with thousands
+        of links).
+
+        Args:
+            hashes (list): the sha256 hashes of the video blobs to
+                delete.
+            progress (StatusProgress or None): the progress of the
+                running task: it reports the steps and stops the task on
+                cancel.
+        Returns:
+            dict: {'videos': how many blobs were removed, 'links': how
+                many links were removed, 'bytes': their size,
+                'missing': how many hashes the storage did not have}.
+        """
+        wanted = []
+        for hash in (hashes or []):
+            hash = str(hash)
+            if hash and hash not in wanted:
+                wanted.append(hash)
+        result = {'videos': 0, 'links': 0, 'bytes': 0, 'missing': 0}
+        if not wanted:
+            return result
+        if progress:
+            progress.setTotal(len(wanted))
+            progress.setMessage("Видео: %d" % len(wanted))
+        with s.lock:
+            todo = set()
+            for hash in wanted:
+                blobName = s.blobs.physicalVideo.get(hash)
+                if not blobName or not s.blobs.exists(hash, kind='video'):
+                    result['missing'] += 1
+                    continue
+                todo.add(hash)
+                try:
+                    result['bytes'] += os.path.getsize(
+                        s.blobs.blobPath(blobName, kind='video'))
+                except OSError:
+                    pass
+            for folder in s.albums.values():
+                for linkName, blobName in list(folder.links.items()):
+                    if blobName.split('.')[0] not in todo:
+                        continue
+                    s._removeLinkFile(folder, linkName)
+                    result['links'] += 1
+            for hash in sorted(todo):
+                if progress:
+                    progress.checkCancelled()
+                s.blobs.removeBlob(hash, kind='video')
+                result['videos'] += 1
+                if progress:
+                    progress.step()
+            if result['videos']:
+                s.blobs.recalcMetadataFile('photo')
+                s.blobs.recalcMetadataFile('video')
+                s.saveTree()
+                s.saveLinkMap()
+                s._snapshots.clear()
+        return result
+
+    def deleteAllVideos(s, progress=None):
+        """Deletes every video of the storage with all its links (29.12).
+
+        The button «Удалить все видео» of the client: the videos of the
+        client are sent to the server by the synchronization and live
+        there; the client keeps none of them (the photos stay). The
+        deletion is the full one: the links of every album, the blob
+        files, their metadata and the derived thumbnails and posters.
+
+        Args:
+            progress (StatusProgress or None): the progress of the
+                running task: it reports the steps and stops the task on
+                cancel.
+        Returns:
+            dict: {'videos': how many blobs were removed, 'links': how
+                many links were removed, 'bytes': their size}.
+        """
+        with s.lock:
+            s.blobs.scanPhysical('video')
+            hashes = sorted(s.blobs.physicalVideo.keys())
+        rows = s.deleteVideoBlobs(hashes, progress)
+        rows['total'] = len(hashes)
+        s.log.info("all videos removed from the storage: blobs %d, "
+                   "links %d, %s" % (rows['videos'], rows['links'],
+                                      humanSize(rows['bytes'])))
+        return rows
+
     # ----- integrity check (22.3.3, 22.10.2) -----
 
     def checkIntegrity(s, progress=None):

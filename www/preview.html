@@ -1,16 +1,21 @@
 <!DOCTYPE html>
 <html lang="ru">
     <!-- 12.11: the page a messenger (Telegram, Viber, WhatsApp) reads for
-         a link preview: the Open Graph meta tags are built by
-         PreviewPage (src/PreviewPage.py). A browser never gets this file
-         for /photos/... - it gets the file itself; the page is what the
-         crawler of a messenger sees. Marks: title, description, meta,
-         body. -->
+         a link preview. The marks and the blocks are filled by
+         PreviewPage (src/PreviewPage.py) through the template engine
+         lib/StrontiumTpl.py. A browser never gets this file for
+         /photos/... - it gets the file itself; the page is what the
+         crawler of a messenger sees, and what a browser tab shows.
+         Marks: title. Blocks: meta (a meta tag of the preview), photo
+         (the picture), video (the player), caption (the name), text
+         (the description line), link (the way to the site). -->
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>{title}</title>
-{meta}
+        <!-- START BLOCK: meta -->
+        <meta {attr}="{name}" content="{content}">
+        <!-- END BLOCK: meta -->
         <style>
             body {
                 margin: 0;
@@ -55,7 +60,21 @@
     </head>
     <body>
         <div class="preview">
-{body}
+            <!-- START BLOCK: photo -->
+            <img src="{src}" alt="{alt}">
+            <!-- END BLOCK: photo -->
+            <!-- START BLOCK: video -->
+            <video controls playsinline poster="{poster}" src="{src}"></video>
+            <!-- END BLOCK: video -->
+            <!-- START BLOCK: caption -->
+            <div class="preview_title">{text}</div>
+            <!-- END BLOCK: caption -->
+            <!-- START BLOCK: text -->
+            <div class="preview_text">{text}</div>
+            <!-- END BLOCK: text -->
+            <!-- START BLOCK: link -->
+            <a class="preview_link" href="{href}">{text}</a>
+            <!-- END BLOCK: link -->
         </div>
     </body>
 </html>

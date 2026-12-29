@@ -131,6 +131,10 @@ class UiHttpHandlers():
                                    s.statusRestore)
         s.httpServer.setReqHandler("POST", "/api/status/integrity",
                                    s.statusIntegrity)
+        # 29.12: the client keeps no videos: the button «Удалить все
+        # видео» of the "Storage" block (client role only)
+        s.httpServer.setReqHandler("POST", "/api/status/videos/delete",
+                                   s.statusDeleteVideos)
         # 12.10: the background task of the video conversion (todo6)
         s.httpServer.setReqHandler("POST", "/api/status/videoconvert",
                                    s.statusVideoConvert)
@@ -2652,6 +2656,47 @@ class UiHttpHandlers():
         return {'task': task, 'status': s.pa.status.state(
             access=s.accessFromConn(conn))}
 
+
+    def statusDeleteVideos(s, args, conn):
+        """Deletes every video of the storage with all the links (29.12).
+
+        POST /api/status/videos/delete: the administrator on the
+        machine of the client role only. The client sends its videos to
+        the server with the synchronization and keeps none of them; a
+        server has nowhere to send its videos, so the operation is not
+        there. The button of the status page asks the owner twice
+        before it calls this.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query
+                         string and the groups of the route) or the
+                         arguments of the call
+            conn (HttpServer.Connection): the client connection: the
+                                          request body, the cookies and
+                                          the answer
+        Returns:
+            dict: the started task and the state of the status page.
+        Raises:
+            HttpHandlerError: the machine is not a sync client
+                (accessDenied) or another task is running (busy).
+        """
+        user, access = s.userAccess(conn)
+        s.adminOnly(user)
+        try:
+            info = s.pa.status.syncInfo()
+        except Exception:
+            info = {}
+        if info.get('role') != 'client':
+            raise HttpHandlerError(
+                "deleting all videos is the operation of the sync client: "
+                "this machine is the server (sync.conf, \"role\")",
+                "accessDenied")
+        try:
+            task = s.pa.status.startDeleteVideos(user=user)
+        except StatusBusy as e:
+            raise HttpHandlerError(e, "busy")
+        s.audit(user, 'deleteAllVideos', 'videos')
+        return {'task': task, 'status': s.pa.status.state(access=access)}
 
     def statusIntegrity(s, args, conn):
         """Returns the status integrity.

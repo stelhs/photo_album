@@ -80,6 +80,14 @@ REST API и SPA-клиент (www/: шаблоны StrontiumTpl + модули E
                       now/nowMs, wildcardMatch, confInt/confStr, FileError.
   lib/Storage.py      долговременное хранилище значений (Storage).
   lib/HttpClient.py   если нужен исходящий HTTP — берём его.
+  lib/StrontiumTpl.py шаблонизатор StrontiumTpl для СЕРВЕРНЫХ страниц
+                      (21.19): тот же язык шаблонов и API, что у
+                      www/js/StrontiumTpl.js, плюс INSERT и статический
+                      ASSIGN из PHP-версии владельца; ошибка —
+                      StrontiumTpl.Error (lib/StrontiumTpl_Error.py).
+                      Серверная HTML-страница (кроме SPA-шаблонов
+                      www/tpl/*.html) собирается им, а не склейкой строк в
+                      Python.
   На сервере: stdlib Python 3.8 (json, hashlib, subprocess, ...).
   Опционально: Pillow (миниатюры), ffmpeg/ffprobe (постеры, длительность) —
   без них программа обязана работать (деградация, а не падение).
@@ -596,7 +604,7 @@ src/
                            синхронизации клиента (.cache/sync.lock)
   Ui.py, Ui_HttpHandlers.py, Ui_ShareHandlers.py  HTTP-слой и статика
 lib/                       HttpServer, Task, Syslog, ConfParser, common,
-                           Storage, HttpClient
+                           Storage, HttpClient, StrontiumTpl
 www/                       SPA: index.html/share.html, js/, tpl/, css/, vendor/
 tests/                     run_all.py, testlib.py и 7 наборов проверок
 tools/                     sync_cli.py, sync.sh
@@ -1280,6 +1288,44 @@ todo5.txt. Правила обязательны для любой правки 
   ХРАНИЛИЩЕ: в логе конвертации нет строк «пропущен» на каждый
   браузерный файл (их сотни); сколько пропущено — это число в итоговой
   строке и одна обобщающая строка.
+
+21.19. Серверный шаблонизатор lib/StrontiumTpl.py (требование владельца,
+29.12.2026).
+- У сервера свой шаблонизатор StrontiumTpl (lib/StrontiumTpl.py) — тот же
+  язык шаблонов и то же API, что у www/js/StrontiumTpl.js (метки {имя},
+  парные блоки START/END BLOCK, open/assign/result, StrontiumTpl.Error),
+  плюс возможности PHP-версии владельца (stelhs/strontium_tpl,
+  src/strontium_tpl.php): INSERT (блок заменяется файлом шаблона) и
+  статический ASSIGN (блоки и метки <метка>значение</метка> вставляемого
+  шаблона заполняются сразу при вставке), setDefaultMarks,
+  assign_array/assignArray.
+- Серверная HTML-страница собирается шаблоном: разметка лежит в файле
+  шаблона (www/preview.html), в Python — только значения (экранированы).
+  Склейка HTML строками в Python — ошибка (то же правило, что для JS и
+  www/tpl/*.html).
+- Шаблон открывается openFile(файл) (PHP open(filename)), open(текст)
+  (JS; путь существующего файла тоже читается) или openBuffer(текст).
+  Ошибки шаблона — StrontiumTplError (StrontiumTpl.Error): нет END BLOCK,
+  нет блока при assign, нет файла INSERT.
+- Режима компиляции PHP нет: движок ничего не пишет на диск и не держит
+  состояния между вызовами (безопасен для потоков сервера); result() не
+  портит состояние и выбрасывает незаполненные блоки и метки.
+- Пример: PreviewPage.render (4.2.2 project_architecture.txt) — метка
+  title, блоки meta, photo, video, caption, text, link.
+
+21.20. Клиент синхронизации не хранит видео (требование владельца, 29.12.2026).
+- Хранилище сервера — место, где живут видео. Клиент после отправки
+  видеофайлов на сервер удаляет их у себя полностью: ссылки во всех
+  папках, файлы блобов, метаданные, постеры и превью (18.12 ТЗ).
+  Удаляется только то, что реально ушло на сервер (список отправки);
+  фотографии и всё остальное не трогаются.
+- Кнопка «Удалить все видео» — в секции «Хранилище» страницы «Статус»,
+  только на роли client; перед удалением интерфейс спрашивает ДВАЖДЫ
+  (18.13 ТЗ). Операция — задача Status, API — POST /api/status/videos/delete
+  (только администратор и только роль client).
+- Метаданные съёмки исходного видео (дата, камера, GPS, ...) обязательны
+  в новом файле после конвертации (12.10.13 ТЗ): это часть правила «все
+  метаданные оригинального файла переезжают в новый файл».
 
 21.18. Разворот ссылок в мессенджерах и один и тот же старый файл (29.12.2026).
 - Превью ссылки в Telegram/Viber/WhatsApp — это Open Graph мета-теги

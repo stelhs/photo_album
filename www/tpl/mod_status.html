@@ -16,6 +16,8 @@
                        client role
        sync_section  - the "Last synchronisation" block: only for
                        the client role
+       delete_videos - the button «Удалить все видео» in the "Storage"
+                       block: only for the client role (29.12)
      Embedded into: body.html (module_html block).
      ============================================================ -->
 <div class="page">
@@ -61,6 +63,17 @@
     <div class="status_block">
         <div class="section_title">Хранилище</div>
         <div id="status_summary"></div>
+        <!-- 29.12: the client keeps no videos - they go to the server
+             with the synchronization; this button removes all of them
+             with their links, the question is asked twice (the client
+             role only) -->
+        <!-- START BLOCK: delete_videos -->
+        <div class="toolbar">
+            <a class="btn btn_small btn_red" id="status_delete_videos"
+               onclick="ui.pushUiEvent('deleteAllVideos')">
+                Удалить все видео</a>
+        </div>
+        <!-- END BLOCK: delete_videos -->
     </div>
 
     <!-- 12.10: the background conversion of the videos a browser cannot

@@ -51,6 +51,8 @@ with open(os.path.join(HERE, 'fixtures', 'test.jpg'), 'rb') as f:
     JPG = f.read()
 with open(os.path.join(HERE, 'fixtures', 'test.png'), 'rb') as f:
     PNG = f.read()
+with open(os.path.join(HERE, 'fixtures', 'clip.mp4'), 'rb') as f:
+    CLIP = f.read()
 
 from Sync import Sync, SyncError, StatusCancelled
 from Sync_Files import SyncFiles
@@ -151,6 +153,9 @@ class Progress():
 
     def step(s, n=1):
         s.current += n
+
+    def checkCancelled(s):
+        return None
 
     def setMessage(s, message):
         s.messages.append(str(message))
@@ -535,6 +540,57 @@ ck.check('a local file missing on the server is sent up, not deleted',
          localOnly['uploadedFiles'] >= 1 and localOnly['deleted'] == 0,
          localOnly)
 
+# 29.12: the client keeps no videos - the ones it sent to the server are
+# removed from its own storage with all their links
+clipHash = hashlib.sha256(CLIP).hexdigest()
+pa.albums.uploadPhoto('server-album', 'client-clip.mp4', CLIP, 'video/mp4')
+ck.check('29.12: the client has a video of its own before the sync',
+         os.path.isfile(os.path.join(LOCAL, 'blob_video',
+                                     '%s.mp4' % clipHash)) and
+         os.path.lexists(os.path.join(LOCAL, 'albums', 'server-album',
+                                      'client-clip.mp4')),
+         dir_names(os.path.join(LOCAL, 'blob_video')))
+progress = Progress()
+videoPush = sync.run(progress)
+remoteClip = os.path.join(REMOTE, 'blob_video', '%s.mp4' % clipHash)
+remoteClipLink = os.path.join(REMOTE, 'albums', 'server-album',
+                              'client-clip.mp4')
+ck.check('29.12: the video went to the server with its metadata and link',
+         os.path.isfile(remoteClip) and
+         os.path.isfile(os.path.join(REMOTE, 'blob_video',
+                                     '%s.json' % clipHash)) and
+         os.path.islink(remoteClipLink) and os.path.exists(remoteClipLink) and
+         videoPush['uploadedFiles'] >= 1, (videoPush, dir_names(
+             os.path.join(REMOTE, 'blob_video'))))
+ck.check('29.12: the client removed the video it sent with all the links',
+         videoPush['deletedVideos'] == 1 and
+         not os.path.isfile(os.path.join(LOCAL, 'blob_video',
+                                         '%s.mp4' % clipHash)) and
+         not os.path.isfile(os.path.join(LOCAL, 'blob_video',
+                                         '%s.json' % clipHash)) and
+         not os.path.lexists(os.path.join(LOCAL, 'albums', 'server-album',
+                                          'client-clip.mp4')) and
+         'client-clip.mp4' not in
+         (pa.albums.albums['server-album'].links or {}),
+         (videoPush, dir_names(os.path.join(LOCAL, 'blob_video'))))
+ck.check('29.12: the photos of the client stay where they were',
+         os.path.isfile(os.path.join(LOCAL, 'blob_photo',
+                                     '%s.png' % hashlib.sha256(PNG)
+                                     .hexdigest())),
+         dir_names(os.path.join(LOCAL, 'blob_photo')))
+ck.check('29.12: the run reports the removal as a phase of its own',
+         any('Удаление отправленных видео' in row['name'] and
+             row['state'] == 'done' for row in progress.phases) and
+         any('видео с клиента 1' in m for m in progress.messages),
+         ([row['name'] for row in progress.phases], progress.messages))
+afterVideo = sync.run(Progress())
+ck.check('29.12: the video does not come back and is not sent twice',
+         afterVideo['deletedVideos'] == 0 and
+         afterVideo['uploadedFiles'] == 0 and
+         not os.path.isfile(os.path.join(LOCAL, 'blob_video',
+                                         '%s.mp4' % clipHash)) and
+         os.path.isfile(remoteClip), afterVideo)
+
 # ===== 17.10: the client closes the site on the server while it syncs =====
 
 ck.section('sync: the site lock on the server')
@@ -721,5 +777,45 @@ ck.check('the status page gets the sync configuration',
 taskTitle = pa.status.taskTitle()
 ck.check('taskTitle returns the title of the last task',
          taskTitle == 'Синхронизация', taskTitle)
+
+# ===== 29.12: the button «Удалить все видео» of the client =====
+
+ck.section('29.12: all videos of the client are deleted with their links')
+pa.albums.uploadPhoto('server-album', 'second-clip.mp4', CLIP + b'2',
+                      'video/mp4')
+secondHash = hashlib.sha256(CLIP + b'2').hexdigest()
+photoHash = hashlib.sha256(PNG).hexdigest()
+ck.check('29.12: the client has a video and a photo before the removal',
+         os.path.isfile(os.path.join(LOCAL, 'blob_video',
+                                     '%s.mp4' % secondHash)) and
+         os.path.isfile(os.path.join(LOCAL, 'blob_photo',
+                                     '%s.png' % photoHash)) and
+         os.path.lexists(os.path.join(LOCAL, 'albums', 'server-album',
+                                      'second-clip.mp4')))
+removed = pa.albums.deleteAllVideos()
+ck.check('29.12: deleteAllVideos removes the videos and their links only',
+         removed.get('videos') == 1 and removed.get('links', 0) >= 1 and
+         removed.get('bytes', 0) == len(CLIP + b'2') and
+         not os.path.isfile(os.path.join(LOCAL, 'blob_video',
+                                         '%s.mp4' % secondHash)) and
+         not os.path.isfile(os.path.join(LOCAL, 'blob_video',
+                                         '%s.json' % secondHash)) and
+         not os.path.lexists(os.path.join(LOCAL, 'albums', 'server-album',
+                                          'second-clip.mp4')) and
+         'second-clip.mp4' not in
+         (pa.albums.albums['server-album'].links or {}) and
+         os.path.isfile(os.path.join(LOCAL, 'blob_photo',
+                                     '%s.png' % photoHash)) and
+         pa.albums.blobs.physicalVideo == {}, (removed, dir_names(
+             os.path.join(LOCAL, 'blob_video'))))
+ck.check('29.12: the task «Удалить все видео» runs and reports its result',
+         pa.status.startDeleteVideos().get('name') == 'deleteVideos',
+         pa.status.taskTitle())
+deleteDone = pa.status.wait(60)
+ck.check('29.12: the task finishes done with the counters',
+         (deleteDone.get('task') or {}).get('state') == 'done' and
+         (deleteDone.get('task') or {}).get('name') == 'deleteVideos' and
+         'videos' in ((deleteDone.get('task') or {}).get('result') or {}),
+         deleteDone.get('task'))
 
 ck.finish('sync checks')

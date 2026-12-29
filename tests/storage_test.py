@@ -3241,6 +3241,16 @@ aviBlob = albums.albumByPath(convPath).links.get('old-clip.avi') or ''
 nestedBlobOld = albums.albumByPath(convPath).links.get('nested2.avi') or ''
 convertedBlob = convertedBlobFor(aviBlob)
 nestedBlob = convertedBlobFor(nestedBlobOld)
+# 29.12: the source video knows when and with what it was recorded: the
+# conversion must not lose it (10.1)
+aviMeta = blobs.meta(aviHash, kind='video')
+aviMeta['video'] = dict(aviMeta.get('video') or {},
+                        dateRecorded='2016-07-09T12:34:56',
+                        dateRecordedRaw='2016-07-09 09:34:56Z',
+                        tzOffset=180, cameraMake='Canon',
+                        cameraModel='IXUS 80', software='OLYMPUS XZ-1',
+                        gps={'lat': 55.75, 'lon': 37.62})
+blobs.saveMeta(aviHash, aviMeta, kind='video')
 runResult = convert.run()
 convAlbum = albums.albumByPath(convPath)
 ck.check('12.10: the AVI is converted and the link moves to the new blob',
@@ -3261,6 +3271,48 @@ ck.check('12.10: the metadata of the new blob is carried over (10.1 Ш5)',
          convertedMeta.get('size') == len(convertedBytes(aviBlob)) and
          blobs.hasMeta(convertedHash, 'video'),
          convertedMeta)
+ck.check('29.12: the date and the camera of the recording survive the '
+         'conversion (10.1)',
+         (convertedMeta.get('video') or {}).get('dateRecorded') ==
+         '2016-07-09T12:34:56' and
+         (convertedMeta.get('video') or {}).get('dateRecordedRaw') ==
+         '2016-07-09 09:34:56Z' and
+         (convertedMeta.get('video') or {}).get('cameraModel') == 'IXUS 80' and
+         (convertedMeta.get('video') or {}).get('software') == 'OLYMPUS XZ-1' and
+         (convertedMeta.get('video') or {}).get('gps') ==
+         {'lat': 55.75, 'lon': 37.62} and
+         (convertedMeta.get('video') or {}).get('codec') == 'h264' and
+         convert.creationTime(aviMeta) == '2016-07-09T09:34:56Z' and
+         convert.creationTime({'video': {'dateRecorded': '2016-07-09T12:34:56',
+                                         'tzOffset': 180}}) ==
+         '2016-07-09T09:34:56Z' and
+         convert.creationTime({}) == '' and
+         convert.carryVideoFields({'codec': 'h264'},
+                                  {'dateRecorded': 'x', 'codec': 'mjpeg'}) ==
+         {'codec': 'h264', 'dateRecorded': 'x'},
+         convertedMeta.get('video'))
+# the viewer takes the date from the video block (Album.Presenter)
+ck.check('29.12: the row of the converted video carries its date',
+         albums.photoDict(convAlbum, 'old-clip.avi').get('dateRecorded') ==
+         '2016-07-09T12:34:56',
+         albums.photoDict(convAlbum, 'old-clip.avi').get('dateRecorded'))
+# a blob converted by the first version of the task lost those fields:
+# restoreMeta takes them from the kept original
+lostMeta = dict(convertedMeta)
+lostMeta['video'] = {'container': 'mp4', 'codec': 'h264'}
+blobs.saveMeta(convertedHash, lostMeta, kind='video')
+ck.check('29.12: the date of the converted video is in the viewer at once',
+         albums.photoDict(convAlbum, 'old-clip.avi').get('dateRecorded')
+         is None)
+restoredCount = convert.restoreMeta()
+ck.check('29.12: the lost recording fields are restored from the original',
+         restoredCount >= 1 and
+         blobs.meta(convertedHash, kind='video')['video'].get('dateRecorded')
+         == '2016-07-09T12:34:56' and
+         albums.photoDict(convAlbum, 'old-clip.avi').get('dateRecorded') ==
+         '2016-07-09T12:34:56' and
+         convert.restoreMeta() == 0,
+         blobs.meta(convertedHash, kind='video')['video'])
 ck.check('12.10: the original is kept in the originals cache (10.1 Ш8)',
          os.path.isfile(os.path.join(convert.originalsDir(),
                                      '%s.avi' % aviHash)) and
@@ -3569,6 +3621,113 @@ ck.check('12.11: the text of the page is escaped',
          preview.escape('<b>"x" & \'y\'</b>') ==
          '&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;' and
          'property="og:site_name"' in pagePhoto)
+
+# ===== 21.19: the template engine of the server lib/StrontiumTpl.py =====
+
+ck.section('21.19: the template engine lib/StrontiumTpl.py')
+from StrontiumTpl import (StrontiumTpl, StrontiumTplError, tplGetBlocks,
+                          tplAssign)
+
+tplError = StrontiumTplError('bad template')
+ck.check('21.19: the engine gives the class error the JavaScript name',
+         StrontiumTpl.Error is StrontiumTplError and
+         issubclass(StrontiumTplError, Exception) and
+         tplError.name() == 'StrontiumTplError' and
+         repr(tplError).startswith('StrontiumTplError:'), repr(tplError))
+tplPage = StrontiumTpl(
+    '<h1>{title}</h1>\n'
+    '<!-- START BLOCK: row --><li>{name}: {title}</li>'
+    '<!-- END BLOCK: row -->\n'
+    '<!-- START BLOCK: never --><b>never</b><!-- END BLOCK: never -->\n'
+    '<p>end {unfilled}</p>\n', {'title': 'Значение по умолчанию'})
+tplPage.assign(None, {'title': 'Заголовок'})
+tplPage.assign('row', {'name': 'a'})
+tplPage.assign('row', {'name': 'b'})
+tplPageMark = StrontiumTpl('<!-- START BLOCK: b -->{x}'
+                           '<!-- END BLOCK: b -->')
+tplPageMark.assign('b', {'x': '1'})
+tplOut = tplPage.result()
+ck.check('21.19: marks and blocks work as the JavaScript engine does',
+         '<h1>Заголовок</h1>' in tplOut and
+         '<li>a: Заголовок</li><li>b: Заголовок</li>' in tplOut and
+         'never' not in tplOut and 'unfilled' not in tplOut and
+         '<<-' not in tplOut and '{' not in tplOut and
+         tplPageMark.result() == '1', tplOut)
+ck.check('21.19: the default marks fill a mark that was not given',
+         tplPage.result() == tplPage.result() and
+         tplAssign('x{mark}y', {'mark': 'V'}) == 'xVy' and
+         StrontiumTpl().open('a {b} c') is not None)
+brokenError = ''
+try:
+    StrontiumTpl('<!-- START BLOCK: a -->no end')
+except StrontiumTplError as e:
+    brokenError = str(e)
+missingBlock = ''
+try:
+    tplPage.assign('no-such-block', {'x': 1})
+except StrontiumTplError as e:
+    missingBlock = str(e)
+ck.check('21.19: a broken template and a missing block raise our error',
+         'END BLOCK' in brokenError and 'no-such-block' in missingBlock,
+         (brokenError, missingBlock))
+ck.check('21.19: a template is opened from a file and gives its blocks',
+         sorted(tplGetBlocks(os.path.join(HERE, '..', 'www',
+                                          'preview.html'))) ==
+         ['caption', 'link', 'meta', 'photo', 'text', 'video'] and
+         StrontiumTpl(os.path.join(HERE, '..', 'www', 'preview.html'))
+         .blockNames() == ['meta', 'photo', 'video', 'caption', 'text',
+                           'link'],
+         StrontiumTpl().openFile(os.path.join(
+             HERE, '..', 'www', 'preview.html')).keys())
+# 21.19: the INSERT blocks and the static ASSIGN of the PHP engine
+tplDir = os.path.join(WORK, 'templates')
+os.makedirs(tplDir, exist_ok=True)
+write_bytes(os.path.join(tplDir, 'part.html'), (
+    '<section><h2>{title}</h2>'
+    '<!-- START BLOCK: item --><li>{text}</li>'
+    '<!-- END BLOCK: item -->'
+    '<!-- START BLOCK: foot --><div>{foot}</div>'
+    '<!-- END BLOCK: foot --></section>').encode('utf-8'))
+write_bytes(os.path.join(tplDir, 'main.html'), (
+    '<html><!-- START INSERT: part.html -->'
+    '<title>Мой блок</title>'
+    '<!-- START ASSIGN: item --><text>пункт</text>'
+    '<!-- END ASSIGN: item -->'
+    '<!-- START ASSIGN: foot --><foot>низ</foot>'
+    '<!-- END ASSIGN: foot -->'
+    '<!-- END INSERT: part.html --></html>').encode('utf-8'))
+insTpl = StrontiumTpl(os.path.join(tplDir, 'main.html'))
+insOut = insTpl.result()
+insTpl.assign('item', {'text': 'ещё'})
+ck.check('21.19: INSERT pulls the template in, ASSIGN fills its blocks',
+         '<h2>Мой блок</h2>' in insOut and
+         '<li>пункт</li>' in insOut and '<div>низ</div>' in insOut and
+         'INSERT' not in insOut and 'ASSIGN' not in insOut and
+         sorted(insTpl.blockNames()) == ['foot', 'item'], insOut)
+ck.check('21.19: the blocks of an inserted template are still assignable',
+         '<li>пункт</li>' in insTpl.result() and
+         '<li>ещё</li>' in insTpl.result())
+badInsert = ''
+try:
+    StrontiumTpl('<html><!-- START INSERT: nope.html -->'
+                 '<!-- END INSERT: nope.html --></html>',
+                 None).openFile('/no/such/dir/main.html')
+except StrontiumTplError as e:
+    badInsert = str(e)
+ck.check('21.19: an INSERT of a missing template is an error',
+         'nope.html' in badInsert, badInsert)
+ck.check('21.19: the comments are stripped only when asked',
+         StrontiumTpl().stripComments(
+             'a // one\nb /* two */ c "http://x" d') ==
+         'a \nb  c "http://x" d' and
+         StrontiumTpl('{a}//x').stripCommentsFlag is False)
+previewHtml = pagePhoto + pageVideo
+ck.check('21.19: the preview page is built by the template engine',
+         'preview_title' in pagePhoto and 'preview_text' in pagePhoto and
+         pagePhoto.count('<meta ') >= 6 and
+         '<video controls playsinline' in pageVideo and
+         pageVideo.count('<meta ') >= 8 and
+         '<<-' not in previewHtml, (pagePhoto[:200], pageVideo[:200]))
 
 # ===== 12.10 (29.12): the long-poll of the task state and the progress
 # updates of a task do not deadlock =====
