@@ -139,8 +139,13 @@ class AlbumsVideoConvertRules():
             # 9.7: MP4 is never touched (even when it is big or not H.264)
             return AlbumsVideoConvertRules.SKIP
         if not container or container == 'unknown':
-            # 3.1: the metadata did not parse the container: there is
-            # nothing to promise about the file, leave it alone
+            # 3.1: the metadata did not parse the container. The codec
+            # still tells whether a browser can play the file at all: a
+            # codec no browser plays (an old AVI uploaded before the
+            # parser knew it) is converted; otherwise the file is left
+            # alone, because nothing is known about its container
+            if codec and codec not in AlbumsVideoConvertRules.BROWSER_CODECS:
+                return AlbumsVideoConvertRules.CONVERT
             return AlbumsVideoConvertRules.SKIP
         if (container in AlbumsVideoConvertRules.REMUX_CONTAINERS and
                 codec == 'h264' and s.audioCopied(meta)):
@@ -183,6 +188,9 @@ class AlbumsVideoConvertRules():
             return 'пропущен: формат не распознан'
         if mode == AlbumsVideoConvertRules.REMUX:
             return 'ремукс без потерь: %s -> mp4/h264' % name
+        if not container:
+            return 'конвертация: %s, контейнер не распознан -> mp4/h264' % (
+                codec or '?')
         if audio and audio not in AlbumsVideoConvertRules.BROWSER_AUDIO:
             return 'конвертация: %s, звук %s -> mp4/h264 + aac' % (name,
                                                                    audio)

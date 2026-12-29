@@ -3065,6 +3065,14 @@ ck.check('12.10: an unknown container is left alone',
          rules.decide({'unknownContainer': True}, 'avi') == rules.SKIP and
          rules.reason({'unknownContainer': True}, 'avi') ==
          'пропущен: формат не распознан')
+ck.check('29.12: an unknown container with an old codec is converted',
+         rules.decide({'unknownContainer': True,
+                       'codec': 'mpeg1video'}, 'avi') == rules.CONVERT and
+         rules.decide({'unknownContainer': True,
+                       'codec': 'h264'}, 'avi') == rules.SKIP and
+         rules.reason({'unknownContainer': True, 'codec': 'mpeg1video'},
+                      'avi') ==
+         'конвертация: mpeg1video, контейнер не распознан -> mp4/h264')
 ck.check('12.10: the reason names the modes in words',
          rules.reason({'video': {'container': 'avi'}, 'codec': 'mjpeg'},
                       'avi') == 'конвертация: avi/mjpeg -> mp4/h264' and

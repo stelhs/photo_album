@@ -1809,15 +1809,23 @@ class AlbumsBlobs():
             return None
         tmpName = "%s.tmp.%d_%d.jpg" % (posterPath, os.getpid(),
                                         threading.get_ident())
-        for attempt in (pos, 0.0):
+        # 29.12: some builds of ffmpeg refuse the scale filter on the
+        # frames of a file with an unknown colour space ("swscaler:
+        # Unsupported input ... csp:unknown" — seen on sr90.org with
+        # ffmpeg 9.1 and a converted mp4): the frame is taken without
+        # the scale then, the tile shows a full-size poster
+        attempts = [(pos, True), (pos, False), (0.0, True), (0.0, False)]
+        for attempt, scale in attempts:
             try:
                 if os.path.isfile(tmpName):
                     os.remove(tmpName)
             except OSError:
                 pass
             args = [s.ffmpeg, '-v', 'error', '-ss', '%.2f' % attempt,
-                    '-i', path, '-frames:v', '1', '-vf', 'scale=480:-2',
-                    '-q:v', '4', '-y', tmpName]
+                    '-i', path, '-frames:v', '1']
+            if scale:
+                args += ['-vf', 'scale=480:-2']
+            args += ['-q:v', '4', '-y', tmpName]
             out = s._runTool(args, timeout=10)
             if (out is not None and os.path.isfile(tmpName) and
                     os.path.getsize(tmpName) > 0):
