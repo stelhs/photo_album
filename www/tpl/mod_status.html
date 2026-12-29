@@ -65,11 +65,16 @@
 
     <!-- 12.10: the background conversion of the videos a browser cannot
          play (todo6 2.7): the block hides itself on a machine where the
-         feature is off (the client role, 2.11) -->
+         feature is off (the client role, 2.11). The head (state, bars,
+         the current file, the buttons) and the log are separate
+         elements: the log is appended line by line, so its scroll and
+         the text selection survive the polling (29.12) -->
     <div class="status_block" id="status_videoconvert_block"
          style="display: none">
         <div class="section_title">Конвертация видео</div>
-        <div id="status_videoconvert"></div>
+        <div id="status_videoconvert_head"></div>
+        <div class="convert_log" id="status_videoconvert_log"
+             style="display: none"></div>
     </div>
 
     <div class="status_block">

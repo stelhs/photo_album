@@ -1,17 +1,17 @@
 <!-- ============================================================
-     The block «Конвертация видео» of the status page (ModStatus,
-     12.10, todo6 2.7): the state of the background task, the common
-     progress bar, the file that is converted now and the log of the
-     last run.
+     The head of the block «Конвертация видео» of the status page
+     (ModStatus, 12.10, todo6 2.7): the state of the background task,
+     the common progress bar, the file that is converted now and the
+     buttons ✕/▶. The log of the run is a separate element
+     (#status_videoconvert_log): its lines are appended one by one, so
+     the scroll and the text selection survive the polling (29.12).
      Marks: state_text, totals_text, percent, percent_bar, started_text,
-            finished_text, current_html, log_html.
+            current_html.
      Blocks:
        stop_btn - the red cross: stop the task (the task is running)
        start_btn - the green play: start or carry on the task
        current  - the file the conversion works on now
-       log      - the log lines of the last run
-       no_log   - the log is empty
-     Embedded into: mod_status.html (#status_videoconvert).
+     Embedded into: mod_status.html (#status_videoconvert_head).
      ============================================================ -->
 <div class="convert_block">
     <div class="convert_head">
@@ -41,14 +41,4 @@
             </a>
         <!-- END BLOCK: start_btn -->
     </div>
-    <!-- START BLOCK: no_log -->
-        <div class="empty_note">Конвертация ещё не запускалась</div>
-    <!-- END BLOCK: no_log -->
-    <!-- START BLOCK: log -->
-        <div class="convert_log" id="status_videoconvert_log">
-            <!-- START BLOCK: log_row -->
-                {html}
-            <!-- END BLOCK: log_row -->
-        </div>
-    <!-- END BLOCK: log -->
 </div>

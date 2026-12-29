@@ -1421,23 +1421,38 @@ rowTpl = open(os.path.join(TPL, 'w_status_convert_row.html'),
 commonJs3 = open(os.path.join(JS, 'common.js'), encoding='utf-8').read()
 ck.check('12.10: the status page has the block of the conversion (2.7)',
          'id="status_videoconvert_block"' in statusTpl2 and
-         'id="status_videoconvert"' in statusTpl2 and
+         'id="status_videoconvert_head"' in statusTpl2 and
+         'id="status_videoconvert_log"' in statusTpl2 and
          'Конвертация видео' in statusTpl2 and
          "this.renderVideoConvert(state['videoConvert'] || null)" in
          statusJs2 and
          'renderVideoConvert(convert) {' in statusJs2)
-ck.check('12.10: the block shows the bars, the file and the log (2.7)',
+ck.check('12.10: the block shows the bars, the file and the buttons (2.7)',
          'START BLOCK: stop_btn' in convTpl and
          'START BLOCK: start_btn' in convTpl and
          'status_videoconvert_stop' in convTpl and
          'status_videoconvert_start' in convTpl and
          'convert_bar_fill' in convTpl and
          'START BLOCK: current' in convTpl and
-         'START BLOCK: log' in convTpl and
+         'START BLOCK: log' not in convTpl and
          'convert_current' in curTpl and
          'percent_bar' in curTpl and
          'convert_row' in rowTpl and
          'kind_class' in rowTpl)
+ck.check('12.10: the log is appended line by line and keeps the scroll '
+         '(29.12)',
+         'renderConvertLog(convert) {' in statusJs2 and
+         "el.insertAdjacentHTML('beforeend', this.convertLogHtml(row))" in
+         statusJs2 and
+         "const runKey = String(convert['started'] || '')" in statusJs2 and
+         'this.convertLogRun = runKey' in statusJs2 and
+         'if (last && first > last + 1) {' in statusJs2 and
+         'el.scrollTop = el.scrollHeight' in statusJs2 and
+         'head.dataset.signature !== signature' in statusJs2 and
+         'el.innerHTML = tpl.result()' not in
+         statusJs2.split('renderVideoConvert(convert) {')[1].split(
+             '// 29.12: the log of the run')[0] and
+         "файлов к конвертации: %d, готово %d" in statusJs2)
 ck.check('12.10: the ✕ and ▶ buttons call the API (2.10)',
          "case 'videoConvertStart':" in statusJs2 and
          "case 'videoConvertStop':" in statusJs2 and

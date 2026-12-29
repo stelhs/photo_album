@@ -195,17 +195,29 @@ class Status():
             return s.taskState(user)
         try:
             deadline = time.time() + wait
-            with s._stateCond:
-                while s._stateVer == version:
+            # 12.10 (29.12): the condition lock is NEVER held while
+            # refreshSyncLock() runs. The state updates of a running
+            # task (the video conversion writes its progress every
+            # second) take Status.lock and then wake the waiters through
+            # this very condition; taking Status.lock (clearSyncLock/
+            # setSyncLock inside refreshSyncLock) while holding the
+            # condition was a lock inversion that deadlocked the whole
+            # site: the accept loop and every request stopped
+            while True:
+                with s._stateCond:
+                    if s._stateVer != version:
+                        break
                     left = deadline - time.time()
                     if left <= 0:
                         break
                     s._stateCond.wait(min(left, Status.LOCK_RECHECK))
-                    if s._stateVer == version:
-                        # 17.10: the lock file of a client synchronization
-                        # is read here too: armed - the site closes at
-                        # once, released - it opens at once
-                        s.refreshSyncLock()
+                    changed = s._stateVer != version
+                if changed or time.time() >= deadline:
+                    break
+                # 17.10: the lock file of a client synchronization is
+                # read here too: armed - the site closes at once,
+                # released - it opens at once
+                s.refreshSyncLock()
         finally:
             with s._stateCond:
                 s._waiters -= 1
@@ -901,6 +913,12 @@ class Status():
         Returns:
             bool: True when a lock was active and is released now.
         """
+        # 12.10 (29.12): this is called for EVERY HTTP request (the
+        # maintenance guard), so the common case - nothing is armed -
+        # must not take Status.lock: a task holds it while it writes its
+        # progress, and the request threads must not queue on it
+        if s._syncLock is None:
+            return False
         with s.lock:
             lock = s._syncLock
             s._syncLock = None

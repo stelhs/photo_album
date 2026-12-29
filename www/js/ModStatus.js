@@ -506,46 +506,100 @@ export class ModStatus extends ModuleBase {
     // controls at all (todo6 2.11)
     renderVideoConvert(convert) {
         const box = $$('status_videoconvert_block')
-        const el = $$('status_videoconvert')
-        if (!box || !el)
+        const head = $$('status_videoconvert_head')
+        if (!box || !head)
             return
         if (!convert || !convert['enabled'] || !convert['serverRole']) {
             box.style.display = 'none'
             return
         }
         box.style.display = ''
-        if (!this.blockChanged(el, JSON.stringify(convert)))
-            return
+        // 29.12: the head (state, bars, the file, the buttons) and the
+        // log are drawn apart. The head is redrawn only when its data
+        // changed; the log lines are appended one by one, so the scroll
+        // and the text selection of the log survive the polling
         const totals = convert['totals'] || {}
         const current = convert['current'] || null
-        const log = convert['log'] || []
         const running = !!convert['running'] ||
             convert['state'] == 'running'
         const percent = Math.max(0, Math.min(99,
             Number(convert['percent'] || 0)))
-        const tpl = this.ui.tplOpen('w_status_videoconvert.html')
-        tpl.assign(null, {
-            'state_text': escapeHtml(this.convertStateText(convert)),
-            'totals_text': escapeHtml(this.convertTotalsText(convert)),
-            'percent': percent,
-            'percent_bar': convert['state'] == 'done' && !running ?
-                100 : percent,
-            'started_text': escapeHtml(this.convertTimesText(convert))})
-        if (running)
-            tpl.assign('stop_btn')
-        else
-            tpl.assign('start_btn')
-        if (current && running)
-            tpl.assign('current',
-                       {'current_html': this.convertCurrentHtml(current)})
-        if (!log.length) {
-            tpl.assign('no_log')
-        } else {
-            tpl.assign('log')
-            for (let row of log)
-                tpl.assign('log_row', {'html': this.convertLogHtml(row)})
+        const headData = {
+            'state': convert['state'], 'running': running,
+            'available': convert['available'],
+            'enabled': convert['enabled'],
+            'serverRole': convert['serverRole'],
+            'totals': totals, 'current': current,
+            'percent': percent, 'started': convert['started'],
+            'finished': convert['finished']}
+        const signature = JSON.stringify(headData)
+        if (head.dataset.signature !== signature) {
+            head.dataset.signature = signature
+            const tpl = this.ui.tplOpen('w_status_videoconvert.html')
+            tpl.assign(null, {
+                'state_text': escapeHtml(this.convertStateText(convert)),
+                'totals_text': escapeHtml(this.convertTotalsText(convert)),
+                'percent': percent,
+                'percent_bar': convert['state'] == 'done' && !running ?
+                    100 : percent,
+                'started_text': escapeHtml(this.convertTimesText(convert))})
+            if (running)
+                tpl.assign('stop_btn')
+            else
+                tpl.assign('start_btn')
+            if (current && running)
+                tpl.assign('current',
+                           {'current_html': this.convertCurrentHtml(current)})
+            head.innerHTML = tpl.result()
         }
-        el.innerHTML = tpl.result()
+        this.renderConvertLog(convert)
+    }
+
+    // 29.12: the log of the run is appended line by line (every line of
+    // the journal has its number n): the rows already drawn are never
+    // recreated, so the scroll position and the selected text stay as
+    // the user left them. The bottom is followed only when the user is
+    // already at the bottom.
+    renderConvertLog(convert) {
+        const el = $$('status_videoconvert_log')
+        if (!el)
+            return
+        const log = convert['log'] || []
+        const runKey = String(convert['started'] || '')
+        if (this.convertLogRun !== runKey) {
+            // a new run (or the page is drawn for the first time)
+            this.convertLogRun = runKey
+            this.convertLogLast = 0
+            el.innerHTML = ''
+        }
+        if (!log.length) {
+            el.style.display = 'none'
+            return
+        }
+        el.style.display = ''
+        const last = Number(this.convertLogLast || 0)
+        const first = Number(log[0]['n'] || 0)
+        if (last && first > last + 1) {
+            // the oldest lines are gone from the journal: start again
+            el.innerHTML = ''
+            this.convertLogLast = 0
+        }
+        if (!this.convertLogLast && first > 1)
+            this.convertLogLast = first - 1
+        const bottom = (el.scrollTop + el.clientHeight) >=
+            (el.scrollHeight - 16)
+        let added = false
+        for (let row of log) {
+            const n = Number(row['n'] || 0)
+            if (n && n <= Number(this.convertLogLast || 0))
+                continue
+            el.insertAdjacentHTML('beforeend', this.convertLogHtml(row))
+            if (n)
+                this.convertLogLast = n
+            added = true
+        }
+        if (added && bottom)
+            el.scrollTop = el.scrollHeight
     }
 
     // 12.10: the state of the conversion in words (todo6 2.7)
@@ -564,12 +618,13 @@ export class ModStatus extends ModuleBase {
     convertTotalsText(convert) {
         const totals = convert['totals'] || {}
         const files = Number(totals['files'] || 0)
-        if (!files)
-            return ''
+        const skipped = Number(totals['skipped'] || 0)
+        if (!files && !skipped)
+            return 'к конвертации нечего'
         const done = Number(totals['done'] || 0)
         const errors = Number(totals['errors'] || 0)
-        const skipped = Number(totals['skipped'] || 0)
-        let text = sprintf('файлов %d из %d', done, files)
+        let text = sprintf('файлов к конвертации: %d, готово %d', files,
+                           done)
         if (skipped)
             text += sprintf(' · пропущено %d', skipped)
         if (totals['bytesBefore'])

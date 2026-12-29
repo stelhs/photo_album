@@ -240,6 +240,11 @@ class AlbumsVideoConvert():
     def logAdd(s, journal, text, kind='info'):
         """Adds a line to the log of the run (2.7, 10.3).
 
+        Every line carries a growing number (n): the status page appends
+        the new lines one by one instead of redrawing the whole block,
+        so the scroll and the text selection of the log survive the
+        polling (29.12).
+
         Args:
             journal (dict): the journal of the run.
             text (str): the line for the user (Russian).
@@ -248,7 +253,10 @@ class AlbumsVideoConvert():
             None: the method changes the journal in place.
         """
         rows = journal.setdefault('log', [])
-        rows.append({'at': now(), 'kind': str(kind), 'text': str(text)})
+        number = int(journal.get('logSeq') or 0) + 1
+        journal['logSeq'] = number
+        rows.append({'n': number, 'at': now(), 'kind': str(kind),
+                     'text': str(text)})
         if len(rows) > s.LOG_MAX:
             del rows[:len(rows) - s.LOG_MAX]
 
@@ -265,6 +273,7 @@ class AlbumsVideoConvert():
         return {'state': 'running',
                 'started': now(),
                 'finished': None,
+                'logSeq': 0,
                 'settings': s.settings(),
                 'totals': {'files': total,
                            'bytesTotal': bytesTotal,
@@ -532,12 +541,15 @@ class AlbumsVideoConvert():
         bytesTotal = sum(row.get('size') or 0 for row in todo)
         journal = s.journalNew(rows, len(todo), bytesTotal)
         s.logAdd(journal, "Найдено видео: %d, к конвертации: %d, "
-                 "пропущено: %d, объём: %s" % (
+                 "пропущено: %d, объём к конвертации: %s" % (
                      len(rows), len(todo), skipped, humanSize(bytesTotal)))
-        for row in rows:
-            if row.get('mode') == s.rules.SKIP:
-                s.logAdd(journal, "%s — %s" % (row.get('name'),
-                                               row.get('reason')), 'skip')
+        # 29.12: the log is about the files that are converted, not about
+        # every browser video of the storage (it was a list of hundreds
+        # of lines the owner could not read): the skipped ones are one
+        # number in the line above and one line here
+        if skipped:
+            s.logAdd(journal, "Пропущено (браузерные форматы и MP4): %d" %
+                     skipped, 'skip')
         s.journalSave(journal)
         if progress:
             progress.endPhase('done', text='Видео: %d, к конвертации: %d' % (

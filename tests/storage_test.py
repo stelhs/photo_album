@@ -3230,6 +3230,18 @@ ck.check('12.10: the original is kept in the originals cache (10.1 Ш8)',
          not os.path.isfile(blobs.blobPath('%s.avi' % aviHash,
                                            kind='video')) and
          not os.path.isfile(blobs.metaPath(aviHash, 'video')))
+convLog = (convert.journalLoad() or {}).get('log') or []
+ck.check('12.10: the log names the files to convert, not every browser video '
+         '(29.12)',
+         not any('— пропущен: MP4' in (r.get('text') or '')
+                 for r in convLog) and
+         any((r.get('text') or '').startswith('Пропущено (браузерные')
+             for r in convLog) and
+         all(r.get('n') for r in convLog) and
+         [r['n'] for r in convLog] == sorted(r['n'] for r in convLog) and
+         len({r['n'] for r in convLog}) == len(convLog) and
+         any(r.get('kind') == 'ok' for r in convLog),
+         [(r.get('n'), r.get('text')) for r in convLog])
 ck.check('12.10: the journal of the run is written (10.3)',
          os.path.isfile(convert.journalPath()) and
          (convert.journalLoad() or {}).get('state') == 'done' and
@@ -3407,6 +3419,111 @@ convWarningsEnd = albums.actualize()
 ck.check('12.10: the conversion checks closed the storage cleanly',
          len(convWarningsEnd) == 0 and
          albums.checkIntegrity().get('problemsCount') == 0)
+
+# ===== 12.10 (29.12): the long-poll of the task state and the progress
+# updates of a task do not deadlock =====
+
+ck.section('12.10: the long-poll does not deadlock with the progress')
+statusDead = pa.status
+statusDeadCls = type(statusDead)
+deadErrors = []
+origRefresh = statusDead.refreshSyncLock
+origRecheck = statusDeadCls.LOCK_RECHECK
+refreshIn = threading.Event()
+lockHeld = threading.Event()
+
+
+def slowRefresh():
+    # the waiter is inside the sync lock check; the other thread takes
+    # Status.lock (as a progress update does) and wakes the waiters
+    refreshIn.set()
+    lockHeld.wait(3.0)
+    return origRefresh()
+
+
+def waiterThread():
+    try:
+        statusDead.waitTaskState(None, 3)
+    except Exception as e:
+        deadErrors.append(e)
+
+
+def progressThread():
+    if not refreshIn.wait(3.0):
+        deadErrors.append('the waiter never reached the sync lock check')
+        return
+    try:
+        with statusDead.lock:
+            # a progress update of a running task: it holds Status.lock
+            # and then wakes the long-poll waiters through the condition
+            lockHeld.set()
+            time.sleep(0.3)
+            statusDead.stateChanged()
+    except Exception as e:
+        deadErrors.append(e)
+
+
+statusDead.refreshSyncLock = slowRefresh
+# LOCK_RECHECK is read from the class (Status.LOCK_RECHECK)
+statusDeadCls.LOCK_RECHECK = 0.05
+try:
+    deadWaiter = threading.Thread(target=waiterThread, daemon=True)
+    deadProgress = threading.Thread(target=progressThread, daemon=True)
+    deadWaiter.start()
+    deadProgress.start()
+    deadWaiter.join(6.0)
+    deadProgress.join(6.0)
+finally:
+    statusDead.refreshSyncLock = origRefresh
+    statusDeadCls.LOCK_RECHECK = origRecheck
+ck.check('12.10: a long-poll waiter and a task progress update never hang '
+         'the site (29.12)',
+         not deadWaiter.is_alive() and not deadProgress.is_alive() and
+         not deadErrors, (deadWaiter.is_alive(), deadProgress.is_alive(),
+                          deadErrors))
+
+# the real interleaving in a tight loop: waiters of /api/task and a task
+# that writes its progress under Status.lock at the same time
+statusDeadCls.LOCK_RECHECK = 0.005
+loopStop = {'v': False}
+loopErrors = []
+
+
+def loopWaiter():
+    while not loopStop['v']:
+        try:
+            statusDead.waitTaskState(None, 0.2)
+        except Exception as e:
+            loopErrors.append(e)
+            return
+
+
+def loopProgress():
+    while not loopStop['v']:
+        try:
+            with statusDead.lock:
+                statusDead._writeState()
+        except Exception as e:
+            loopErrors.append(e)
+            return
+        time.sleep(0.01)
+
+
+loopThreads = [threading.Thread(target=loopWaiter, daemon=True)
+               for _ in range(3)]
+loopThreads.append(threading.Thread(target=loopProgress, daemon=True))
+for thread in loopThreads:
+    thread.start()
+time.sleep(1.5)
+loopStop['v'] = True
+for thread in loopThreads:
+    thread.join(6.0)
+statusDeadCls.LOCK_RECHECK = origRecheck
+ck.check('12.10: a storm of long-polls and state writes ends by itself '
+         '(29.12)',
+         all(not thread.is_alive() for thread in loopThreads) and
+         not loopErrors,
+         ([t.is_alive() for t in loopThreads], loopErrors))
 
 # ===== final: summary after all operations =====
 

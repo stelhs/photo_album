@@ -1177,7 +1177,12 @@ value-помощники), где это не вредит скорости и �
   обновляет их опросом раз в 1.5 с.
   Конвертация видео (12.10): блок «Конвертация видео» рисует
   ModStatus.renderVideoConvert по полю videoConvert ответа (то же, что
-  albums.videoConvert().state()); кнопки ✕/▶ зовут
+  albums.videoConvert().state()); шапка блока (#status_videoconvert_head)
+  и лог (#status_videoconvert_log) — разные элементы: шапка
+  перерисовывается по подписи данных, строки лога дописывает
+  ModStatus.renderConvertLog по номеру строки n (журнал
+  AlbumsVideoConvert.logAdd), поэтому прокрутка и выделение текста не
+  сбрасываются опросом. Кнопки ✕/▶ зовут
   POST /api/status/videoconvert {action: start|stop} ->
   UiHttpHandlers.statusVideoConvert -> Status.cancelTask /
   Status.startVideoConvert. Задача фоновая (BACKGROUND_TASKS): сайт не
@@ -1205,6 +1210,12 @@ value-помощники), где это не вредит скорости и �
   /api/task, а TaskWindow.js (и Share.js на странице ссылки) показывает
   экран «Идут технические работы… Дождитесь, пожалуйста, их завершения».
   Клиент упал — через lockTimeout (60 с) сайт открывается сам.
+  Long-poll /api/task?wait= (Status.waitTaskState) проверяет файл замка
+  раз в LOCK_RECHECK=3 с, но refreshSyncLock зовётся ВНЕ замка условия
+  _stateCond: progress-обновление задачи держит Status.lock и будит
+  ожидающих через условие, а Status.lock берёт каждый HTTP-запрос
+  (maintenanceGuard -> checkSyncLock -> clearSyncLock) — старая
+  инверсия этих замков вешала весь сайт (12.10.10 ТЗ, 21.17 дизайна).
 
 8.6. Публичная ссылка.
   /s/<token> -> share.html + SharePage -> GET /api/share/<token> ->
