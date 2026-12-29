@@ -266,7 +266,7 @@ export class ModFolder extends ModuleBase {
         const mode = (folder['shareSubfolders'] === false) ?
             'Режим: только эта папка' : 'Режим: с подпапками'
         tpl.assign('share_box', {
-            'share_link': escapeHtml(window.location.origin + '/s/' +
+            'share_link': escapeHtml(siteOrigin() + '/s/' +
                                      folder['shareToken']),
             'share_mode': escapeHtml(mode)})
         if (folder['shareActive'] && !folder['shareExpired']) {

@@ -856,7 +856,8 @@ export function blobAddress(data) {
     const blobUrl = data && data['blobUrl'] ? String(data['blobUrl']) : ''
     if (!blobUrl)
         return ''
-    return window.location.origin + blobUrl
+    // 11.13: the public name of the site when it is set in the config
+    return siteOrigin() + blobUrl
 }
 
 

@@ -2081,6 +2081,46 @@ python-пакетов нет. Опционально используются py
      Cache-Control: private, no-store для приватного и private, max-age
      (86400) для постеров/миниатюр.
 
+19.10. Публичный адрес сайта (web_public_url) и работа за reverse-proxy
+     (требование владельца, 29.12). Ключ configs/http_server.conf
+     "web_public_url" — полный адрес сайта снаружи (например
+     "https://album.sr90.org"; имя без схемы считается https, хвостовой
+     слэш отбрасывается; пустое значение — «как пришёл запрос»,
+     по умолчанию пусто). Он нужен, когда сайт открывают по другому
+     адресу: через прокси на 443, по локальному IP, по старому имени и
+     порту. Где применяется:
+     * все абсолютные ссылки, которые отдают кнопки «скопировать»
+       (адрес страницы с фото/видео, прямой адрес файла
+       /photos/<hash>.<ext>, публичная ссылка /s/<token>): сервер
+       отдаёт "publicUrl" в /api/setup (config.publicUrl), клиент
+       строит их от него (common.js: setSiteUrl/siteOrigin/sitePageBase,
+       вызов в Ui при получении setup), а без него — от
+       window.location.origin, как раньше;
+     * og-теги страницы превью ссылки (PreviewPage.origin: og:url,
+       og:image, og:video) — чтобы мессенджер шёл за картинкой по
+       настоящему имени, а не по 4080;
+     * адрес запроса актуализации для клиента синхронизации:
+       .cache/actualize.json получает "url" (ExternalChanges.setServer),
+       и Sync.actualizeRequest шлёт POST <url>/api/actualize/request
+       туда, а не на "scheme://host:port" (старый формат без "url"
+       читается как раньше).
+     За прокси схему запроса сервер узнаёт из заголовка
+     X-Forwarded-Proto: https (Apache: RequestHeader set X-Forwarded-Proto
+     "https"): PreviewPage.origin строит https-адреса, даже если
+     web_public_url не задан, а Secure-cookie (secureCookies: "auto")
+     ставится, как для настоящего TLS (lib/HttpServer.py,
+     HttpConnection.secureCookies).
+19.11. Фотоальбом под своим именем (album.sr90.org, пример настройки).
+     Apache (порт 443, сертификат Let's Encrypt) принимает соединение и
+     проксирует всё на встроенный сервер фотоальбома
+     127.0.0.1:4080 (ProxyPass /, ProxyPreserveHost On, ProxyTimeout
+     600, RequestHeader X-Forwarded-Proto https). Встроенный сервер
+     продолжает слушать 4080 без TLS: старый адрес http://sr90.org:4080
+     работает как раньше. Шаблон виртуального хоста, выпуск сертификата
+     (certbot --apache -d album.sr90.org --redirect) и порядок
+     повторения — README, раздел «HTTPS»; на sr90.org то же самое
+     расписано в /root/docs/photo_album.txt.
+
 20. БЕЗОПАСНОСТЬ
 ----------------
 20.1. Авторизация обязательна для всех /api/*, кроме /api/setup, /api/login
@@ -2101,19 +2141,22 @@ python-пакетов нет. Опционально используются py
 20.9. Опасные операции (удаление папки/фото, закрытие шаринга, удаление
      архива/видео) требуют подтверждения в интерфейсе и/или confirm=1 в API.
 20.10. Ошибки: клиенту — короткое сообщение, подробности — в лог.
-20.11. HTTPS. Свой сервер умеет TLS напрямую: в configs/http_server.conf
-     включаются web_cert_file/web_key_file (PEM-сертификат и ключ) и
-     https-порт (обычно 443); Ui тогда сообщает клиенту схему https, а
-     secureCookies=auto включает Secure у cookie. Сертификат, которому
-     браузеры верят, — только настоящий (Let's Encrypt), самоподписанный
-     из certs/make_certs.sh годится лишь для отладки: браузер покажет
-     предупреждение. На sr90.org настоящий сертификат Let's Encrypt для
-     sr90.org уже стоит у Apache (/etc/letsencrypt/live/sr90.org/
-     fullchain.pem и privkey.pem, продление — таймер snap.certbot.renew):
-     его можно указать нашему серверу (порт 4443 или 443 вместо Apache)
-     либо поставить фотоальбом за Apache как reverse-proxy по HTTPS
-     (mod_proxy + ProxyPass на http://127.0.0.1:4080) — конкретные шаги в
-     README, раздел «HTTPS».
+20.11. HTTPS. Два способа:
+     * свой TLS напрямую: в configs/http_server.conf включаются
+       web_cert_file/web_key_file (PEM-сертификат и ключ) и https-порт;
+       Ui тогда сообщает клиенту схему https;
+     * за reverse-proxy с TLS (так сделано на sr90.org): Apache держит
+       443 и сертификат Let's Encrypt, проксирует на 127.0.0.1:4080,
+       передаёт Host (ProxyPreserveHost On) и X-Forwarded-Proto https;
+       публичный адрес задаётся ключом web_public_url (19.10), чтобы
+       ссылки и og-теги шли по настоящему имени.
+     Самоподписанный сертификат из certs/make_certs.sh годится только для
+     отладки: браузер покажет предупреждение, ему верят лишь настоящие
+     сертификаты (Let's Encrypt; выпуск и продление — certbot, таймер
+     snap.certbot.renew). Cookie сессии при https получают Secure
+     (secureCookies: "auto" — по TLS или по X-Forwarded-Proto: https
+     (19.10); "true" — принудительно). Конкретные шаги — README,
+     раздел «HTTPS».
 
 21. НАДЁЖНОСТЬ И АТОМАРНОСТЬ
 ----------------------------
@@ -2188,7 +2231,8 @@ python-пакетов нет. Опционально используются py
 
 23.2. Служебные и пользователи:
      GET  /api/setup[?v=<версия>]    шаблоны клиента, config (лимиты,
-                                     syncRole, syncConfigured), version
+                                     syncRole, syncConfigured, publicUrl —
+                                     19.10), version
                                      (хеш статики/шаблонов) и userInfo,
                                      если есть сессия; клиент, приславший
                                      свою версию ?v=, получает ответ БЕЗ
@@ -2530,7 +2574,7 @@ python-пакетов нет. Опционально используются py
      скрытые объекты), аудит (фильтры/страницы, JSON Lines, отсутствие
      паролей), статус (сводка, security, syncDisabled, restore ссылки),
      архивы (admin/пользователь, видимость, чужие архивы, ошибки).
-25.4. tests/storage_test.py — белый ящик хранилища и парсеров (406
+25.4. tests/storage_test.py — белый ящик хранилища и парсеров (410
      проверок, без HTTP): именование (normalizeTags, transliterate,
      titleToDirName, cleanLinkName, uniqueLinkName, normalizePath, kind/
      mime/sniff/ext, imageSizeByHeader), EXIF (JPEG/PNG/WebP/TIFF, нулевая
@@ -2604,7 +2648,7 @@ python-пакетов нет. Опционально используются py
      .cache/sync_trash, очистка блоба-сироты, локальный файл уходит на
      сервер, а не удаляется), задача синхронизации (startSync, wait,
      lastSync и sync в /api/status, taskTitle).
-25.8. tests/client_test.py — статические проверки клиента (138 проверок):
+25.8. tests/client_test.py — статические проверки клиента (140 проверок):
      шаблоны www/tpl/*.html (заголовочный комментарий, парность и
      вложенность START/END BLOCK, формат маркеров, ключевые блоки/метки
      photo_viewer/mod_folder/w_info_panel/body), ссылки из JS на шаблоны,
@@ -2631,6 +2675,13 @@ python-пакетов нет. Опционально используются py
      конвертацию» и полоса только во время прогона (29.12), кнопка
      «Удалить все видео» в блоке «Хранилище» (18.13: только роли client,
      два вопроса confirm перед запросом).
+25.11. Проверки 29.12 (публичный адрес сайта): web_public_url и
+     нормализация адреса (common.publicSiteUrl), origin превью по
+     настройке и по X-Forwarded-Proto, publicUrl в /api/setup, Secure у
+     cookie при X-Forwarded-Proto: https — features_test и storage_test;
+     клиент берёт адрес из setup и строит от него все копируемые ссылки
+     (common.js setSiteUrl/siteOrigin/sitePageBase, все места, где раньше
+     был window.location.origin) — client_test 19.10.
 25.10. Проверки 29.12 в двух словах: движок шаблонов lib/StrontiumTpl.py
      (метки и блоки как у JS, метки по умолчанию, INSERT + статический
      ASSIGN, ошибки, снятие комментариев, страница превью собирается
@@ -2642,8 +2693,8 @@ python-пакетов нет. Опционально используются py
      видео на роли server и без прав администратора — features_test 29.12;
      кнопка в шаблоне и два вопроса в ModStatus — client_test 29.12.
 25.9. Критерии готовности: всё из разделов 8–24 работает; python3
-     tests/run_all.py завершается с failed checks: 0 (1232 проверки:
-     http 54, client 138, storage 406, features 362, it 132,
+     tests/run_all.py завершается с failed checks: 0 (1242 проверки:
+     http 54, client 140, storage 410, features 366, it 132,
      reliability 70, sync 70);
      на пустом хранилище создаётся пользователь defaultUser и пустое
      дерево; на существующем хранилище миграции идут сами; сервер работает

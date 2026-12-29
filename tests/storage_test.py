@@ -2393,7 +2393,7 @@ if blobs.imageTool():
 # ===== 12.2: one size format for the whole project =====
 
 ck.section('sizes: the single format of the project')
-from common import humanSize
+from common import humanSize, publicSiteUrl
 
 sizeRows = [(0, '0.0 КБ'), (80, '0.1 КБ'), (512, '0.5 КБ'),
             (1024, '1.0 КБ'), (1536, '1.5 КБ'),
@@ -3622,7 +3622,33 @@ ck.check('12.11: the text of the page is escaped',
          '&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;' and
          'property="og:site_name"' in pagePhoto)
 
-# ===== 21.19: the template engine of the server lib/StrontiumTpl.py =====
+# 19.10: the public address of the site (web_public_url) for the links
+savedPublicUrl = pa.conf.photoalbum.get('web_public_url')
+ck.check('19.10: without web_public_url the address is the one asked',
+         pa.conf.photoalbum.get('web_public_url') in (None, '') and
+         preview.publicUrl() == '' and
+         preview.origin(tgConn) == 'http://sr90.org:4080')
+fwdConn = FakeConn({'User-Agent': 'TelegramBot', 'Host': 'album.sr90.org',
+                    'Accept': '*/*', 'X-Forwarded-Proto': 'https'})
+ck.check('19.10: the reverse proxy scheme is read from X-Forwarded-Proto',
+         preview.origin(fwdConn) == 'https://album.sr90.org',
+         preview.origin(fwdConn))
+pa.conf.photoalbum['web_public_url'] = 'https://album.sr90.org/'
+ck.check('19.10: web_public_url gives the public name for the links',
+         preview.publicUrl() == 'https://album.sr90.org' and
+         preview.origin(tgConn) == 'https://album.sr90.org' and
+         preview.origin(fwdConn) == 'https://album.sr90.org' and
+         publicSiteUrl('album.sr90.org/') == 'https://album.sr90.org' and
+         publicSiteUrl('') == '' and publicSiteUrl(None) == '')
+pa.conf.photoalbum['web_public_url'] = 'album.sr90.org'
+ck.check('19.10: a name without the scheme is taken as https',
+         preview.origin(tgConn) == 'https://album.sr90.org')
+if savedPublicUrl is None:
+    pa.conf.photoalbum.pop('web_public_url', None)
+else:
+    pa.conf.photoalbum['web_public_url'] = savedPublicUrl
+
+# ===== 21.19: the template engine of the server lib/StrontiumTpl.py ====
 
 ck.section('21.19: the template engine lib/StrontiumTpl.py')
 from StrontiumTpl import (StrontiumTpl, StrontiumTplError, tplGetBlocks,

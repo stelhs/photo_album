@@ -46,7 +46,8 @@ cp def_configs/photoalbum.conf def_configs/http_server.conf \
   только этот компьютер), `web_port` (8080; порты 80/443 требуют root),
   `web_www`; для https — `certs/make_certs.sh <IP или имя сервера>`, затем
   раскомментировать `web_cert_file`/`web_key_file` и поставить `web_port`
-  443;
+  443; `web_public_url` — адрес сайта снаружи (например
+  `https://album.sr90.org`), от него строятся все копируемые ссылки;
 - `configs/users.conf` — пользователи по умолчанию, сроки сессий и
   публичных ссылок (`defaultUser`, `sessionTimeout`, `adminSessionTimeout`,
   `shareLifetime`);
@@ -66,12 +67,12 @@ python3 -i photoalbum.py          # интерактивная консоль ph
 ```
 python3 tests/run_all.py           # все 7 наборов, свои временные папки и порты
 python3 tests/it_test.py           # 132 проверки API
-python3 tests/features_test.py     # 362 проверки API: роли, приватность, папки, поиск, теги, ссылки
-python3 tests/storage_test.py      # 406 проверок хранилища, актуализации, консоли
+python3 tests/features_test.py     # 366 проверок API: роли, приватность, папки, поиск, теги, ссылки
+python3 tests/storage_test.py      # 410 проверок хранилища, актуализации, консоли
 python3 tests/sync_test.py         # 70 проверок синхронизации (локально, без SSH)
 python3 tests/http_test.py         # 54 проверки встроенного HttpServer
 python3 tests/reliability_test.py  # 70 проверок надёжности хранилища
-python3 tests/client_test.py       # 138 проверок шаблонов и JS-модулей
+python3 tests/client_test.py       # 140 проверок шаблонов и JS-модулей
 ```
 
 Тесты поднимают собственный сервер в изолированной временной папке и рабочий
@@ -137,69 +138,113 @@ photoalbum >>> pa.users.list
 
 ### HTTPS
 
-Встроенный сервер умеет TLS сам: в `configs/http_server.conf` задаются
-`web_cert_file` (PEM-сертификат вместе с промежуточными) и `web_key_file`
-(закрытый ключ), а `web_port` — https-порт (обычно 443). Тогда адреса,
-которые сервер отдаёт наружу (og-теги, ссылки, адрес для клиента
-синхронизации), идут с `https://`, а `secureCookies: "auto"` включает
-cookie `Secure`.
+Самый простой надёжный путь — поставить фотоальбом за Apache (или nginx) с
+настоящим сертификатом Let's Encrypt: браузеры не показывают предупреждений,
+а мессенджеры разворачивают превью ссылок вместе со встроенным
+проигрывателем видео. Так сделано на `sr90.org` — альбом открыт как
+`https://album.sr90.org`, а встроенный сервер продолжает слушать свой порт
+`4080` (старый адрес работает как раньше).
 
-Сертификат `certs/make_certs.sh` — самоподписанный: браузер на нём пишет
-«подключение не защищено», годится он только для отладки. Чтобы
-предупреждения не было, нужен настоящий сертификат (Let's Encrypt). Он
-уже есть на `sr90.org`: его держит Apache (`/etc/letsencrypt/live/sr90.org/`
-— `fullchain.pem` и `privkey.pem`, продлевается сам таймером
-`snap.certbot.renew`). Варианты перевести фотоальбом на https:
+**1. Включить модули прокси в Apache и создать виртуальный хост** (Debian):
 
-1. **Свой сервер с тем же сертификатом** (порт 4443, Apache не трогаем):
+```
+a2enmod proxy proxy_http headers ssl
+```
 
-   ```
-   "web_port": 4443,
-   "web_cert_file": "/etc/letsencrypt/live/sr90.org/fullchain.pem",
-   "web_key_file": "/etc/letsencrypt/live/sr90.org/privkey.pem",
-   ```
+`/etc/apache2/sites-available/album.sr90.org.conf` (порт 80 — только для
+выпуска сертификата и редиректа на https):
 
-   Сайт открывается по `https://sr90.org:4443/`. Файлы Let's Encrypt читает
-   только root, поэтому сервис photoalbum должен работать от root (или
-   нужно скопировать сертификат в доступное место и обновлять копию после
-   продления). Порт 443 занят Apache, поэтому 4443.
+```apache
+<VirtualHost *:80>
+    ServerName album.sr90.org
+    ServerAdmin webmaster@localhost
+    DocumentRoot /storage/www
 
-2. **Фотоальбом за Apache** (красивый адрес `https://sr90.org/album/…`, порт
-   443, сертификат уже настроен Apache):
+    ErrorLog ${APACHE_LOG_DIR}/album-error.log
+    CustomLog ${APACHE_LOG_DIR}/album-access.log combined
 
-   ```
-   a2enmod proxy proxy_http headers
-   ```
+    ProxyRequests Off
+    ProxyPreserveHost On
+    # the ACME challenge of certbot is answered from the disk, not proxied
+    ProxyPass /.well-known/acme-challenge/ !
+    ProxyPass / http://127.0.0.1:4080/
+    ProxyPassReverse / http://127.0.0.1:4080/
+    # big video uploads and downloads take time
+    ProxyTimeout 600
+</VirtualHost>
+```
 
-   в `<VirtualHost *:443>` (файл `/etc/apache2/sites-available/000-default.conf`):
+```
+a2ensite album.sr90.org
+apache2ctl configtest && systemctl reload apache2
+```
 
-   ```
-   ProxyPass        /album/ http://127.0.0.1:4080/
-   ProxyPassReverse /album/ http://127.0.0.1:4080/
-   RequestHeader    set X-Forwarded-Proto "https"
-   ```
+**2. Выпустить сертификат и получить https-хост** (DNS-имя
+`album.sr90.org` должно уже указывать на сервер):
 
-   и перезапуск `systemctl reload apache2`. Фотоальбом при этом остаётся на
-   `web_port: 4080` без TLS, но в `configs/http_server.conf` надо поставить
-   `"secureCookies": "true"`, чтобы cookie сессии шли только по https.
-   Минус: адреса внутри приложения строятся от корня (`/photos/...`,
-   `/api/...`, `/s/...`) — при `ProxyPass` на подпуть их нужно закрывать
-   ещё и отдельными `ProxyPass /photos/`, `ProxyPass /api/`, `ProxyPass /s/`
-   и т. д. (то есть отдавать под отдельным именем хоста, например
-   `album.sr90.org`, где путь от корня, — проще и надёжнее).
+```
+certbot --apache -d album.sr90.org --non-interactive --agree-tos \
+        --redirect --keep-until-expiring
+```
 
-3. **Отдельное имя хоста** (`album.sr90.org`): новый `<VirtualHost *:443>`
-   с `ServerName album.sr90.org`, тем же сертификатом (или своим, выпущенным
-   `certbot --apache -d album.sr90.org`) и `ProxyPass / http://127.0.0.1:4080/`
-   — адреса приложения от корня работают без правок.
+certbot выпустит сертификат (`/etc/letsencrypt/live/album.sr90.org/`),
+создаст `album.sr90.org-le-ssl.conf` (443, скопировав туда `ProxyPass`) и
+добавит редирект с 80 на https. Продление — таймер `snap.certbot.renew`.
 
-После переключения на https:
-- в `configs/http_server.conf` `secureCookies` можно оставить `"auto"` —
-  cookie станут `Secure` сами (вариант 1) или поставить `"true"`
-  (за прокси, варианты 2–3);
-- сообщения о превью ссылок в мессенджерах станут полными: встроенное
-  воспроизведение видео в чате у Telegram и Viber требует именно HTTPS;
-- брандмауэр/роутер: открыть 443 (или 4443), если сайт нужен снаружи.
+**3. Дописать в файл 443 (`album.sr90.org-le-ssl.conf`)** — кроме
+`ProxyPass` и `ProxyTimeout 600`, которые уже там:
+
+```apache
+    # the site builds its links and cookies from the scheme the request
+    # came with: behind the proxy it has to be told it is HTTPS
+    RequestHeader set X-Forwarded-Proto "https"
+```
+
+```
+apache2ctl configtest && systemctl reload apache2
+```
+
+**4. Прописать публичный адрес в фотоальбоме** —
+`configs/http_server.conf`:
+
+```
+"web_public_url": "https://album.sr90.org",
+```
+
+и перезапустить (`systemctl restart photoalbum`). Теперь все ссылки,
+которые копируют кнопки просмотрщика (адрес страницы с фото, прямой адрес
+файла `/photos/<hash>.<ext>`, публичная ссылка `/s/<token>`), og-теги
+превью и адрес запроса актуализации для клиента синхронизации строятся от
+`https://album.sr90.org` — даже если саму страницу открыли по
+`http://sr90.org:4080`.
+
+**5. Загрузка больших видео.** `mod_proxy_http` при больших телах запроса
+складывает их во временный файл каталога `TMPDIR` (по умолчанию `/tmp`, а
+это часто tmpfs на 1 ГБ). Каталог для спула вынесен на диск:
+
+```
+mkdir -p /storage/apache_spool && chown www-data:www-data /storage/apache_spool \
+    && chmod 700 /storage/apache_spool
+mkdir -p /etc/systemd/system/apache2.service.d
+cat > /etc/systemd/system/apache2.service.d/tmpdir.conf <<'EOF'
+[Service]
+Environment=TMPDIR=/storage/apache_spool
+EOF
+systemctl daemon-reload && systemctl restart apache2
+```
+
+**Что получается:**
+
+- `https://album.sr90.org/` — сайт по https, сертификат настоящий;
+- `http://album.sr90.org/` — редирект на https (301);
+- `http://sr90.org:4080/` — встроенный сервер, работает как раньше;
+- cookie сессии при https получают `Secure` (при `secureCookies: "auto"`);
+- скопированные ссылки всегда ведут на `https://album.sr90.org/...`.
+
+**Без Apache** можно включить TLS прямо во встроенном сервере: в
+`configs/http_server.conf` задать `web_cert_file`/`web_key_file` (PEM) и
+https-порт. Сертификат `certs/make_certs.sh` — самоподписанный, браузер на
+нём покажет «подключение не защищено»: он годится только для отладки.
 
 ### Первый вход
 
@@ -963,12 +1008,12 @@ Photo_album/
 │   ├── run_all.py           # запуск всех наборов, итог 0 failed
 │   ├── testlib.py           # общий каркас: порты, рабочая папка, Client, check
 │   ├── it_test.py           # 132 проверки API
-│   ├── features_test.py     # 362 проверки API (роли, папки, поиск, теги, ссылки)
-│   ├── storage_test.py      # 406 проверок хранилища, актуализации, консоли
+│   ├── features_test.py     # 366 проверок API (роли, папки, поиск, теги, ссылки)
+│   ├── storage_test.py      # 410 проверок хранилища, актуализации, консоли
 │   ├── sync_test.py         # 70 проверок синхронизации (без SSH)
 │   ├── reliability_test.py  # 70 проверок надёжности
 │   ├── http_test.py         # 54 проверки lib/HttpServer.py
-│   ├── client_test.py       # 138 проверок шаблонов и JS
+│   ├── client_test.py       # 140 проверок шаблонов и JS
 │   ├── exif_fixture.py      # сборка тестовых EXIF-блоков для тестов
 │   └── fixtures/            # clip.mp4 (2 c), test.png, test.jpg
 ├── src/
@@ -1115,7 +1160,8 @@ Photo_album/
 | `videoConvertKeepDays` | 30 | сколько дней держать оригинал сконвертированного видео |
 | `videoConvertMinMB` | 0 | порог размера (0 — конвертируется всё несовместимое) |
 | `videoConvertMp4` | `false` | MP4 не конвертируется никогда |
-| `secureCookies` | `auto` | флаг Secure у cookie сессии: `auto`/`true`/`false` |
+| `web_public_url` | `` | публичный адрес сайта (`https://album.sr90.org`): от него строятся ссылки кнопок «скопировать», og-теги превью и адрес запроса актуализации для клиента синхронизации; пусто — как пришёл запрос |
+| `secureCookies` | `auto` | флаг Secure у cookie сессии: `auto`/`true`/`false` (`auto` — по TLS или по `X-Forwarded-Proto: https` от прокси) |
 | `maxUploadSize` | 40000000 | лимит тела обычных запросов (json/form); на загрузку
   медиа не действует (см. `maxPhotoSize`/`maxVideoSize`) |
 | `sync.<имя>.role` | `server` | роль записи: `server` — источник правды (кнопки синхронизации нет), `client` — с этим сервером можно синхронизироваться (запись видна в списке серверов «Статуса») |
@@ -1494,7 +1540,7 @@ HTTP 404). Ошибки авторизации — `errCode: "authErr"` (HTTP 40
 `storage/` проекта не трогается. Единый запуск:
 
 ```
-python3 tests/run_all.py                 # все 7 наборов (1232 проверки, ~2 мин)
+python3 tests/run_all.py                 # все 7 наборов (1242 проверки, ~2 мин)
 python3 tests/run_all.py features_test   # один или несколько наборов
 python3 tests/run_all.py --list          # список наборов
 ```
@@ -1504,12 +1550,12 @@ python3 tests/run_all.py --list          # список наборов
 | Набор | Проверок | Что проверяет |
 |---|---|---|
 | `it_test.py` | 132 | API: сессии, загрузка, квота, архивы, публичные ссылки, Range, режим обслуживания |
-| `features_test.py` | 362 | роли/права/приватность, папки, копирование/перенос/удаление, лимиты загрузки, поиск, аудит, статус, restore, архивы, публичные ссылки (обложки без cookie, крошки), замок синхронизации (503), шаблоны `/api/setup`, превью ссылок (Open Graph), дедупликация сконвертированных видео |
-| `storage_test.py` | 406 | актуализация и импорт файлов, ссылки/блобы, restoreLinks, миграции, сводка/топы, EXIF, AVI/MKV/MP4-парсеры, имя/путь-хелперы, части `Album`, единый формат размеров, замок синхронизации, миниатюры/превью по запросу, long-poll задач, конвертация видео (правила, подмена блоба, обрыв на каждом шаге, отмена), long-poll и прогресс задачи не встают намертво, превью ссылок, дедупликация сконвертированных видео |
+| `features_test.py` | 366 | роли/права/приватность, папки, копирование/перенос/удаление, лимиты загрузки, поиск, аудит, статус, restore, архивы, публичные ссылки (обложки без cookie, крошки), замок синхронизации (503), шаблоны `/api/setup`, превью ссылок (Open Graph), дедупликация сконвертированных видео |
+| `storage_test.py` | 410 | актуализация и импорт файлов, ссылки/блобы, restoreLinks, миграции, сводка/топы, EXIF, AVI/MKV/MP4-парсеры, имя/путь-хелперы, части `Album`, единый формат размеров, замок синхронизации, миниатюры/превью по запросу, long-poll задач, конвертация видео (правила, подмена блоба, обрыв на каждом шаге, отмена), long-poll и прогресс задачи не встают намертво, превью ссылок, дедупликация сконвертированных видео |
 | `reliability_test.py` | 70 | обрыв загрузки, нехватка места, битые метаданные, проверка архива, синхронизация, fillMeta |
 | `http_test.py` | 54 | сам `HttpServer`: CSRF, Range/ETag/304/416, keep-alive, gzip, лимиты, 230 последовательных соединений (утечка `_connections`), gzip и версия статики |
 | `sync_test.py` | 70 | синхронизация без SSH: конфиг, состояние/манифест, разбор вывода rsync, план, полный прогон, замок сайта на сервере (heartbeat/финиш/таймаут) |
-| `client_test.py` | 138 | шаблоны (парность блоков, ссылки), граф импортов/экспортов JS, статика `index.html`/`share.html`, публичная страница (крошки, без «..», экран обслуживания), единый формат размеров, быстродействие на телефоне (long-poll, порции по 100, миниатюры/превью, ленивый PhotoSwipe), очередь загрузки (крестик/«▶», повтор при обрыве связи), кружок HD и строка разрешения, приоритет открытого фото (ViewerLoads, ?priority=1), карточка фото модальным окном (PhotoCard), карандаш и корзина просмотрщика, удаление выбранных плиток, файл предупреждения «Статуса», клавиша Del и строка видео, блок «Конвертация видео» и дописываемый лог |
+| `client_test.py` | 140 | шаблоны (парность блоков, ссылки), граф импортов/экспортов JS, статика `index.html`/`share.html`, публичная страница (крошки, без «..», экран обслуживания), единый формат размеров, быстродействие на телефоне (long-poll, порции по 100, миниатюры/превью, ленивый PhotoSwipe), очередь загрузки (крестик/«▶», повтор при обрыве связи), кружок HD и строка разрешения, приоритет открытого фото (ViewerLoads, ?priority=1), карточка фото модальным окном (PhotoCard), карандаш и корзина просмотрщика, удаление выбранных плиток, файл предупреждения «Статуса», клавиша Del и строка видео, блок «Конвертация видео» и дописываемый лог |
 
 Особенности запуска:
 

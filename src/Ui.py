@@ -36,7 +36,13 @@ class Ui():
         # asks for actualization with POST /api/actualize/request)
         scheme = 'https' if (conf.get('web_cert_file') and
                              conf.get('web_key_file')) else 'http'
-        s.pa.externalChanges.setServer(conf['web_port'], scheme)
+        # 19.10: the public address of the site (web_public_url), when it
+        # is set: the links of the pages and the address of the sync
+        # request use it instead of the address the site was opened by
+        publicUrl = s.publicUrl()
+        if publicUrl.startswith('https://'):
+            scheme = 'https'
+        s.pa.externalChanges.setServer(conf['web_port'], scheme, publicUrl)
 
         s.httpHandlers = Ui.HttpHandlers(s)
         s.shareHandlers = Ui.ShareHandlers(s)
@@ -58,6 +64,23 @@ class Ui():
 
     def name(s):
         return s._name
+
+    def publicUrl(s):
+        """The public address of the site from the configuration (19.10).
+
+        configs/http_server.conf: "web_public_url" (for example
+        "https://album.sr90.org"). It is needed when the site is opened
+        by another address: through a reverse proxy on 443, by a local
+        IP, by the old name and port. Every absolute link the pages give
+        out (the copy buttons of the viewer, the public share link, the
+        og-tags of the link preview) is built from it; empty (the
+        default) means "as the request came".
+
+        Returns:
+            str: "https://album.sr90.org" without a trailing slash, or
+                "" when the public address is not set.
+        """
+        return publicSiteUrl(s.conf.photoalbum.get('web_public_url'))
 
 
     def securityEvent(s, kind, detail=''):

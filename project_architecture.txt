@@ -676,7 +676,11 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   /photos/<hash>.<ext> (?raw=1 и ?download=1 — всегда файл; Accept,
   начинающийся с image/, video/, audio/, application/ — файл; робот или
   Accept: text/html — страница); origin(conn) — абсолютный адрес сайта по
-  заголовку Host; blobPage(hash, blobName, conn) — страница превью блоба
+  заголовку Host (или публичный адрес web_public_url, Ui.publicUrl — он
+  главнее: og-теги должны вести на настоящее имя сайта; без него при
+  X-Forwarded-Proto: https схема берётся из заголовка прокси);
+  publicUrl() — тот же адрес (через Ui, а без UI — из conf);
+  blobPage(hash, blobName, conn) — страница превью блоба
   (фото: og:image = сам файл ?raw=1 + ширины/высоты; видео: og:video = mp4
   ?raw=1, og:video:type, og:image = /posters/<hash>.jpg, og:video:duration);
   sharePage(token, album, relPath, conn) — страница превью публичной папки
@@ -731,6 +735,11 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   stat); (2) processRequest() — если есть .cache/actualize.request и
   хранилище свободно (нет задачи и нет замка), файл удаляется и
   запускается актуализация (request() -> Status.startActualize).
+  Ключ и адрес для клиента синхронизации (setServer(port, scheme, url)):
+  .cache/actualize.json получает "port", "scheme" и, если у сайта есть
+  публичный адрес (web_public_url, 19.10), "url" — тогда клиент
+  (Sync.actualizeRequest) шлёт POST <url>/api/actualize/request по нему;
+  старый ключ без "url" читается как "scheme://host:port".
   Ключ и адрес для клиента синхронизации: .cache/actualize.json
   {key, port, scheme} (права 0600) — key() создаёт ключ один раз,
   setServer(port, scheme) пишет адрес сайта (его зовёт Ui при старте),
@@ -793,6 +802,10 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   (обычного и потокового), Range/ETag/gzip/keep-alive, CSRF, ответы
   Response/FileResponse, коды ошибок по errCode. Ничего не знает о
   фотоальбоме: только HTTP.
+  Флаг Secure у cookie (21.3.2): HttpServer.secureCookies (None — «auto»)
+  — ставится, когда соединение TLS или (19.10) когда запрос пришёл через
+  reverse-proxy с TLS и несёт X-Forwarded-Proto: https; True/False —
+  принудительно (ключ secureCookies: "true"/"false").
   Статика (21.5): staticVersion() — короткий хэш имён/размеров/mtime всех
   текстовых файлов www/ (помнится staticTtl=2 с); staticBody(file, ext)
   читает файл, подставляет версию в адреса (versionHtml — asset-ссылки
@@ -804,10 +817,33 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   получают версию в адресах скриптов и стилей.
 
 ---------------------------------------------------------------------
+4.8. Клиентские ссылки «скопировать» и публичный адрес сайта (19.10).
+  Все абсолютные адреса в интерфейсе строятся одной парой функций из
+  www/js/common.js: siteOrigin() — «<схема>://<хост>» и sitePageBase() —
+  адрес самой SPA-страницы (со слэшем на конце). Их задаёт setSiteUrl(url),
+  его зовёт Ui при получении /api/setup (config.publicUrl, ключ
+  web_public_url); без адреса они равны window.location.origin (и
+  origin + pathname для страницы). Кто пользуется: ModuleBase.
+  slideLinkUrl (ссылка на страницу с фото), PhotoViewer.blobAddress и
+  PhotoViewer_Video.videoBlobAddress (прямой адрес файла
+  /photos/<hash>.<ext>), PhotoViewer_Video.videoSiteAddress (страница с
+  видео), ModFolder.assignShareBox и ModAlbumTree.showShareBox
+  (публичная ссылка /s/<token>). Поэтому ссылка, скопированная на
+  странице, открытой по http://sr90.org:4080, всё равно ведёт на
+  https://album.sr90.org/....
+
 5. HTTP-СЛОЙ: Ui, UiHttpHandlers, UiShareHandlers
 ---------------------------------------------------------------------
 Ui (src/Ui.py) создаёт HttpServer, отдаёт статику www/, шаблоны из
 www/tpl (GET /api/setup), регистрирует обработчики:
+  Ui.publicUrl() — публичный адрес сайта из configs/http_server.conf
+  (web_public_url, нормализует common.publicSiteUrl: без хвостового
+  слэша, имя без схемы — https); пусто — «как пришёл запрос». При
+  старте адрес (и схема https из него) уходит в
+  ExternalChanges.setServer(port, scheme, url) — в .cache/actualize.json
+  появляется "url", и клиент синхронизации шлёт запрос актуализации туда
+  (19.10 ТЗ). Тот же адрес отдаётся клиенту в /api/setup (config.
+  publicUrl) и берётся PreviewPage.origin;
   UiHttpHandlers  — приватные /api/*: login/logout/user, users,
                     folders/folder (+ create/update/delete/date/share),
                     медиа (загрузка, скачивание, постер, метаданные,
@@ -848,10 +884,10 @@ www/tpl (GET /api/setup), регистрирует обработчики:
     никогда); без ?size — оригинал (тоже immutable, имя = sha256);
   - GET /api/task?wait=<до 25> — long-poll (Status.waitTaskState, см. 4.1);
   - GET /api/setup — version (хеш статики/шаблонов, тот же, что ?v= в
-    адресах), config, userInfo (пользователь приходит вместе с setup,
-    отдельный /api/user на первой загрузке не нужен) и templates — только
-    если клиент не прислал ?v=<своя версия> (шаблоны в памяти,
-    _tplCache);
+    адресах), config (лимиты, syncRole/syncServers, publicUrl — 19.10),
+    userInfo (пользователь приходит вместе с setup, отдельный /api/user
+    на первой загрузке не нужен) и templates — только если клиент не
+    прислал ?v=<своя версия> (шаблоны в памяти, _tplCache);
   - GET /api/folders — короткие строки и кэш на 2 с (albumsList, см. 3.8).
 
 ---------------------------------------------------------------------
@@ -1750,6 +1786,10 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     pa.preview.isCrawler(conn)          # робот ли это (нужен объект conn)
     pa.preview.blobPage(hash, '<hash>.jpg', conn)   # Response с HTML
     pa.preview.sharePage(token, album, '', conn)
+    pa.ui.publicUrl()                   # 'https://album.sr90.org' или ''
+                                        #   (ключ web_public_url)
+    pa.externalChanges.readKeyFile()    # .cache/actualize.json: key, port,
+                                        #   scheme, url
     pa.preview.metaRows({'title': 'x', 'image': 'http://...'})  # строки
     # мета-тегов: [{'attr': 'property', 'name': 'og:image', ...}, ...]
     # страница превью так же собирается шаблоном вручную:

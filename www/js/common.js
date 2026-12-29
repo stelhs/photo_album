@@ -208,3 +208,31 @@ function copyToClipboard(text) {
         }
     })
 }
+
+
+// 11.13: the public address of the site from http_server.conf
+// ("web_public_url", for example "https://album.sr90.org"). Every
+// absolute link the pages give out (the copy buttons of the viewer,
+// the public share link) is built from it, so a page opened by its
+// local address still copies the real name of the site. An empty value
+// means "as the page was opened" (window.location.origin).
+let sitePublicUrl = ''
+
+function setSiteUrl(url) {
+    let value = String(url || '').trim()
+    while (value.length && value.endsWith('/'))
+        value = value.slice(0, -1)
+    sitePublicUrl = value
+}
+
+function siteOrigin() {
+    return sitePublicUrl || window.location.origin
+}
+
+// the address of the SPA page itself: the public name at its root, or
+// the address the page was opened by when no name is set
+function sitePageBase() {
+    if (sitePublicUrl)
+        return sitePublicUrl + '/'
+    return window.location.origin + window.location.pathname
+}

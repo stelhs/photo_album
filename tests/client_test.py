@@ -1250,7 +1250,8 @@ ck.check('the viewer copies the link of the photo in this folder (11.12)',
          "'photoLink': (hash) => this.slideLinkUrl(hash)" in baseJs and
          'slideLinkUrl(hash)' in baseJs and
          "mklink('folder', {'path': this.path || ''" in baseJs and
-         "window.location.origin + window.location.pathname" in baseJs)
+         # 19.10: the link is built from the public address of the site
+         'return sitePageBase() + hashPath' in baseJs)
 ck.check('a link opened without a login comes back after the login '
          '(24.11)',
          'redirectLogin()' in uiJs and
@@ -1314,7 +1315,7 @@ ck.check('the photo viewer has both copy buttons (11.12/11.13)',
          'export function blobAddress(data)' in viewerJs and
          "itemData['blobUrl'] = linkEl.dataset.photoBlob || ''" in viewerJs and
          'export function copyLinkOrShow(url, title)' in viewerJs and
-         'window.location.origin + blobUrl' in viewerJs and
+         'return siteOrigin() + blobUrl' in viewerJs and
          'data-photo-blob="{blobUrl}"' in open(
              os.path.join(TPL, 'w_photo_tile.html'), encoding='utf-8').read() and
          "'blobUrl': escapeHtml(photo['blobUrl'] || '')" in folderJs2 and
@@ -1328,7 +1329,7 @@ ck.check('the video viewer has both copy buttons (11.12/11.13)',
          'export function videoSiteAddress(item)' in videoJs2 and
          'export function videoBlobAddress(item)' in videoJs2 and
          "mklink('folder', {'path': path, 'video': item.hash})" in videoJs2 and
-         "window.location.origin + blobUrl" in videoJs2 and
+         'return siteOrigin() + blobUrl' in videoJs2 and
          "'blobUrl': row['blobUrl'] || ''" in videoJs2 and
          "'folderPath': folderPath || firstFolder" in videoJs2 and
          'if (!(provider && provider.sharePage)) {' in videoJs2 and
@@ -1523,5 +1524,37 @@ ck.check('29.12: the deletion asks the owner twice before it posts',
          'if (!this.syncIsClient())' in deleteBody and
          deleteBody.index('confirm(') <
          deleteBody.index("'/api/status/videos/delete'"))
+
+# ===== 19.10: the public address of the site in the copied links =====
+
+ck.section('19.10: the public address of the site')
+commonJs4 = open(os.path.join(JS, 'common.js'), encoding='utf-8').read()
+uiJs4 = open(os.path.join(JS, 'Ui.js'), encoding='utf-8').read()
+modBaseJs = open(os.path.join(JS, 'ModuleBase.js'), encoding='utf-8').read()
+treeJs = open(os.path.join(JS, 'ModAlbumTree.js'), encoding='utf-8').read()
+folderJs = open(os.path.join(JS, 'ModFolder.js'), encoding='utf-8').read()
+viewerJs = open(os.path.join(JS, 'PhotoViewer.js'), encoding='utf-8').read()
+videoJs3 = open(os.path.join(JS, 'PhotoViewer_Video.js'),
+                encoding='utf-8').read()
+ck.check('19.10: the pages take the public address from the setup',
+         'function setSiteUrl(url) {' in commonJs4 and
+         'function siteOrigin() {' in commonJs4 and
+         'function sitePageBase() {' in commonJs4 and
+         'return sitePublicUrl || window.location.origin' in commonJs4 and
+         "setSiteUrl(this.config['publicUrl'])" in uiJs4 and
+         'publicUrl' in uiJs4)
+ck.check('19.10: every copied link is built from the public address',
+         'return sitePageBase() + hashPath' in modBaseJs and
+         'siteOrigin() +\n                (resp[\'link\']' in treeJs and
+         "siteOrigin() + '/s/' +" in folderJs and
+         'return siteOrigin() + blobUrl' in viewerJs and
+         'return siteSitePlaceholder' not in videoJs3 and
+         'return siteOrigin() + blobUrl' in videoJs3 and
+         'return sitePageBase() +' in videoJs3 and
+         'window.location.origin +' not in viewerJs and
+         'window.location.origin +' not in videoJs3 and
+         'window.location.origin +' not in modBaseJs and
+         'window.location.origin +' not in treeJs and
+         'window.location.origin +' not in folderJs)
 
 ck.finish('client checks')

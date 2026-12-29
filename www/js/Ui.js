@@ -498,6 +498,10 @@ export class Ui {
                 if (resp['version'] && resp['templates'])
                     this.templatesVersion = resp['version']
                 this.config = resp['config'] || {}
+                // 11.13: the public name of the site for the links the
+                // pages copy (web_public_url of http_server.conf)
+                if (typeof setSiteUrl === 'function')
+                    setSiteUrl(this.config['publicUrl'])
                 if (resp['userInfo'])
                     this.userInfo = resp['userInfo']
                 if (Object.keys(this.templates || {}).length == 0)

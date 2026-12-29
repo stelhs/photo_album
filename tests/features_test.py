@@ -1394,6 +1394,36 @@ st, out = alice.json('GET', '/api/status')
 ck.check('status is available to users without the security block',
          st == 200 and 'summary' in out and 'security' not in out,
          (st, list(out.keys())))
+# 19.10: behind a reverse proxy with TLS the session cookie is Secure
+cookieClient = Client(PORT)
+st, hdrs, data = cookieClient.req('POST', '/api/login',
+                                  {'login': 'admin', 'password': 'admin'},
+                                  headers={'X-Forwarded-Proto': 'https'})
+ck.check('19.10: X-Forwarded-Proto=https makes the cookie Secure',
+         st == 200 and 'secure' in (hdrs.get('set-cookie') or '').lower(),
+         (st, hdrs.get('set-cookie')))
+cookieClient2 = Client(PORT)
+st, hdrs, data = cookieClient2.req('POST', '/api/login',
+                                   {'login': 'admin', 'password': 'admin'})
+ck.check('19.10: a plain request keeps the cookie without Secure',
+         st == 200 and 'secure' not in (hdrs.get('set-cookie') or '').lower(),
+         (st, hdrs.get('set-cookie')))
+# 19.10: the public address of the site comes with the setup
+st, out = admin.json('GET', '/api/setup?v=current')
+ck.check('19.10: setup carries an empty publicUrl by default',
+         st == 200 and ((out or {}).get('config') or {}).get('publicUrl') ==
+         '', ((out or {}).get('config') or {}).get('publicUrl'))
+savedPublic = pa.conf.photoalbum.get('web_public_url')
+pa.conf.photoalbum['web_public_url'] = 'https://album.sr90.org/'
+st, out = admin.json('GET', '/api/setup?v=current')
+ck.check('19.10: setup gives the public address of the site to the pages',
+         st == 200 and ((out or {}).get('config') or {}).get('publicUrl') ==
+         'https://album.sr90.org',
+         ((out or {}).get('config') or {}).get('publicUrl'))
+if savedPublic is None:
+    pa.conf.photoalbum.pop('web_public_url', None)
+else:
+    pa.conf.photoalbum['web_public_url'] = savedPublic
 st, out = admin.json('POST', '/api/status/sync')
 ck.check('sync is disabled on the server role',
          out.get('status') == 'error' and

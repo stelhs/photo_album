@@ -1334,7 +1334,16 @@ class HttpServer():
         def secureCookies(s):
             # 21.3.2, D36: Secure cookie flag
             if HttpServer.secureCookies is None:
-                return bool(s._isHttps)
+                if s._isHttps:
+                    return True
+                # 19.10: the site behind a reverse proxy with TLS: the
+                # proxy tells the scheme of the request it took
+                try:
+                    forwarded = str(
+                        s.headerOr('X-Forwarded-Proto', '') or '')
+                except Exception:
+                    forwarded = ''
+                return forwarded.split(',')[0].strip().lower() == 'https'
             return bool(HttpServer.secureCookies)
 
 

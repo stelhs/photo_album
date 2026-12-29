@@ -737,6 +737,12 @@ class UiHttpHandlers():
             'thumbSize': confInt(s.conf.photoalbum, 'thumbSize', 320),
             'previewSize': confInt(s.conf.photoalbum, 'previewSize',
                                    1280)}
+        # 19.10: the public address of the site (web_public_url): the
+        # pages build the links they copy from it
+        try:
+            setup['config']['publicUrl'] = s.pa.ui.publicUrl()
+        except Exception:
+            setup['config']['publicUrl'] = ''
         syncInfo = s.pa.status.syncInfo()
         setup['config']['syncRole'] = syncInfo.get('role', 'server')
         setup['config']['syncConfigured'] = bool(

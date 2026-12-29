@@ -611,7 +611,7 @@ export class ModAlbumTree extends ModuleBase {
         const linkEl = $$('folder_share_link')
         const modeEl = $$('folder_share_mode')
         if (linkEl)
-            linkEl.textContent = window.location.origin +
+            linkEl.textContent = siteOrigin() +
                 (resp['link'] || ('/s/' + resp['shareToken']))
         if (modeEl) {
             let text = resp['shareSubfolders'] ?

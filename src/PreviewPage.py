@@ -87,15 +87,25 @@ class PreviewPage():
         return "%s/preview.html" % s.conf.photoalbum['web_www']
 
     def origin(s, conn):
-        """The absolute address of the site as the request came to it.
+        """The absolute address of the site for the links of the page.
+
+        The public address of the site (web_public_url of
+        configs/http_server.conf, 19.10) wins when it is set: a link
+        preview must point at the name the messenger can reach, not at
+        the local port the request came through. Without it the address
+        is the one the request came to (the Host header and the scheme
+        of the server or of the reverse proxy: X-Forwarded-Proto).
 
         Args:
             conn (HttpServer.Connection): the client connection: the
                 request headers and the answer.
         Returns:
-            str: "http://sr90.org:4080" (or https, when the server runs
-                with TLS).
+            str: "https://album.sr90.org" or, as the request came,
+                "http://sr90.org:4080".
         """
+        publicUrl = s.publicUrl()
+        if publicUrl:
+            return publicUrl
         host = ''
         try:
             host = str(conn.headerOr('Host', '') or '').strip()
@@ -107,12 +117,38 @@ class PreviewPage():
                 scheme = 'https'
         except Exception:
             pass
+        # 19.10: the site behind a reverse proxy with TLS: the proxy
+        # tells the scheme of the request it took
+        try:
+            forwarded = str(conn.headerOr('X-Forwarded-Proto', '') or '')
+            if forwarded.split(',')[0].strip().lower() == 'https':
+                scheme = 'https'
+        except Exception:
+            pass
         if not host:
             try:
                 host = str(s.pa.ui.httpServer.addr()).split('://', 1)[1]
             except Exception:
                 host = str(s.conf.photoalbum.get('web_host') or 'localhost')
         return "%s://%s" % (scheme, host)
+
+    def publicUrl(s):
+        """The public address of the site from the configuration (19.10).
+
+        web_public_url of configs/http_server.conf; the UI object knows
+        it (Ui.publicUrl), the tests of the storage run without the UI
+        and read the setting themselves.
+
+        Returns:
+            str: "https://album.sr90.org", "" when the site has no name
+                of its own.
+        """
+        try:
+            if s.pa.ui is not None:
+                return s.pa.ui.publicUrl()
+        except Exception:
+            pass
+        return publicSiteUrl(s.conf.photoalbum.get('web_public_url'))
 
     def userAgent(s, conn):
         """The User-Agent of the request in lower case.

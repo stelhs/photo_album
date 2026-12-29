@@ -284,18 +284,31 @@ class ExternalChanges():
         except OSError as e:
             s.log.err("can't write %s: %s" % (s.keyPath(), e))
 
-    def setServer(s, port, scheme='http'):
+    def setServer(s, port, scheme='http', url=''):
         """Remembers the address of the site and stores the key file.
+
+        The address is what the synchronization client of the storage
+        posts its actualization request to (13.9.2). When the site has
+        a public address of its own (web_public_url of
+        configs/http_server.conf, for example https://album.sr90.org,
+        behind a reverse proxy) the full url goes to the key file too:
+        the client uses it instead of "scheme://host:port".
 
         Args:
             port (int): the port the HTTP server listens on.
             scheme (str): "http" or "https".
+            url (str): the public address of the site without a
+                trailing slash, "" when the site has no name of its own.
         Returns:
             None: the method stores the address and returns nothing.
         """
         s.key()
         s.server['port'] = int(port)
         s.server['scheme'] = str(scheme or 'http')
+        if url:
+            s.server['url'] = str(url).rstrip('/')
+        else:
+            s.server.pop('url', None)
         s.writeKeyFile()
 
     def checkKey(s, value):

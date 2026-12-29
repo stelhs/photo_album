@@ -92,6 +92,27 @@ def filePutAtomic(filename, data, binary=False):
 SIZE_UNITS = ('КБ', 'МБ', 'ГБ', 'ТБ', 'ПБ', 'ЭБ')
 
 
+def publicSiteUrl(value):
+    """The public address of the site from the configuration (19.10).
+
+    web_public_url of configs/http_server.conf: "https://album.sr90.org"
+    or just "album.sr90.org" (then https is assumed). The address is
+    what the pages put into the links they copy and into the og-tags of
+    a link preview.
+
+    Args:
+        value (str): the value of the setting ("" or None when unset).
+    Returns:
+        str: the address without a trailing slash, "" when unset.
+    """
+    text = str(value or '').strip()
+    while text.endswith('/'):
+        text = text[:-1]
+    if text and '://' not in text:
+        text = 'https://' + text
+    return text
+
+
 def humanSize(size):
     """Formats a size in the binary units with one decimal place (12.2).
 

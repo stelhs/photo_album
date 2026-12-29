@@ -56,7 +56,8 @@ export class ModuleBase {
     slideLinkUrl(hash) {
         const hashPath = mklink('folder', {'path': this.path || '',
                                            'photo': hash})
-        return window.location.origin + window.location.pathname + hashPath
+        // 11.13: the public name of the site (common.js sitePageBase)
+        return sitePageBase() + hashPath
     }
 
     // 11.3.2: the pencil of the viewer opens the card of the photo on

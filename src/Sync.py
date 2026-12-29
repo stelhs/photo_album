@@ -1370,9 +1370,19 @@ class Sync():
         port = data.get('port')
         scheme = str(data.get('scheme') or 'http')
         host = str(conf.get('host', '') or '').strip()
-        if not key or not port or not host:
+        if not key:
             return False
-        url = "%s://%s:%s/api/actualize/request" % (scheme, host, port)
+        # 19.10: the site with a public address of its own (behind a
+        # reverse proxy with TLS, web_public_url) names it in the key
+        # file: the request goes there, not to "host:port"
+        publicUrl = str(data.get('url') or '').strip().rstrip('/')
+        if publicUrl:
+            url = "%s/api/actualize/request" % publicUrl
+            scheme = publicUrl.split('://', 1)[0]
+        elif not port or not host:
+            return False
+        else:
+            url = "%s://%s:%s/api/actualize/request" % (scheme, host, port)
         request = urllib.request.Request(
             url, data=b'{}', method='POST',
             headers={'Content-Type': 'application/json',

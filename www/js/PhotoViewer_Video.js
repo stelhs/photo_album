@@ -200,7 +200,7 @@ function videoViewerHtml(provider, multi) {
 // video on the screen
 export function videoSiteAddress(item) {
     const path = String((item && item.folderPath) || '')
-    return window.location.origin + window.location.pathname +
+    return sitePageBase() +
            mklink('folder', {'path': path, 'video': item.hash})
 }
 
@@ -210,7 +210,7 @@ export function videoBlobAddress(item) {
     const blobUrl = item && item.blobUrl ? String(item.blobUrl) : ''
     if (!blobUrl)
         return ''
-    return window.location.origin + blobUrl
+    return siteOrigin() + blobUrl
 }
 
 
