@@ -675,6 +675,13 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   /s/...; браузер получает share.html SPA); изображения og:image открывает
   UiHttpHandlers.posterAddress (GET /posters/<hash>.jpg, без сессии).
   Сессии сервис не требует: секрет адреса — хэш блоба или токен ссылки.
+  Постер делает AlbumsBlobs.ensurePoster (12.10.12): ffmpeg сначала
+  получает входные цветовые опции -color_primaries/-color_trc/-colorspace
+  bt709 (ffmpeg 9 отказывает фильтру scale на кадре с неизвестным цветовым
+  описанием — «swscaler: Unsupported input ... csp:unknown»), затем
+  пробуются кадры без этих опций (с масштабом и без, на 10% длительности и
+  на нулевой секунде); попытка, убитая таймаутом ffmpeg (10 с), прекращает
+  перебор — это медленный декодер, а не неподходящие аргументы.
 
 4.3. Audit (src/Audit.py) — audit.log: log(user, action, target, details),
   чтение с фильтрами и страницами для администратора.

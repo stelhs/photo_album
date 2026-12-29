@@ -1809,23 +1809,30 @@ class AlbumsBlobs():
             return None
         tmpName = "%s.tmp.%d_%d.jpg" % (posterPath, os.getpid(),
                                         threading.get_ident())
-        # 29.12: some builds of ffmpeg refuse the scale filter on the
-        # frames of a file with an unknown colour space ("swscaler:
-        # Unsupported input ... csp:unknown" — seen on sr90.org with
-        # ffmpeg 9.1 and a converted mp4): the frame is taken without
-        # the scale then, the tile shows a full-size poster
-        attempts = [(pos, True), (pos, False), (0.0, True), (0.0, False)]
-        for attempt, scale in attempts:
+        # 29.12: ffmpeg 9 (sr90.org) refuses to scale the frames of a
+        # converted mp4 whose colour description is unknown ("swscaler:
+        # Unsupported input ... csp:unknown"): the input colour options
+        # tell it plain BT.709 and the poster is made; without them the
+        # frame comes out only unscaled, so those attempts go last
+        attempts = [(pos, True, True), (pos, False, True),
+                    (0.0, False, True), (pos, True, False),
+                    (pos, False, False), (0.0, False, False)]
+        for attempt, scale, colors in attempts:
             try:
                 if os.path.isfile(tmpName):
                     os.remove(tmpName)
             except OSError:
                 pass
-            args = [s.ffmpeg, '-v', 'error', '-ss', '%.2f' % attempt,
-                    '-i', path, '-frames:v', '1']
+            args = [s.ffmpeg, '-v', 'error']
+            if colors:
+                args += ['-color_primaries', 'bt709',
+                         '-color_trc', 'bt709', '-colorspace', 'bt709']
+            args += ['-ss', '%.2f' % attempt, '-i', path,
+                     '-frames:v', '1']
             if scale:
                 args += ['-vf', 'scale=480:-2']
             args += ['-q:v', '4', '-y', tmpName]
+            started = time.time()
             out = s._runTool(args, timeout=10)
             if (out is not None and os.path.isfile(tmpName) and
                     os.path.getsize(tmpName) > 0):
@@ -1835,7 +1842,9 @@ class AlbumsBlobs():
                     s.log.err("can't place poster %s: %s" % (posterPath, e))
                     return None
                 return posterName
-            if not attempt:
+            if time.time() - started >= 8.0:
+                # 29.12: ffmpeg was killed by the timeout: a slow or
+                # hanging decoder, other arguments will not help either
                 break
         try:
             if os.path.isfile(tmpName):

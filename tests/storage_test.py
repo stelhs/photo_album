@@ -1202,6 +1202,35 @@ ck.check('videosTop gives the poster url once the file exists',
 os.remove(blobs.posterPath(clipHash))
 videoMetaRow['poster'] = None
 blobs.saveMeta(clipHash, videoMetaRow, kind='video')
+
+# 29.12: ffmpeg 9 refuses the scale filter on the frames of a file with
+# an unknown colour description, so ensurePoster tells it plain BT.709
+# before the input and the poster comes out on the first attempt
+stubPoster = os.path.join(tempfile.gettempdir(), 'stub_poster_ffmpeg.py')
+stubSource = (
+    "#!%s\n"
+    "import sys\n"
+    "args = sys.argv[1:]\n"
+    "cut = args.index('-i') if '-i' in args else 0\n"
+    "head = args[:cut]\n"
+    "if ('-color_primaries' in head and '-color_trc' in head and\n"
+    "        '-colorspace' in head):\n"
+    "    open(args[-1], 'wb').write(b'\\xff\\xd8\\xff\\xd9')\n"
+) % sys.executable
+write_bytes(stubPoster, stubSource.encode('utf-8'))
+os.chmod(stubPoster, 0o755)
+prevFfmpeg = blobs.ffmpeg
+prevProbe = blobs.probeChecked
+blobs.ffmpeg = stubPoster
+blobs.probeChecked = True
+posterName = blobs.ensurePoster(clipHash, kind='video')
+blobs.ffmpeg = prevFfmpeg
+blobs.probeChecked = prevProbe
+ck.check('29.12: the poster gets the input colour options in ffmpeg',
+         posterName == '%s.jpg' % clipHash and
+         os.path.isfile(blobs.posterPath(clipHash)), posterName)
+if os.path.isfile(blobs.posterPath(clipHash)):
+    os.remove(blobs.posterPath(clipHash))
 ck.check('videosTop returns the uploaded video with folder links',
          len(videosTop) >= 1 and
          videosTop[0].get('hash') == clipHash and
