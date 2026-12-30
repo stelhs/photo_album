@@ -192,11 +192,11 @@
       снимок для восстановления ссылок (restoreLinks).
 
 0.4. ОБЪЕКТНАЯ МОДЕЛЬ: ПОЧЕМУ КЛАСС — ОБЪЕКТ, А НЕ КОЛЛЕКЦИЯ ФУНКЦИЙ
-  Проект пишется в объектном стиле (как skynet у владельца): класс —
+  Проект пишется в объектном стиле: класс —
   это объект с состоянием (s._поля) и поведением, а не «модуль с
   функциями». Отсюда правила, которые видно в коде:
     - у КАЖДОГО объекта есть s._name и метод name(); __repr__ строится
-      через name() — в консоли и логах печатается «Album:granit»;
+      через name() — в консоли и логах печатается «Album:pohod»;
     - коллекции (то, что держит внутри однотипные объекты) имеют byName()
       и бросают своё исключение, если объекта нет: pa.albums.byName(
       "bunkery/granit"), pa.users.byName("admin"), album.links.byName(...);
@@ -944,6 +944,13 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   (Status.taskState: mine); остальные видят короткий экран «Сайт временно
   недоступен, подождите, пожалуйста» (17.21 ТЗ). Кто именно закрыт и
   кто спрашивает — UiHttpHandlers.maintenanceGuard.
+  17.22: чужим не рассказывают, что именно идёт: taskState отдаёт им
+  task = {'state': 'running'} (без title, phases, percent, message,
+  client), а POST /api/task/stop им отвечает 403 accessDenied до
+  cancelTask — чужую актуализацию не прервать. После окончания любой
+  maintenance-задачи retryPendingRequest() через 2 с смотрит на
+  .cache/actualize.request и применяет отложенный запрос клиента
+  синхронизации (17.23 ТЗ).
   Фоновая задача «Дозаполнение метаданных» кнопки не блокирует: она
   останавливается, если пользователь запустил свою задачу.
   StatusProgress передаётся каждой задаче: задача сообщает прогресс
@@ -1651,6 +1658,45 @@ START BLOCK / END BLOCK).
       «Сохранить» (POST /api/photo/update) ModuleBase.applyPhotoMeta
       обновляет описание и теги на плитке и в строке данных, а
       PhotoViewer.applyViewerMeta — в подписи просмотрщика.
+      11.23: под снимком две кнопки поворота (↺/↻,
+      PhotoCard.onRotate -> POST /api/photo/rotate {hash, direction}).
+      Ответ несёт новый hash и адреса нового блоба; карточка меняет
+      картинку и запоминает новый hash (файл на диске уже повёрнут), а
+      открывшему её модулю отдаётся onRotated(oldHash, resp):
+      ModuleBase.onSlideCardRotated обновляет плитки и слайд
+      просмотрщика (ModuleBase.applyPhotoRotated — href, data-photo-*,
+      data-pswp-width/height, thumb, подпись .photo_edit; в режиме правки
+      ещё плитка .photo_tile[data-hash]; PhotoViewer.applyViewerRotated —
+      src, оригинал, размеры и подпись слайда), а
+      ModFolder.onPhotoCardRotated после своего applyPhotoRotated ещё и
+      перестраивает страницу (карточка живёт в body и остаётся сверху) и
+      обновляет большое фото правки (#edit_viewer_img), если оно открыто
+      на этом снимке.
+  Режим «Смотреть всё» и Random (11.24, ModFolder + PhotoViewer):
+      если у папки есть подпапки с фото (albumDict отдаёт allPhotosCount и
+      allCover — Album.deepPhotosInfo обходит подпапки без построения
+      строк), среди плиток подпапок первой стоит плитка w_folder_all_tile.
+      html («Смотреть всё», фон — миниатюра первого снимка). Нажатие
+      (pushUiEvent 'viewAll' -> ModFolder.onViewAll) забирает
+      GET /api/folder/all-photos?path=&offset=&limit= порциями по 500
+      (Albums.deepPhotos -> Album.deepPhotoLinks: сначала фото самой
+      папки, затем подпапки по алфавиту, внутри — по дате съёмки, только
+      фото, невидимые папки пропускаются; в строке folderPath/folderName) и
+      открывает просмотрщик без DOM-плиток: lightboxOpen(null, onRegister,
+      items) кладёт слайды в options.dataSource PhotoSwipe
+      (ModFolder.slideDataFromRow — те же поля, что даёт плитка). В этом
+      режиме (options.viewAll) registerViewerUi включает
+      registerRandomButton: кнопка «Random» в верхней панели (random_icon,
+      .viewer_random_btn; серая, с классом viewer_random_on — зелёная),
+      по умолчанию выключена. Включённая: обёртка
+      installRandomNavigation подменяет mainScroll.moveIndexBy — шаг вперёд
+      выбирает случайный индекс (randomIndex, не текущий) и кладёт
+      текущий в randomHistory, шаг назад снимает индекс из истории (пустая
+      — обычный шаг); так работают стрелки, клавиши, свайпы и
+      автолистание. В этом режиме нет корзины и копирования в папку (они
+      работают с папкой страницы), а карандаш и ссылка берут папку
+      снимка (slideViewData.folderPath -> openSlideCard/slideLinkUrl(hash,
+      path)).
   Модуль страницы и просмотрщик (11.3.2, ModuleBase): страница отдаёт
       просмотрщику свои обработчики (ModuleBase.viewerOptions: onEdit и
       onDelete), PhotoViewer.registerEditButton/registerDeleteButton
@@ -1826,7 +1872,7 @@ value-помощники), где это не вредит скорости и �
   (folder.presenter().photoDict).
   Кнопка «Далее» (Uploader.onNext -> finishFolder): один запрос
   POST /api/folder/update {path: временная папка, parentPath: путь из
-  поля, name: имя (или dateTitle: true — если имя пусто)} -> 
+  поля, name: имя (или dateTitle: true — если имя пусто)} ->
   UiHttpHandlers.folderUpdate -> albums.updateAlbum (переименование и
   перенос одной папки сразу) -> окно закрывается, открывается уже
   новая папка в режиме правки (#folder?path=...&edit=1). Ни одного
@@ -1915,7 +1961,12 @@ value-помощники), где это не вредит скорости и �
 8.5. Синхронизация клиента.
   ModStatus (список серверов + кнопка) -> POST /api/status/sync
   {"server": "<имя>"} -> Status.startSync(user, server) -> задача ->
-  Sync.run: проверка SSH -> замок сайта на сервере (startLock: sync.lock
+  Sync.run: проверка SSH -> 17.23: ожидание конца задачи сервера
+  (Sync.waitServerIdle: GET <сайт сервера>/api/task по адресу и ключу из
+  .cache/actualize.json — Sync.siteTarget; пока maintenance=true, фаза
+  «Ожидание сервера» и пауза по SITE_WAIT_STEP; «Остановить» прерывает
+  ожидание, недоступный по HTTP сайт не мешает синхронизации) -> замок
+  сайта на сервере (startLock: sync.lock
   + heartbeat) -> актуализация -> списки и план (SyncFiles) ->
   отправка/получение rsync -> удаления сервера в корзину -> запись
   манифеста -> запрос актуализации на сервер (notifyServer: POST
@@ -2330,6 +2381,16 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     # 17.16: троп видео и «Недавно добавленные» (17.17)
     pa.albums.photoFolders(hash)       # папки этого фото: path, name,
                                 #   displayPath, linkName, breadcrumbs
+    # 11.23: повернуть снимок на 90° (пиксели файла, новый блоб, все
+    # ссылки всех папок переезжают на него; JPEG q=100, без orientation)
+    res = pa.albums.rotatePhoto(hash, 'cw')     # или 'ccw'
+    res['hash'], res['blob'], res['links'], res['meta']['width']
+    # 11.24: фото всех подпапок для «Смотреть всё»
+    pa.albums.byName('bunkery').deepPhotosInfo()   # (сколько фото, обложка)
+    [(a.path(), n) for a, n in pa.albums.byName('bunkery')
+        .deepPhotoLinks()][:5]                     # папка и имя ссылки
+    pa.albums.deepPhotos(pa.albums.byName('bunkery'), offset=0,
+                         limit=10)                # строки для просмотрщика
     pa.albums.recentFolders()          # 20 папок с новыми файлами
     pa.albums.recentFolders(limit=5, filesLimit=3)
     pa.albums.overview.videosTop(5)[0]['folders']   # у папок есть breadcrumbs

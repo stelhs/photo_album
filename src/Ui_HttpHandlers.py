@@ -83,6 +83,9 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("GET", "/api/audit", s.auditList)
 
         s.httpServer.setReqHandler("GET", "/api/folders", s.albumsList)
+        # 11.24: all photos of a folder and its subfolders ("Смотреть всё")
+        s.httpServer.setReqHandler("GET", "/api/folder/all-photos",
+                                   s.folderAllPhotos)
         # 17.17: the "Recently added" section: the last folders and their
         # newest files
         s.httpServer.setReqHandler("GET", "/api/recent", s.recent)
@@ -109,6 +112,8 @@ class UiHttpHandlers():
         s.httpServer.setReqHandler("GET", "/api/photo/{hash}/folders",
                                    s.photoFolders)
         s.httpServer.setReqHandler("POST", "/api/photo/update", s.photoUpdate)
+        # 11.23: turn the photo by 90 degrees (the card of the photo)
+        s.httpServer.setReqHandler("POST", "/api/photo/rotate", s.photoRotate)
         s.httpServer.setReqHandler("POST", "/api/photos/tags", s.photosTags)
 
         s.httpServer.setReqHandler("GET", "/api/search", s.search)
@@ -1315,6 +1320,35 @@ class UiHttpHandlers():
         return {'folder': s.albums.albumDict(folder, access=access,
                                               offset=offset, limit=limit)}
 
+    def folderAllPhotos(s, args, conn):
+        """The photos of a folder and all its subfolders (11.24).
+
+        GET /api/folder/all-photos?path=&offset=&limit= feeds the viewer
+        of the "Смотреть всё" tile: the same rows as the tiles of the
+        folder page, the albums of the subtree one after another, the
+        photos of each album by the shooting date. The rows come in
+        portions of 500 like the folder page.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: {'photos': [rows], 'total': N, 'path': the folder}.
+        """
+        user, access = s.userAccess(conn)
+        path = s.albums.normalizePath(args.get('path', ''))
+        if not path:
+            return {'photos': [], 'total': 0, 'path': ''}
+        folder = s.visibleFolder(access, path)
+        offset, limit = s.pageArgs(args)
+        page = s.albums.deepPhotos(folder, access, offset=offset,
+                                   limit=limit)
+        page['path'] = path
+        return page
+
     def pageArgs(s, args):
         """The pagination of a media list from the query string (21.3).
 
@@ -2265,6 +2299,59 @@ class UiHttpHandlers():
                     superPrivate=True)
         return {'hash': hash, 'photo': meta}
 
+
+    def photoRotate(s, args, conn):
+        """Turns the photo by 90 degrees (11.23, the card of the photo).
+
+        POST /api/photo/rotate {"hash": "<64 hex>", "direction": "cw"|
+        "ccw"} turns the picture of the blob, writes it as a new blob
+        and moves every link of every folder onto it. The right is the
+        same as for the description and the tags of the photo: the
+        administrator or the author of the blob.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: the new hash, the new blob name and the JSON row of the
+                turned photo as the folder page gives it.
+        """
+        user, access = s.userAccess(conn)
+        data = conn.bodyJson()
+        hash = s.visibleBlob(access, data.get('hash', ''))
+        if not access.canEditPhotoMeta(hash):
+            raise HttpHandlerError("access denied", "accessDenied")
+        oldPrivacy = s.albums.blobs.meta(hash).get('privacy', 'public')
+        direction = str(data.get('direction') or 'cw').lower()
+        try:
+            result = s.albums.rotatePhoto(hash, direction)
+        except PhotoNotFound as e:
+            raise HttpHandlerError(e, "notFound")
+        except PhotoError as e:
+            raise HttpHandlerError(e)
+        newHash = result['hash']
+        s.audit(user, 'photoRotate', newHash,
+                details={'from': hash, 'direction': direction,
+                         'links': result.get('links', 0)},
+                superPrivate=(oldPrivacy == 'superPrivate' or
+                              result['meta'].get('privacy') ==
+                              'superPrivate'))
+        # 11.23: the card shows the turned photo at once: the row is the
+        # same as a tile of the folder page
+        rows = s.albums.photoFolders(newHash, access)
+        return {'hash': newHash, 'blob': result['blob'],
+                'from': hash, 'direction': direction,
+                'photo': result['meta'],
+                'folders': rows,
+                'preview': '/api/media/%s?size=preview' % newHash,
+                'thumb': '/api/media/%s?size=thumb' % newHash,
+                'url': '/api/media/%s' % newHash,
+                'blobUrl': '/photos/%s' % result['blob'],
+                'width': result['meta'].get('width'),
+                'height': result['meta'].get('height')}
 
     def photosTags(s, args, conn):
         """Returns the photos tags.

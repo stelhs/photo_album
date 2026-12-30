@@ -488,6 +488,29 @@ a.tag:hover {
     background-color: rgba(214,64,64,0.95);
 }
 
+/* 11.24: the "Random" button of the "view all" mode: the round label is
+   grey while the mode is off and green while it is on */
+.viewer_random {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 64px;
+    height: 32px;
+    padding: 0px 10px;
+    border-radius: 16px;
+    border: 1px solid rgba(255,255,255,0.55);
+    background-color: rgba(0,0,0,0.45);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    box-sizing: border-box;
+}
+
+.viewer_random_on .viewer_random {
+    border-color: #35b46c;
+    background-color: #35b46c;
+}
+
 /* 11.22: the round "full screen" button of the photo viewer: the bottom
    right corner of the viewer (there the video player keeps its own). The
    button lives in the root of the viewer and hides together with the
@@ -1356,6 +1379,35 @@ a.tag:hover {
     opacity: 0.65;
 }
 
+/* 11.24: the tile "Смотреть всё" of the subfolder photos: the cover is
+   the first photo of a subfolder (dimmed), the label sits on the cover */
+.folder_all_tile {
+    border: 1px solid rgba(90,170,235,0.55);
+}
+
+.folder_all_cover::after {
+    content: '';
+    position: absolute;
+    left: 0px;
+    top: 0px;
+    right: 0px;
+    bottom: 0px;
+    background-color: rgba(8,16,24,0.45);
+}
+
+.folder_all_label {
+    position: relative;
+    margin-top: -34px;
+    margin-bottom: 6px;
+    padding: 3px 6px;
+    z-index: 2;
+    font-size: 15px;
+    font-weight: 700;
+    text-align: center;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.85);
+}
+
 /* edit mode photo selection */
 .selection_toolbar {
     margin-top: 4px;
@@ -1703,6 +1755,27 @@ a.tag:hover {
 
 .photo_card_actions {
     margin-top: 12px;
+}
+
+/* 11.23: the turn buttons of the photo card: two round arrows under the
+   photo; the turn is written into the file at once */
+.photo_card_rotate {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: -2px 0px 10px 0px;
+}
+
+.photo_card_rotate .btn {
+    min-width: 46px;
+    font-size: 20px;
+    line-height: 1.1;
+    text-align: center;
+}
+
+.photo_card_rotate_note {
+    font-size: 12px;
+    opacity: 0.7;
 }
 
 .edit_viewer {

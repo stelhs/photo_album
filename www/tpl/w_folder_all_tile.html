@@ -1,0 +1,20 @@
+<!-- ============================================================
+     11.24: the tile "Смотреть всё" of the folder page: it is shown
+     among the subfolder tiles when the folder has subfolders with
+     photos. A click opens the viewer of all photos of the subfolders
+     (in order, around the circle) with the "Random" button.
+     The background of the tile is the first photo of a subfolder.
+     Marks: cover, meta.
+     Blocks: cover_img (when a subfolder has a photo).
+     Embedded into: mod_folder.html (folder_tile block).
+     ============================================================ -->
+<div class="folder_tile folder_all_tile" id="folder_all_tile"
+     onclick="ui.pushUiEvent('viewAll')">
+    <div class="folder_tile_cover folder_all_cover">
+        <!-- START BLOCK: cover_img -->
+            <img data-thumb="{cover}" alt="">
+        <!-- END BLOCK: cover_img -->
+    </div>
+    <div class="folder_all_label">Смотреть всё</div>
+    <div class="folder_tile_meta">{meta}</div>
+</div>

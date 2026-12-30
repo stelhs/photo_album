@@ -9,6 +9,7 @@
 # real storage/ directory.
 import hashlib
 import json
+import urllib.request
 import os
 import time
 import re
@@ -900,5 +901,82 @@ ck.check('29.12: the task finishes done with the counters',
          (deleteDone.get('task') or {}).get('name') == 'deleteVideos' and
          'videos' in ((deleteDone.get('task') or {}).get('result') or {}),
          deleteDone.get('task'))
+
+# ===== 17.22: the client waits for the long task of the server =====
+
+ck.section('17.22: the client does not write while the server actualizes')
+target = sync.siteTarget({}, text=json.dumps(
+    {'key': 'k-1', 'url': 'https://album.example.org/', 'port': 4080}),
+    progress=None)
+ck.check('17.22: the site address comes from the key file',
+         target == ('https://album.example.org', 'https', 'k-1'), target)
+ck.check('17.22: without a key there is no address',
+         sync.siteTarget({}, text='{"port": 4080}',
+                         progress=None) is None and
+         sync.siteTarget({}, text='not json', progress=None) is None and
+         sync.siteTarget({'host': 'srv', 'storagePath': '/s'},
+                         text=json.dumps({'key': 'k', 'port': 4080}),
+                         progress=None) ==
+         ('http://srv:4080', 'http', 'k'))
+
+askedUrls = []
+answers = [{'maintenance': True, 'task': {'state': 'running'}},
+           {'maintenance': True, 'task': {'state': 'running'}},
+           {'maintenance': False}]
+
+
+class FakeAnswer():
+    def __init__(self, payload):
+        self.payload = payload
+
+    def read(self):
+        return json.dumps(self.payload).encode('utf-8')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+origUrlopen = urllib.request.urlopen
+origTarget = Sync.siteTarget
+
+
+def fakeUrlopen(request, timeout=None, context=None):
+    askedUrls.append(request.full_url)
+    payload = answers.pop(0) if answers else {'maintenance': False}
+    return FakeAnswer(payload)
+
+
+try:
+    Sync.siteTarget = lambda self, conf, text=None, progress=None: (
+        'https://album.example.org', 'https', 'k-1')
+    urllib.request.urlopen = fakeUrlopen
+    Sync.SITE_WAIT_STEP = 0
+    waited = sync.waitServerIdle(conf)
+finally:
+    urllib.request.urlopen = origUrlopen
+    Sync.siteTarget = origTarget
+ck.check('17.22: the client asks the site and waits for the end of the '
+         'task',
+         waited is True and
+         askedUrls == ['https://album.example.org/api/task'] * 3,
+         (waited, askedUrls))
+ck.check('17.22: a free server starts the sync without waiting',
+         sync.waitServerIdle(conf) is False)
+
+
+def brokenUrlopen(request, timeout=None, context=None):
+    raise OSError('network is down')
+
+
+try:
+    urllib.request.urlopen = brokenUrlopen
+    offline = sync.waitServerIdle(conf)
+finally:
+    urllib.request.urlopen = origUrlopen
+ck.check('17.22: a site that cannot be reached does not stop the sync',
+         offline is False)
 
 ck.finish('sync checks')

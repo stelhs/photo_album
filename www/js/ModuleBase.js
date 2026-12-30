@@ -1,4 +1,5 @@
-import { applyViewerMeta, holdViewerInput, mediaHashOfUrl, notify }
+import { applyViewerMeta, applyViewerRotated, holdViewerInput,
+         mediaHashOfUrl, notify }
     from './PhotoViewer.js'
 import { FolderPicker } from './FolderPicker.js'
 import { Ui } from './Ui.js'
@@ -51,16 +52,20 @@ export class ModuleBase {
             'onEdit': (data) => this.openSlideCard(data),
             'onDelete': (data) => this.deleteSlidePhoto(data),
             'onCopyToFolder': (data) => this.copySlidePhoto(data),
-            'photoLink': (hash) => this.slideLinkUrl(hash)}
+            'photoLink': (hash, path) =>
+                this.slideLinkUrl(hash, path || this.path || '')}
     }
 
     // 11.12: the full address of this photo in this folder: whoever gets
     // it opens the folder with the viewer on that very photo and goes on
     // looking at its neighbours; not logged in - the login comes first
-    // and returns to this address
-    slideLinkUrl(hash) {
-        const hashPath = mklink('folder', {'path': this.path || '',
-                                           'photo': hash})
+    // and returns to this address. 11.24: the folder of the photo is
+    // given by the "view all" mode (the photos of other folders)
+    slideLinkUrl(hash, path=null) {
+        const hashPath = mklink('folder', {
+            'path': (path === null || path === undefined) ?
+                (this.path || '') : path,
+            'photo': hash})
         // 11.13: the public name of the site (common.js sitePageBase)
         return sitePageBase() + hashPath
     }
@@ -79,8 +84,80 @@ export class ModuleBase {
             'description': data['caption'] || '',
             'tags': data['tags'] || []},
             (saved) => this.onSlideCardSaved(saved),
-            {'path': this.path || '',
-             'linkName': data['photoName'] || ''})
+            {'path': data['folderPath'] || this.path || '',
+             'linkName': data['photoName'] || ''},
+            (oldHash, resp) => this.onSlideCardRotated(oldHash, resp))
+    }
+
+    // 11.23: the photo was turned in the card: the slide on the screen
+    // and the tiles of the page show the turned file (the blob got a
+    // new name, the old one is gone)
+    onSlideCardRotated(oldHash, resp) {
+        this.applyPhotoRotated(oldHash, resp)
+        if (this.lightbox && this.lightbox.pswp)
+            applyViewerRotated(this.lightbox.pswp, oldHash, resp)
+    }
+
+    // 11.23: the rows of the page and the tiles of the folder follow the
+    // turned photo: new hash, preview, thumb, sizes
+    applyPhotoRotated(oldHash, resp) {
+        const rows = (this.folder ? (this.folder['photos'] || []) : [])
+        for (let row of rows) {
+            if (row['hash'] != oldHash)
+                continue
+            row['hash'] = resp['hash']
+            if (resp['preview'])
+                row['preview'] = resp['preview']
+            if (resp['thumb'])
+                row['thumb'] = resp['thumb']
+            if (resp['url'])
+                row['url'] = resp['url']
+            if (resp['blobUrl'])
+                row['blobUrl'] = resp['blobUrl']
+            if (resp['width'])
+                row['width'] = resp['width']
+            if (resp['height'])
+                row['height'] = resp['height']
+        }
+        const tiles = document.querySelectorAll('.photo_link')
+        for (let link of tiles) {
+            const tileHash = mediaHashOfUrl(link.dataset.photoOriginal)
+            if (!tileHash || tileHash != oldHash)
+                continue
+            if (resp['preview'])
+                link.href = resp['preview']
+            if (resp['url'])
+                link.dataset.photoOriginal = resp['url']
+            if (resp['blobUrl'])
+                link.dataset.photoBlob = resp['blobUrl']
+            if (resp['width'])
+                link.dataset.pswpWidth = resp['width']
+            if (resp['height'])
+                link.dataset.pswpHeight = resp['height']
+            const img = link.querySelector('img')
+            if (img && resp['thumb']) {
+                img.dataset.thumb = resp['thumb']
+                img.src = resp['thumb']
+            }
+        }
+        const editTiles = document.querySelectorAll('.photo_tile[data-hash]')
+        for (let tile of editTiles) {
+            if (tile.dataset.hash != oldHash)
+                continue
+            tile.dataset.hash = resp['hash']
+            if (resp['preview'])
+                tile.dataset.preview = resp['preview']
+            if (resp['url'])
+                tile.dataset.original = resp['url']
+            const pencil = tile.querySelector('.photo_edit')
+            if (pencil)
+                pencil.dataset.hash = resp['hash']
+            const img = tile.querySelector('img')
+            if (img && resp['thumb']) {
+                img.dataset.thumb = resp['thumb']
+                img.src = resp['thumb']
+            }
+        }
     }
 
     // 11.17: the "copy into another folder" button of the viewer: the

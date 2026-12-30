@@ -1,9 +1,11 @@
 import os
+import io
 import re
 import hmac
 import shutil
 import uuid
 import json
+import hashlib
 import datetime
 import threading
 import urllib.parse
@@ -2359,6 +2361,190 @@ class Albums():
                                       tags=tags, origName=origName,
                                       privacy=privacy)
 
+    ROTATE_STEPS = {'cw': 1, 'ccw': -1}
+
+    def rotatePhoto(s, hash, direction='cw'):
+        """Turns a photo blob by 90 degrees and relinks every folder (11.23).
+
+        The card of the photo has two buttons with arrows (clockwise and
+        counter-clockwise): the owner's photos are often stored on
+        their side. The pixels of the file change, so the blob changes:
+        the turned picture is written as a new blob with its own sha256
+        name, every link of every album that pointed at the old blob is
+        moved onto the new one, the old blob and its thumbnails are
+        removed. Steps:
+
+        1. the picture is brought to its upright look first (the EXIF
+           orientation is applied), then turned - otherwise a photo
+           with an orientation tag would turn twice;
+        2. a JPEG is written with quality 100 and without the
+           orientation tag (the pixels are upright now); the rest of
+           the metadata of the file (date, camera, GPS) stays; PNG and
+           WebP keep their format;
+        3. the metadata of the blob (description, tags, privacy,
+           author, the exif block) moves onto the new blob with the new
+           size and the swapped width and height;
+        4. the old blob, its metadata and its thumbnails are removed.
+
+        Args:
+            hash (str): the sha256 hash of the blob content (64 hex
+                digits).
+            direction (str): "cw" to turn clockwise, "ccw" to turn
+                counter-clockwise.
+        Returns:
+            dict: the hash and the blob name of the turned blob and its
+                metadata.
+        Raises:
+            PhotoNotFound: the blob is not a photo of the storage.
+            PhotoError: the picture cannot be turned (no Pillow, the
+                format is not supported, the file is not an image).
+        """
+        hash = str(hash or '')
+        if not AlbumsBlobs.HASH_RE.match(hash):
+            raise PhotoNotFound("photo %s is not found" % hash)
+        step = Albums.ROTATE_STEPS.get(str(direction or 'cw').lower())
+        if step is None:
+            raise PhotoError("unknown rotation direction: %s" %
+                             str(direction))
+        with s.lock:
+            blobName = s.blobs.blobNameByHash(hash, kind='photo')
+            if not blobName or s.blobs.kindOfBlob(blobName) != 'photo':
+                raise PhotoNotFound("photo %s is not found" % hash)
+            ext = os.path.splitext(blobName)[1].lstrip('.').lower()
+            oldPath = s.blobs.blobPath(blobName, kind='photo')
+            try:
+                with open(oldPath, 'rb') as f:
+                    body = f.read()
+            except OSError as e:
+                raise PhotoError("can't read the photo: %s" % e)
+            newBody, width, height = Albums.turnImage(body, ext, step)
+            newHash = hashlib.sha256(newBody).hexdigest()
+            newBlobName = "%s.%s" % (newHash, ext)
+            target = s.blobs.blobPath(newBlobName, kind='photo')
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            tmpName = "%s.tmp.%d_%d" % (target, os.getpid(),
+                                        threading.get_ident())
+            with open(tmpName, 'wb') as f:
+                f.write(newBody)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmpName, target)
+            # 11.23: the metadata of the new blob is written before the
+            # links move: a crash in between leaves a ready blob with its
+            # metadata and the links still on the old one
+            meta = dict(s.blobs.meta(hash, kind='photo') or {})
+            exif = meta.get('exif')
+            if isinstance(exif, dict):
+                exif = dict(exif)
+                exif.pop('orientation', None)
+                meta['exif'] = exif
+            meta['size'] = len(newBody)
+            meta['width'] = width
+            meta['height'] = height
+            meta['mime'] = s.blobs.mimeByExt(ext)
+            meta['rotatedFrom'] = hash
+            meta['rotatedAt'] = now()
+            s.blobs.saveMeta(newHash, meta, kind='photo')
+            with s.blobs.lock:
+                physical = s.blobs.physicalFor('photo')
+                physical[newHash] = newBlobName
+            # 11.23: every link of every folder moves onto the new blob
+            moved = 0
+            for album in list(s.albums.values()):
+                for linkName in list(album.links.keys()):
+                    if (album.links.get(linkName) or '') != blobName:
+                        continue
+                    if not s._replaceSymlink(album, linkName,
+                                             newBlobName):
+                        continue
+                    album.links[linkName] = newBlobName
+                    moved += 1
+            with s.blobs.lock:
+                s.blobs.physicalFor('photo').pop(hash, None)
+            # the old blob, its metadata and its thumbnails go away: the
+            # cache of the new one is built when it is asked for
+            for path in (oldPath, s.blobs.metaPath(hash, 'photo'),
+                         s.blobs.thumbPath(hash),
+                         s.blobs.previewPath(hash)):
+                try:
+                    if os.path.isfile(path):
+                        os.remove(path)
+                except OSError as e:
+                    s.log.err("can't remove %s: %s" % (path, e))
+            s.blobs.metaCacheClear()
+            s._snapshots.clear()
+            s._briefCache.clear()
+            s.linkTree()
+            s.saveTree()
+            s.saveLinkMap()
+        s.log.info("photo %s turned %s: %s -> %s (%d links)" % (
+            hash[:12], step > 0 and 'cw' or 'ccw', hash[:12],
+            newHash[:12], moved))
+        return {'hash': newHash, 'blob': newBlobName, 'meta': meta,
+                'links': moved}
+
+    @staticmethod
+    def turnImage(body, ext, step=1):
+        """Turns the picture of a photo file by 90 degrees (11.23).
+
+        Args:
+            body (bytes): the content of the photo file.
+            ext (str): the file extension in lower case ("jpg", "png",
+                "webp").
+            step (int): 1 for clockwise, -1 for counter-clockwise.
+        Returns:
+            tuple: (bytes of the new file, int width, int height).
+        Raises:
+            PhotoError: Pillow is missing, the format is not supported or
+                the file cannot be read as an image.
+        """
+        try:
+            from PIL import Image, ImageOps
+        except Exception:
+            raise PhotoError("can't turn the photo: Pillow is not "
+                             "installed")
+        try:
+            with Image.open(io.BytesIO(body)) as src:
+                # 11.23: the upright look first, then the turn: a photo
+                # with an orientation tag must not be turned twice
+                img = ImageOps.exif_transpose(src)
+                img.load()
+                method = (getattr(Image, 'Transpose', Image).ROTATE_270
+                          if step > 0 else
+                          getattr(Image, 'Transpose', Image).ROTATE_90)
+                out = img.transpose(method)
+                buf = io.BytesIO()
+                exif = out.info.get('exif')
+                if ext in ('jpg', 'jpeg'):
+                    # 11.23: the owner's rule - quality 100, the pixels
+                    # are upright so the orientation tag is not needed
+                    kwargs = {'quality': 100, 'subsampling': 0}
+                    if exif:
+                        kwargs['exif'] = exif
+                    if out.mode not in ('RGB', 'L'):
+                        out = out.convert('RGB')
+                    out.save(buf, 'JPEG', **kwargs)
+                elif ext == 'png':
+                    if out.mode not in ('RGB', 'RGBA', 'L', 'LA', 'P'):
+                        out = out.convert('RGBA')
+                    out.save(buf, 'PNG')
+                elif ext in ('webp', 'bmp', 'tiff', 'tif'):
+                    if out.mode not in ('RGB', 'RGBA', 'L'):
+                        out = out.convert('RGB')
+                    fmt = {'webp': 'WEBP', 'bmp': 'BMP',
+                           'tiff': 'TIFF', 'tif': 'TIFF'}[ext]
+                    kwargs = ({'quality': 100} if fmt == 'WEBP' else {})
+                    out.save(buf, fmt, **kwargs)
+                else:
+                    raise PhotoError(
+                        "can't turn a photo of this type: %s" % ext)
+                width, height = out.size
+        except PhotoError:
+            raise
+        except Exception as e:
+            raise PhotoError("can't turn the photo: %s" % e)
+        return buf.getvalue(), width, height
+
     def setPhotosTags(s, hashes, tags):
         """Sets the photos tags.
 
@@ -2438,6 +2624,39 @@ class Albums():
                                  'linkName': linkName})
         rows.sort(key=lambda row: (row['path'], row['linkName']))
         return rows
+
+    def deepPhotos(s, album, access=None, offset=0, limit=0):
+        """The photos of an album and its subfolders for the viewer (11.24).
+
+        The rows of the "view all" mode: the same rows as the tiles of
+        the folder page (minus the fields the tile does not read), the
+        albums of the subtree one after another, the photos of each
+        album by the shooting date. Every row remembers its folder.
+
+        Args:
+            album (Album): the album the mode was started from.
+            access (AlbumsAccess or None): the visibility rules of the
+                user; None means full access.
+            offset (int): how many rows to skip (0 for the first
+                portion).
+            limit (int): how many rows to return; 0 means all rows.
+        Returns:
+            dict: {'photos': [rows], 'total': N}.
+        """
+        access = s.accessFor(access)
+        links = album.deepPhotoLinks(access)
+        offset = max(int(offset or 0), 0)
+        limit = int(limit or 0)
+        page = links[offset:offset + limit] if limit else links[offset:]
+        rows = []
+        for item, linkName in page:
+            row = item.presenter().photoDict(linkName, compact=True,
+                                             access=access)
+            # 11.24: the viewer of the mode shows where the photo is from
+            row['folderPath'] = item.path()
+            row['folderName'] = item.title()
+            rows.append(row)
+        return {'photos': rows, 'total': len(links)}
 
     def photoFolders(s, hash, access=None):
         """Returns the photo folders.

@@ -83,7 +83,7 @@ export class PhotoCard {
     // context: {'path': the folder the card was opened in, 'linkName':
     // the link of the photo in that folder} - when it is given the card
     // can move the photo into another folder or add it to one more
-    async open(photo, onSaved=null, context=null) {
+    async open(photo, onSaved=null, context=null, onRotated=null) {
         if (!photo || !photo['hash'])
             return
         this.close()
@@ -98,6 +98,8 @@ export class PhotoCard {
             'path': String(context['path'] || ''),
             'linkName': String(context['linkName'] || '')} : null
         this.onSaved = onSaved
+        this.onRotated = onRotated
+        this.rotating = false
         this.show()
         // 24.9: Back closes the card (the viewer under it stays)
         layerPush('photoCard', () => this.close(true))
@@ -221,6 +223,8 @@ export class PhotoCard {
         const wasOpen = !!this.photo
         this.photo = null
         this.onSaved = null
+        this.onRotated = null
+        this.rotating = false
         this.context = null
         this.tagsSuggest = null
         const el = $$('photo_card')
@@ -298,6 +302,41 @@ export class PhotoCard {
         this.ui.topStatus('Фотография добавлена в папку «' +
                           folderLabel + '»')
         await this.loadInfo()
+    }
+
+    // 11.23: "turn the photo" - the two arrows of the card. The server
+    // turns the pixels of the blob (JPEG quality 100), gives the new
+    // blob its own hash and moves every link onto it; the card shows
+    // the turned picture at once and tells the page and the viewer
+    async onRotate(direction) {
+        const photo = this.photo
+        if (!photo || this.rotating)
+            return
+        this.rotating = true
+        this.errorShow('')
+        let resp = null
+        try {
+            resp = await this.ui.requestPost('/api/photo/rotate', {
+                'hash': photo['hash'], 'direction': direction})
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            this.errorShow(err.message || err)
+            return
+        } finally {
+            this.rotating = false
+        }
+        if (!this.photo || !resp || !resp['hash'])
+            return
+        const oldHash = this.photo['hash']
+        this.photo['hash'] = resp['hash']
+        if (resp['preview'])
+            this.photo['preview'] = resp['preview']
+        const img = $$('photo_card_img')
+        if (img && resp['preview'])
+            img.src = resp['preview']
+        if (this.onRotated)
+            await this.onRotated(oldHash, resp)
     }
 
     async onSave() {

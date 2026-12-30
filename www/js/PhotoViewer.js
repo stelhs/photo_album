@@ -320,13 +320,13 @@ export function toggleViewerBars(pswp) {
 // gallery - the element with a.photo_link links, onRegister(lightbox, pswp) -
 // an optional uiRegister handler (buttons and so on)
 // provider - ui or the Share page: the template supplier (tplOpen)
-export async function lightboxOpen(gallery, onRegister=null) {
-    if (!gallery)
+// items - 11.24: the slides given by the code itself (the "view all"
+// mode: the photos of all subfolders) instead of the links of a gallery
+export async function lightboxOpen(gallery, onRegister=null, items=null) {
+    if (!gallery && !items)
         return null
     const modules = await loadPhotoSwipe()
-    const lightbox = new modules.PhotoSwipeLightbox({
-        gallery: gallery,
-        children: 'a.photo_link',
+    const options = {
         pswpModule: modules.PhotoSwipe,
         // 21.7: the neighbours are loaded by ViewerLoads, one at a time
         // and only after the photo on the screen
@@ -361,7 +361,16 @@ export async function lightboxOpen(gallery, onRegister=null) {
             return {'x': document.documentElement.clientWidth,
                     'y': window.innerHeight}
         }
-    })
+    }
+    if (items) {
+        // 11.24: the slides do not come from the page: no gallery, no
+        // links in the DOM - the array of the items is the source
+        options.dataSource = items
+    } else {
+        options.gallery = gallery
+        options.children = 'a.photo_link'
+    }
+    const lightbox = new modules.PhotoSwipeLightbox(options)
 
 
 // 24.9: the viewer is a layer of the browser history: Back closes
@@ -1029,6 +1038,116 @@ export function registerFullscreenButton(lightbox, pswp, provider) {
 }
 
 
+// 11.24: the random order of the "view all" mode. The button "Random"
+// of the top bar turns it on (the round label turns green) and off
+// again: on - the next photo is a random one of the whole set and
+// "previous" brings back the photo that was on the screen before;
+// off - the photos go in the usual order. The mode is offered only
+// where the slides came from the code (options.viewAll)
+export function randomIndex(pswp, from, num) {
+    if (num <= 1)
+        return from
+    let pick = Math.floor(Math.random() * (num - 1))
+    if (pick >= from)
+        pick += 1
+    return pick
+}
+
+
+// 11.24: the navigation of the viewer goes through mainScroll
+// .moveIndexBy: arrows, keys, swipes and next()/prev() all end there.
+// The wrapper turns the step to the right into a jump to a random photo
+// and the step to the left into the way back along the history of the
+// photos that were on the screen while the random order was on
+export function installRandomNavigation(pswp) {
+    const scroll = pswp ? pswp.mainScroll : null
+    if (!scroll || scroll._randomHooked)
+        return
+    scroll._randomHooked = true
+    const original = scroll.moveIndexBy.bind(scroll)
+    scroll.moveIndexBy = function (diff, animate, velocityX) {
+        if (pswp.randomOn && diff && !pswp.randomJump) {
+            const num = pswp.getNumItems()
+            const from = pswp.potentialIndex
+            if (num > 1) {
+                let target = null
+                if (diff > 0) {
+                    target = randomIndex(pswp, from, num)
+                    pswp.randomHistory.push(from)
+                } else if (pswp.randomHistory.length) {
+                    target = pswp.randomHistory.pop()
+                }
+                if (target !== null && target !== undefined) {
+                    pswp.randomJump = true
+                    try {
+                        pswp.goTo(target)
+                    } finally {
+                        pswp.randomJump = false
+                    }
+                    return true
+                }
+            }
+        }
+        return original(diff, animate, velocityX)
+    }
+}
+
+
+// 11.24: the state of the "Random" button of the "view all" mode:
+// green and active when the random order is on
+export function syncRandomButton(pswp) {
+    const el = pswp ? pswp.randomButton : null
+    if (!el)
+        return
+    const on = !!pswp.randomOn
+    el.classList.toggle('viewer_random_on', on)
+    const title = on ? 'Случайный порядок включён' :
+                       'Показывать фото в случайном порядке'
+    el.title = title
+    el.setAttribute('aria-label', 'Random')
+}
+
+
+// 11.24: the button "Random" of the "view all" mode (never in a plain
+// folder): off by default, a press turns the random order on or off
+export function registerRandomButton(lightbox, pswp, provider, options) {
+    if (!options || !options.viewAll)
+        return
+    pswp.ui.registerElement({
+        name: 'random-button',
+        order: 10,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'random_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.classList.add('viewer_random_btn')
+            pswp.randomButton = el
+            pswp.randomOn = false
+            pswp.randomHistory = []
+            pswp.randomJump = false
+            installRandomNavigation(pswp)
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                pswp.randomOn = !pswp.randomOn
+                // 11.24: the photo on the screen is the start of the
+                // way back through the randomly chosen ones
+                pswp.randomHistory = pswp.randomOn ?
+                    [pswp.potentialIndex] : []
+                syncRandomButton(pswp)
+            })
+            pswp.on('destroy', () => {
+                pswp.randomOn = false
+                pswp.randomHistory = []
+            })
+            syncRandomButton(pswp)
+        }
+    })
+}
+
+
 // 11.16: the keys of the photo viewer: +/-, the arrows and F; the keys
 // are taken before the keyboard of PhotoSwipe, so a zoomed photo is
 // moved by the arrows instead of switching the photos
@@ -1281,7 +1400,8 @@ export function registerLinkButton(lightbox, pswp, provider, options) {
                 const hash = mediaHash(data)
                 if (!hash)
                     return
-                const url = options.photoLink(hash)
+                const url = options.photoLink(hash,
+                                              (data && data.folderPath) || '')
                 if (url)
                     copyLinkOrShow(url, 'Ссылка на фото:', el)
             })
@@ -1440,7 +1560,9 @@ export function slideViewData(pswp, slide) {
         'caption': data.caption || '',
         'tags': slideTags(data),
         'canEdit': !!data.photoCanEdit,
-        'canDelete': !!data.photoCanDelete}
+        'canDelete': !!data.photoCanDelete,
+        // 11.24: the folder the photo of the "view all" mode is from
+        'folderPath': data.folderPath || ''}
 }
 
 
@@ -1448,6 +1570,44 @@ export function slideViewData(pswp, slide) {
 export function mediaHashOfUrl(url) {
     const m = /\/api\/media\/([0-9a-f]{64})/.exec(String(url || ''))
     return m ? m[1] : ''
+}
+
+
+// 11.23: the photo was turned in the card (the blob got a new name): the
+// slide on the screen is redrawn from the turned file and its links
+// lead to the new blob
+export function applyViewerRotated(pswp, oldHash, resp) {
+    if (!pswp || !resp || !resp['hash'])
+        return
+    const holders = pswp.mainScroll ? (pswp.mainScroll.itemHolders || []) : []
+    for (let holder of holders) {
+        const slide = holder ? holder.slide : null
+        if (!slide || !slide.data)
+            continue
+        if (mediaHash(slide.data) != oldHash)
+            continue
+        const data = slide.data
+        if (resp['preview'])
+            data.src = priorityUrl(resp['preview'])
+        if (resp['url'])
+            data.photoOriginal = resp['url']
+        if (resp['blobUrl'])
+            data['blobUrl'] = resp['blobUrl']
+        if (resp['width'])
+            data.width = resp['width']
+        if (resp['height'])
+            data.height = resp['height']
+        // the original of the old blob is gone: the HD button shows the
+        // preview again
+        slide.pswpOriginalShown = false
+        slide.pswpOriginalLoading = false
+        const img = slideImage(pswp, slide)
+        if (img)
+            img.src = data.src
+        syncOriginalButton(pswp, slide)
+        if (pswp.captionUpdate)
+            pswp.captionUpdate()
+    }
 }
 
 
@@ -1485,6 +1645,7 @@ export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerAutoplayButton(lightbox, pswp, provider)
     registerCopyButton(lightbox, pswp, provider, options)
     registerFullscreenButton(lightbox, pswp, provider)
+    registerRandomButton(lightbox, pswp, provider, options)
     registerEditButton(lightbox, pswp, provider, options)
     registerDeleteButton(lightbox, pswp, provider, options)
     registerLinkButton(lightbox, pswp, provider, options)

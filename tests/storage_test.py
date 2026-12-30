@@ -2709,7 +2709,9 @@ wakeElapsed = time.time() - wakeStart
 wakeThread.join()
 ck.check('a change wakes the long-poll at once (the sync lock)',
          wakeState.get('maintenance') is True and wakeElapsed < 2.0 and
-         (wakeState.get('task') or {}).get('client') is True,
+         # 17.22: a stranger is not told what kind of task it is
+         (wakeState.get('task') or {}) == {'state': 'running'} and
+         wakeState.get('mine') is False,
          (wakeElapsed, wakeState))
 pa.status.clearSyncLock()
 ck.check('the wait is cut to TASK_WAIT_MAX',
@@ -4052,6 +4054,142 @@ ck.check('12.10: a storm of long-polls and state writes ends by itself '
          all(not thread.is_alive() for thread in loopThreads) and
          not loopErrors,
          ([t.is_alive() for t in loopThreads], loopErrors))
+
+# ===== 11.23/11.24: поворот фото и фото всех подпапок =====
+
+ck.section('11.23: turning a photo and the pictures of the subfolders')
+from Exceptions import PhotoNotFound
+from PIL import Image as _RotImage
+import io as _rotIo
+
+
+def rotJpeg(orientation=0):
+    # a picture with the red top half and the blue bottom half; the EXIF
+    # orientation is written into the file when asked
+    img = _RotImage.new('RGB', (60, 20), (210, 30, 30))
+    for x in range(60):
+        for y in range(10, 20):
+            img.putpixel((x, y), (30, 30, 210))
+    buf = _rotIo.BytesIO()
+    if orientation:
+        exif = img.getexif()
+        exif[0x0112] = orientation
+        img.save(buf, 'JPEG', quality=95, exif=exif.tobytes())
+    else:
+        img.save(buf, 'JPEG', quality=95)
+    return buf.getvalue()
+
+
+rotPath = albums.createAlbum('', 'Поворот и всё').path()
+rotUpload = albums.uploadPhoto(rotPath, 'tilted.jpg',
+                              rotJpeg(6), 'image/jpeg')
+rotHash = rotUpload['hash']
+rotFolder = albums.albumByPath(rotPath)
+rotBlob = rotFolder.links.get('tilted.jpg')
+ck.check('11.23: the photo is stored and its link points at the blob',
+         rotBlob and rotBlob.startswith(rotHash) and
+         os.path.isfile(blobs.blobPath(rotBlob, kind='photo')), rotBlob)
+rotMeta = blobs.meta(rotHash, kind='photo')
+ck.check('11.23: the orientation of the file is in the exif block',
+         (rotMeta.get('exif') or {}).get('orientation') == 6 and
+         blobs.meta(rotHash, kind='photo').get('description') == '',
+         rotMeta.get('exif'))
+blobs.updateMeta(rotHash, description='описание', tags=['тег'])
+turned = albums.rotatePhoto(rotHash, 'cw')
+newHash = turned['hash']
+ck.check('11.23: the turn gives a new blob with the swapped sizes',
+         # the file had orientation 6 (upright look is 20x60), so the
+         # clockwise turn of the upright picture is 60x20 again
+         newHash != rotHash and turned['meta'].get('width') == 60 and
+         turned['meta'].get('height') == 20 and
+         turned.get('links') == 1 and
+         os.path.isfile(blobs.blobPath(turned['blob'], kind='photo')),
+         turned.get('meta'))
+ck.check('11.23: the old blob, its metadata and its thumbnails are gone',
+         not os.path.isfile(blobs.blobPath(rotBlob, kind='photo')) and
+         not os.path.isfile(blobs.metaPath(rotHash, 'photo')) and
+         not os.path.isfile(blobs.thumbPath(rotHash)) and
+         not os.path.isfile(blobs.previewPath(rotHash)) and
+         rotHash not in blobs.physical and newHash in blobs.physical)
+ck.check('11.23: the link of the folder follows the new blob',
+         rotFolder.links.get('tilted.jpg') == turned['blob'] and
+         os.path.islink(os.path.join(rotFolder.absPath(), 'tilted.jpg')) and
+         os.path.realpath(os.path.join(rotFolder.absPath(), 'tilted.jpg'))
+         .endswith(turned['blob']))
+newMeta = blobs.meta(newHash, kind='photo')
+ck.check('11.23: description, tags and author stay, orientation is gone',
+         newMeta.get('description') == 'описание' and
+         newMeta.get('tags') == ['тег'] and
+         newMeta.get('rotatedFrom') == rotHash and
+         'orientation' not in (newMeta.get('exif') or {}) and
+         newMeta.get('size') == os.path.getsize(
+             blobs.blobPath(turned['blob'], kind='photo')), newMeta)
+with open(blobs.blobPath(turned['blob'], kind='photo'), 'rb') as f:
+    turnedBytes = f.read()
+with _RotImage.open(_rotIo.BytesIO(turnedBytes)) as _img:
+    # the file carried the EXIF turn (6 = 90 degrees clockwise to be
+    # upright), so the upright picture is 20x60 with the red part down
+    upright = _img.size
+    upTop = _img.getpixel((10, 3))
+    upBottom = _img.getpixel((10, upright[1] - 4))
+ck.check('11.23: the file itself is upright and carries no orientation',
+         upright == (60, 20) and upTop[2] > upTop[0] and
+         upBottom[0] > upBottom[2] and
+         _RotImage.open(_rotIo.BytesIO(turnedBytes)).getexif().get(0x0112,
+                                                                  1) == 1,
+         (upright, upTop, upBottom))
+videoHash = albums.uploadPhoto(rotPath, 'clip.mp4', CLIP,
+                               'video/mp4')['hash']
+try:
+    albums.rotatePhoto(videoHash, 'cw')
+    _videoRaised = False
+except Exception as e:
+    _videoRaised = isinstance(e, PhotoNotFound)
+ck.check('11.23: a video is not turned by the photo card', _videoRaised)
+try:
+    albums.rotatePhoto('a' * 64, 'cw')
+    _missingRaised = False
+except Exception as e:
+    _missingRaised = isinstance(e, PhotoNotFound)
+ck.check('11.23: turning a missing blob is PhotoNotFound',
+         _missingRaised)
+
+# 11.24: the walk of the subtree for the «Смотреть всё» tile
+deepRoot = albums.createAlbum('', 'Глубоко').path()
+deepA = albums.createAlbum(deepRoot, 'Альфа').path()
+deepB = albums.createAlbum(deepRoot, 'Бета').path()
+deepC = albums.createAlbum(deepB, 'Гамма').path()
+albums.uploadPhoto(deepRoot, 'root.jpg', rotJpeg(), 'image/jpeg')
+albums.uploadPhoto(deepA, 'a.jpg', rotJpeg(), 'image/jpeg')
+albums.uploadPhoto(deepC, 'c.jpg', rotJpeg(), 'image/jpeg')
+albums.uploadPhoto(deepC, 'clip.mp4', CLIP, 'video/mp4')
+deepAlbum = albums.albumByPath(deepRoot)
+deepLinks = deepAlbum.deepPhotoLinks()
+ck.check('11.24: the subtree walk gives the photos folder by folder',
+         [name for _, name in deepLinks] ==
+         ['root.jpg', 'a.jpg', 'c.jpg'],
+         [name for _, name in deepLinks])
+ck.check('11.24: videos are not part of the mode',
+         all(not name.endswith('.mp4') for _, name in deepLinks))
+deepCount, deepCover = deepAlbum.deepPhotosInfo()
+ck.check('11.24: the subfolders count and their cover for the tile',
+         deepCount == 2 and (deepCover or '').endswith('?size=thumb') and
+         deepCover.startswith('/api/media/'), (deepCount, deepCover))
+leaf = albums.albumByPath(deepA)
+ck.check('11.24: a folder without subfolders has no count of its own',
+         leaf.deepPhotosInfo() == (0, None))
+ck.check('11.24: the album page JSON carries the tile data',
+         albums.albumDict(deepAlbum).get('allPhotosCount') == 2 and
+         (albums.albumDict(deepAlbum).get('allCover') or '') !=
+         '' and
+         albums.albumDict(leaf).get('allPhotosCount') == 0 and
+         albums.albumDict(leaf).get('allCover') is None)
+rowsDeep = albums.deepPhotos(deepAlbum, offset=0, limit=2)
+ck.check('11.24: the rows of the mode go in portions and name their '
+         'folder',
+         rowsDeep.get('total') == 3 and len(rowsDeep.get('photos')) == 2 and
+         rowsDeep['photos'][0].get('folderPath') == deepRoot and
+         rowsDeep['photos'][1].get('folderPath') == deepA, rowsDeep)
 
 # ===== final: summary after all operations =====
 

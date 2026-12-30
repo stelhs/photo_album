@@ -943,8 +943,10 @@ class AlbumsBlobs():
                 if isinstance(data.get(key), dict):
                     result[key] = data[key]
             # 12.10: a blob that came out of the video conversion keeps
-            # the hash of its source in the metadata (todo6 10.1 Ш5)
-            for key in ('convertedFrom', 'convertedAt'):
+            # the hash of its source in the metadata (todo6 10.1 Ш5);
+            # 11.23: a turned photo keeps the hash it was turned from
+            for key in ('convertedFrom', 'convertedAt', 'rotatedFrom',
+                        'rotatedAt'):
                 if data.get(key) not in (None, ''):
                     result[key] = data[key]
             if data.get('metaVersion') is not None:

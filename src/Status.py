@@ -751,6 +751,38 @@ class Status():
             s.auditLog(user, 'taskDone', {'name': taskName,
                                           'state': 'error',
                                           'error': str(e)})
+        finally:
+            # 17.22: a request of the sync client that came while the
+            # task was running is applied once the storage is free
+            if taskName in Status.MAINTENANCE_TASKS:
+                s.retryPendingRequest()
+
+    def retryPendingRequest(s):
+        """Looks at .cache/actualize.request after a long task (17.22).
+
+        The sync client leaves the request file when the site was busy
+        (a long task was running): the file is applied at the next HTTP
+        request, but nobody may come to the site for hours. A short
+        task looks at the file again when the task is over.
+
+        Returns:
+            None: the method starts a short task.
+        """
+        external = getattr(s.pa, 'externalChanges', None)
+        if external is None:
+            return
+
+        def later():
+            time.sleep(2)
+            try:
+                external.processRequest()
+            except Exception as e:
+                s.log.err("can't apply the pending request: %s" % e)
+
+        try:
+            Task("external_request_check", later, autoremove=True).start()
+        except Exception as e:
+            s.log.info("can't check the pending request: %s" % e)
 
     def externalAlive(s):
         """Returns the external alive.
@@ -1041,7 +1073,9 @@ class Status():
         task['percent'] = s.taskPercentSmooth(task)
         if task.get('client'):
             # 17.10: the client synchronization belongs to no user of
-            # this site and cannot be stopped from here
+            # this site and cannot be stopped from here; 17.22: nobody
+            # here is told that it is a synchronization either
+            result['task'] = {'state': task.get('state') or 'running'}
             return result
         initiator = task.get('userId')
         if user is not None:
@@ -1056,6 +1090,12 @@ class Status():
                     result['mine'] = False
         result['canStop'] = bool(result['mine'] and s.job is not None and
                                  not task.get('cancelling'))
+        if not result['mine']:
+            # 17.22: a stranger is not told WHAT is going on: no name of
+            # the task, no phases, no per cent - only that the site is
+            # closed for a short while. The window of the task and its
+            # stop button belong to the one who started it
+            result['task'] = {'state': task.get('state') or 'running'}
         return result
 
 

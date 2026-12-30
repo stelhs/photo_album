@@ -17,6 +17,11 @@ from ExternalChanges import ExternalChanges
 
 
 class Sync():
+    # 17.22: how long the client waits for the end of the long task of
+    # the server and how often it asks (seconds)
+    SITE_WAIT_MAX = 3600
+    SITE_WAIT_STEP = 5
+
     # 17.14: the stages of a synchronization and their shares of the
     # common bar (relative numbers). Every stage always runs (an empty
     # one with its own text), so the bar goes from 0 to 100 once; the
@@ -1113,6 +1118,10 @@ class Sync():
         s.progress = progress
         try:
             s.checkSsh(conf)
+            # 17.22: the server does not actualize while the client
+            # writes into its storage: the client waits for the end of
+            # the task of the server first
+            s.waitServerIdle(conf, progress)
             if progress:
                 progress.endPhase('done', text="Соединение с %s есть" % (
                     s.sshAddress(conf)))
@@ -1505,39 +1514,17 @@ class Sync():
                                 progress=progress)
         if not text:
             return False
-        try:
-            data = json.loads(text)
-        except ValueError:
+        target = s.siteTarget(conf, text=text)
+        if not target:
             return False
-        if not isinstance(data, dict):
-            return False
-        key = str(data.get('key') or '')
-        port = data.get('port')
-        scheme = str(data.get('scheme') or 'http')
-        host = str(conf.get('host', '') or '').strip()
-        if not key:
-            return False
-        # 19.10: the site with a public address of its own (behind a
-        # reverse proxy with TLS, web_public_url) names it in the key
-        # file: the request goes there, not to "host:port"
-        publicUrl = str(data.get('url') or '').strip().rstrip('/')
-        if publicUrl:
-            url = "%s/api/actualize/request" % publicUrl
-            scheme = publicUrl.split('://', 1)[0]
-        elif not port or not host:
-            return False
-        else:
-            url = "%s://%s:%s/api/actualize/request" % (scheme, host, port)
+        baseUrl, scheme, key = target
+        url = "%s/api/actualize/request" % baseUrl
         request = urllib.request.Request(
             url, data=b'{}', method='POST',
             headers={'Content-Type': 'application/json',
                      'X-Requested-With': 'XMLHttpRequest',
                      ExternalChanges.HEADER: key})
-        context = None
-        if scheme == 'https':
-            context = ssl.create_default_context()
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
+        context = s.siteSslContext(scheme)
         if progress:
             progress.checkCancelled()
         try:
@@ -1549,6 +1536,145 @@ class Sync():
             return False
         s.log.info("sync: asked %s for actualization" % url)
         return True
+
+    def siteTarget(s, conf, text=None, progress=None):
+        """The address, the scheme and the key of the site of the server.
+
+        The server keeps them in .cache/actualize.json of its storage;
+        the client reads the file over its SSH channel (13.9.2).
+
+        Args:
+            conf (dict): the settings of the server to synchronise with.
+            text (str or None): the content of the file when it is already
+                read; None reads it over SSH.
+            progress (StatusProgress): the progress of the running task.
+        Returns:
+            tuple or None: (base url without the trailing slash, scheme,
+                key), None when the address or the key is not there.
+        """
+        if text is None:
+            text = s.remoteFileText(conf, ExternalChanges.KEY_NAME,
+                                    progress=progress)
+        if not text:
+            return None
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        key = str(data.get('key') or '')
+        if not key:
+            return None
+        # 19.10: the site with a public address of its own (behind a
+        # reverse proxy with TLS, web_public_url) names it in the key
+        # file: requests go there, not to "host:port"
+        publicUrl = str(data.get('url') or '').strip().rstrip('/')
+        if publicUrl:
+            return publicUrl, publicUrl.split('://', 1)[0], key
+        port = data.get('port')
+        scheme = str(data.get('scheme') or 'http')
+        host = str(conf.get('host', '') or '').strip()
+        if not port or not host:
+            return None
+        return "%s://%s:%s" % (scheme, host, port), scheme, key
+
+    @staticmethod
+    def siteSslContext(scheme):
+        """The TLS settings of a request to the site of the server (19.10).
+
+        Args:
+            scheme (str): the scheme of the address ("http" or "https").
+        Returns:
+            ssl.SSLContext or None: the context of an https request with
+                an own certificate, None for http.
+        """
+        if scheme != 'https':
+            return None
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        return context
+
+    def waitServerIdle(s, conf, progress=None):
+        """Waits until the server finishes its long task (17.22).
+
+        A server that is actualizing its storage must not be written to
+        at the same time: the scan would see half of the new files and
+        report broken links. The client asks the site of the server
+        (GET /api/task, it needs no login) and waits while a long task
+        runs; the stop button of the task stops the wait at once. A site
+        that cannot be reached over HTTP is no reason to refuse the
+        synchronization: the request file and the server lock protect
+        the storage anyway.
+
+        Args:
+            conf (dict): the settings of the server to synchronise with.
+            progress (StatusProgress): the progress of the running task.
+        Returns:
+            bool: True when the client had to wait.
+        """
+        target = s.siteTarget(conf, progress=progress)
+        if not target:
+            return False
+        baseUrl, scheme, key = target
+        url = "%s/api/task" % baseUrl
+        context = s.siteSslContext(scheme)
+        deadline = now() + Sync.SITE_WAIT_MAX
+        waiting = False
+        try:
+            while True:
+                if progress:
+                    progress.checkCancelled()
+                data = None
+                try:
+                    request = urllib.request.Request(
+                        url, headers={'X-Requested-With':
+                                      'XMLHttpRequest'})
+                    with urllib.request.urlopen(request, timeout=10,
+                                                context=context) as resp:
+                        data = json.loads(resp.read().decode('utf-8'))
+                except Exception as e:
+                    s.log.info("sync: can't ask %s about its tasks (%s): "
+                               "going on" % (url, e))
+                    return waiting
+                busy = isinstance(data, dict) and data.get('maintenance')
+                if not busy:
+                    break
+                if not waiting:
+                    waiting = True
+                    if progress:
+                        # 17.22: the stranger is not told what exactly is
+                        # going on, the client shows a neutral line
+                        progress.beginPhase(
+                            "Ожидание сервера",
+                            text="На сервере идёт длительная операция — "
+                                 "ждём её окончания")
+                if now() > deadline:
+                    s.log.err("sync: the server is busy for too long, "
+                              "going on")
+                    break
+                s.waitSecond(progress)
+        finally:
+            if waiting and progress:
+                progress.endPhase('done', text="Сервер свободен")
+        if waiting:
+            s.log.info("sync: the server finished its task, going on")
+        return waiting
+
+    def waitSecond(s, progress=None):
+        """Sleeps one step of the wait, ready to stop (17.22).
+
+        Args:
+            progress (StatusProgress): the progress of the running task.
+        Returns:
+            None: the method waits.
+        """
+        endAt = time.time() + Sync.SITE_WAIT_STEP
+        while time.time() < endAt:
+            if progress:
+                progress.checkCancelled()
+            time.sleep(0.2)
 
     def runPhase(s, label, conf, push=False, progress=None,
                  filesFrom=None):

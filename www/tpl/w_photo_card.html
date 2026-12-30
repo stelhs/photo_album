@@ -6,6 +6,8 @@
      folders that hold the file; when the card is opened from a folder
      it can move the photo into another folder or add it to one more. A click on the shading, Escape or
      "Отмена" closes it, "Сохранить" sends POST /api/photo/update.
+     11.23: under the photo two arrows turn the picture by 90 degrees
+     (POST /api/photo/rotate), the turn is saved at once.
      Blocks:
        photo_card       - the overlay with the card; subblocks:
          privacy_field    - the privacy select (administrators)
@@ -22,6 +24,18 @@
         <div class="photo_card_title" id="photo_card_title">{name}</div>
         <img class="photo_card_img" id="photo_card_img" src="{preview}"
              alt="{name}">
+        <!-- 11.23: turn the photo by 90 degrees (clockwise and
+             counter-clockwise); the turned file is saved at once -->
+        <div class="photo_card_rotate" id="photo_card_rotate">
+            <a class="btn btn_small btn_gray" id="photo_card_rotate_ccw"
+               title="Повернуть против часовой стрелки"
+               onclick="ui.photoCard.onRotate('ccw')">&#8634;</a>
+            <a class="btn btn_small btn_gray" id="photo_card_rotate_cw"
+               title="Повернуть по часовой стрелке"
+               onclick="ui.photoCard.onRotate('cw')">&#8635;</a>
+            <span class="photo_card_rotate_note">Поворот сохраняется
+                в файле сразу</span>
+        </div>
         <div class="field">
             <label>Описание</label>
             <textarea id="photo_card_description" placeholder=

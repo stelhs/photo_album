@@ -467,6 +467,87 @@ class Album():
             rows.extend(child.subtree())
         return rows
 
+    def deepPhotoLinks(s, access=None):
+        """All photos of this album and its subfolders (11.24).
+
+        The order of the walk of the "view all" mode: the photos of
+        this album first, then the subfolders one by one (children
+        sorted by their names), and inside a folder the photos go by the
+        shooting date of the file (the same order as the folder page).
+        A folder the user cannot see (and its whole subtree) is skipped,
+        videos are not listed: the mode is about the photos.
+
+        Args:
+            access (AlbumsAccess or None): the visibility rules of the
+                user; None means full access.
+        Returns:
+            list: tuples (Album, linkName) in the display order.
+        """
+        access = s.albums.accessFor(access)
+        rows = []
+
+        def walk(album):
+            if not access.visible(album):
+                return
+            names = []
+            for linkName in sorted(album.links.keys()):
+                if not access.photoVisible(album, linkName):
+                    continue
+                blobName = album.links.get(linkName) or ''
+                if s.albums.blobs.kindOfBlob(blobName) == 'video':
+                    continue
+                names.append(linkName)
+            for linkName in album.presenter().orderedLinks(names):
+                rows.append((album, linkName))
+            for child in album.children():
+                walk(child)
+
+        walk(s)
+        return rows
+
+    def deepPhotosInfo(s, access=None):
+        """How many photos the subfolders keep and the cover of them.
+
+        The light walk for the tile "Смотреть всё" of the folder page:
+        no rows are built, only the number of the photos of the
+        subfolders (the album itself is not counted - its own photos are
+        right there on the page) and the thumbnail of the first found
+        photo of a subfolder, which becomes the background of the tile.
+
+        Args:
+            access (AlbumsAccess or None): the visibility rules of the
+                user; None means full access.
+        Returns:
+            tuple: (int count, str or None thumb address of the cover).
+        """
+        access = s.albums.accessFor(access)
+        found = {'count': 0, 'album': None, 'name': None}
+
+        def walk(album):
+            if not access.visible(album):
+                return
+            for linkName in sorted(album.links.keys()):
+                if not access.photoVisible(album, linkName):
+                    continue
+                blobName = album.links.get(linkName) or ''
+                if s.albums.blobs.kindOfBlob(blobName) == 'video':
+                    continue
+                found['count'] += 1
+                if found['name'] is None:
+                    found['album'] = album
+                    found['name'] = linkName
+            for child in album.children():
+                walk(child)
+
+        for child in s.children():
+            walk(child)
+        cover = None
+        if found['name'] is not None:
+            row = found['album'].presenter().photoDict(
+                found['name'], compact=True, access=access)
+            cover = row.get('thumb')
+        return found['count'], cover
+
     def breadcrumbs(s):
         """The path from the root of the storage down to this album.
 

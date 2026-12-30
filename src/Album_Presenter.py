@@ -329,6 +329,15 @@ class AlbumPresenter():
         data['hiddenPhotos'] = hidden['photos'] if access.isAdmin() else None
         data['hiddenFolders'] = (hidden['folders'] if access.isAdmin()
                                  else None)
+        # 11.24: the tile "Смотреть всё" of the folder page: the number
+        # of the photos of the subfolders and the cover of them
+        if data.get('childCount'):
+            count, cover = album.deepPhotosInfo(access)
+            data['allPhotosCount'] = count
+            data['allCover'] = cover
+        else:
+            data['allPhotosCount'] = 0
+            data['allCover'] = None
         data['canModify'] = access.canModifyFolder(album)
         data['canCreate'] = access.canCreate(album.path())
         data['canUpload'] = data['canCreate']

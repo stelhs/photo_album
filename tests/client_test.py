@@ -1267,9 +1267,11 @@ ck.check('the viewer copies the link of the photo in this folder (11.12)',
          'Скопировано в буфер обмена' in viewerJs and
          'if (!options || !options.photoLink || (provider && ' \
          'provider.sharePage))' in viewerJs and
-         "'photoLink': (hash) => this.slideLinkUrl(hash)" in baseJs and
-         'slideLinkUrl(hash)' in baseJs and
-         "mklink('folder', {'path': this.path || ''" in baseJs and
+         "'photoLink': (hash, path) =>" in baseJs and
+         'this.slideLinkUrl(hash, path || this.path || \'\')' in baseJs and
+         'slideLinkUrl(hash, path=null)' in baseJs and
+         "(path === null || path === undefined) ?" in baseJs and
+         "'photo': hash})" in baseJs and
          # 19.10: the link is built from the public address of the site
          'return sitePageBase() + hashPath' in baseJs)
 ck.check('a link opened without a login comes back after the login '
@@ -1802,5 +1804,86 @@ ck.check('24.13: Enter в полях логина и пароля работае
          'if (this.logging)' in loginJsAuto and
          'return await this.submitLogin()' in loginJsAuto and
          'async submitLogin()' in loginJsAuto)
+
+# ===== 11.23/11.24: поворот в карточке и «Смотреть всё» =====
+
+ck.section('11.23/11.24: поворот фото и просмотр всех подпапок')
+cardTplAuto = open(os.path.join(TPL, 'w_photo_card.html'),
+                   encoding='utf-8').read()
+cardJsAuto = open(os.path.join(JS, 'PhotoCard.js'), encoding='utf-8').read()
+baseJsAuto = open(os.path.join(JS, 'ModuleBase.js'), encoding='utf-8').read()
+folderJsAuto = open(os.path.join(JS, 'ModFolder.js'), encoding='utf-8').read()
+allTileTpl = open(os.path.join(TPL, 'w_folder_all_tile.html'),
+                  encoding='utf-8').read()
+ck.check('11.23: в карточке фото две кнопки поворота, поворот сохраняется',
+         'photo_card_rotate' in cardTplAuto and
+         "ui.photoCard.onRotate('ccw')" in cardTplAuto and
+         "ui.photoCard.onRotate('cw')" in cardTplAuto and
+         'id="photo_card_rotate_cw"' in cardTplAuto and
+         'id="photo_card_rotate_ccw"' in cardTplAuto and
+         'async onRotate(direction)' in cardJsAuto and
+         "'/api/photo/rotate'" in cardJsAuto and
+         "img.src = resp['preview']" in cardJsAuto and
+         'this.rotating' in cardJsAuto and
+         '.photo_card_rotate {' in cssAuto and
+         'onRotated' in cardJsAuto and
+         'async open(photo, onSaved=null, context=null, onRotated=null)' in
+         cardJsAuto)
+ck.check('11.23: повёрнутое фото обновляет плитки страницы и просмотрщик',
+         'export function applyViewerRotated(pswp, oldHash, resp)' in
+         viewerJsKeys and
+         'applyViewerRotated(this.lightbox.pswp, oldHash, resp)' in baseJsAuto
+         and
+         'onSlideCardRotated(oldHash, resp)' in baseJsAuto and
+         'applyPhotoRotated(oldHash, resp)' in baseJsAuto and
+         'async onPhotoCardRotated(oldHash, resp)' in folderJsAuto and
+         "img.src = resp['thumb']" in baseJsAuto and
+         '(oldHash, resp) => this.onSlideCardRotated(oldHash, resp)' in
+         baseJsAuto and
+         '(oldHash, resp) => this.onPhotoCardRotated(oldHash, resp)' in
+         folderJsAuto)
+ck.check('11.24: плитка «Смотреть всё» есть в шаблоне и в папке',
+         os.path.isfile(os.path.join(TPL, 'w_folder_all_tile.html')) and
+         'START BLOCK: cover_img' in allTileTpl and
+         'Смотреть всё' in allTileTpl and
+         "ui.pushUiEvent('viewAll')" in allTileTpl and
+         'allTileHtml(folder)' in folderJsAuto and
+         "if (folder['allPhotosCount'] > 0)" in folderJsAuto and
+         "case 'viewAll':" in folderJsAuto and
+         'async onViewAll()' in folderJsAuto and
+         "'/api/folder/all-photos'" in folderJsAuto and
+         'slideDataFromRow(row)' in folderJsAuto and
+         '.folder_all_tile {' in cssAuto and
+         '.folder_all_label {' in cssAuto)
+ck.check('11.24: режим «Смотреть всё» открывает просмотрщик без DOM-плиток',
+         'export async function lightboxOpen(gallery, onRegister=null, ' \
+         'items=null)' in viewerJsKeys and
+         'options.dataSource = items' in viewerJsKeys and
+         'lightboxOpen(null, (lightbox, pswp) =>' in folderJsAuto and
+         'registerViewerUi(lightbox, pswp, this.ui, options), items)' in
+         folderJsAuto and
+         "options['viewAll'] = true" in folderJsAuto and
+         "'folderPath': row['folderPath'] || ''" in folderJsAuto and
+         "'photoLink': (hash, path) =>" in baseJsAuto)
+ck.check('11.24: кнопка Random есть только в этом режиме и зелёная когда '
+         'включена',
+         'START BLOCK: random_icon' in viewerTplAuto and
+         'Random' in viewerTplAuto and
+         'export function registerRandomButton(lightbox, pswp, provider, ' \
+         'options)' in viewerJsKeys and
+         'if (!options || !options.viewAll)' in viewerJsKeys and
+         'registerRandomButton(lightbox, pswp, provider, options)' in
+         viewerJsKeys and
+         "el.classList.add('viewer_random_btn')" in viewerJsKeys and
+         "el.classList.toggle('viewer_random_on', on)" in viewerJsKeys and
+         'export function randomIndex(pswp, from, num)' in viewerJsKeys and
+         'export function installRandomNavigation(pswp)' in viewerJsKeys and
+         'scroll.moveIndexBy = function (diff, animate, velocityX)' in
+         viewerJsKeys and
+         'pswp.randomHistory.push(from)' in viewerJsKeys and
+         'pswp.randomHistory.pop()' in viewerJsKeys and
+         'pswp.randomHistory = pswp.randomOn ?' in viewerJsKeys and
+         '.viewer_random_on .viewer_random {' in cssAuto and
+         'background-color: #35b46c;' in cssAuto)
 
 ck.finish('client checks')

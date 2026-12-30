@@ -177,6 +177,10 @@ export class ModFolder extends ModuleBase {
         const children = folder['folders'] || []
         if (children.length) {
             tpl.assign('folders_section')
+            // 11.24: the tile "Смотреть всё" of the subfolder photos
+            if (folder['allPhotosCount'] > 0)
+                tpl.assign('folder_tile',
+                           {'html': this.allTileHtml(folder)})
             for (let row of children)
                 tpl.assign('folder_tile',
                            {'html': this.folderTileHtml(row)})
@@ -299,6 +303,96 @@ export class ModFolder extends ModuleBase {
             meta += sprintf(' \u00b7 видео %s',
                             formatSize(row['videoSize']))
         return meta
+    }
+
+    // 11.24: the tile "Смотреть всё": the viewer of the photos of all
+    // subfolders of this folder, one after another and around the circle,
+    // with the "Random" button on top
+    allTileHtml(folder) {
+        const tpl = this.ui.tplOpen('w_folder_all_tile.html')
+        const count = folder['allPhotosCount'] || 0
+        tpl.assign(null, {
+            'cover': escapeHtml(folder['allCover'] || ''),
+            'meta': escapeHtml(sprintf('%d фото в подпапках', count))})
+        if (folder['allCover'])
+            tpl.assign('cover_img', {'cover': escapeHtml(folder['allCover'])})
+        return tpl.result()
+    }
+
+    // 11.24: the whole set of the photos of the subfolders is asked for
+    // in portions of 500 rows and handed to the viewer as its slides
+    async onViewAll() {
+        if (!this.path)
+            return
+        const rows = []
+        let offset = 0
+        while (true) {
+            let resp = null
+            try {
+                resp = await this.ui.requestGet('/api/folder/all-photos', {
+                    'path': this.path, 'offset': offset, 'limit': 500})
+            } catch (err) {
+                if (err instanceof Ui.AuthError)
+                    throw err
+                this.ui.topStatus('Не удалось открыть фотографии: ' +
+                                  (err.message || err))
+                return
+            }
+            const page = resp['photos'] || []
+            const total = resp['total'] || 0
+            for (let row of page)
+                rows.push(row)
+            offset += page.length
+            if (!page.length || offset >= total || offset >= 10000)
+                break
+        }
+        if (!rows.length) {
+            this.ui.topStatus('В подпапках пока нет фотографий')
+            return
+        }
+        this.stopLightbox()
+        const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
+        const options = this.viewerOptions()
+        // 11.24: the mode of the viewer: random next photo and the way
+        // back along the shown ones; the pencil and the link of a photo
+        // know its own folder
+        options['viewAll'] = true
+        delete options['onDelete']
+        delete options['onCopyToFolder']
+        const items = rows.map(row => this.slideDataFromRow(row))
+        const lightbox = await lightboxOpen(null, (lightbox, pswp) =>
+            registerViewerUi(lightbox, pswp, this.ui, options), items)
+        if (token !== this._lightboxToken || !lightbox) {
+            try { if (lightbox) lightbox.destroy() } catch (err) {}
+            return
+        }
+        this.lightbox = lightbox
+        lightbox.loadAndOpen(0)
+    }
+
+    // 11.24: a row of /api/folder/all-photos as a slide of the viewer:
+    // the same fields the tile of the page gives the viewer
+    slideDataFromRow(row) {
+        const tagsText = (row['tags'] || []).map(t => '#' + t).join(' ')
+        return {
+            'src': priorityUrl(row['preview'] || row['url'] || ''),
+            'width': row['width'] ? row['width'] : 0,
+            'height': row['height'] ? row['height'] : 0,
+            'msrc': row['thumb'] || '',
+            'caption': row['description'] || '',
+            'pswpTags': tagsText,
+            'photoName': row['name'] || '',
+            'photoOrig': row['origName'] || '',
+            'pswpMeta': row['hasMeta'] ? '1' : '',
+            'pswpDate': row['dateTaken'] || '',
+            'pswpCamera': cameraLabel(row['cameraMake'],
+                                      row['cameraModel']),
+            'photoOriginal': row['url'] || '',
+            'photoBytes': row['size'] ? row['size'] : 0,
+            'photoCanEdit': !!row['canEdit'],
+            'photoCanDelete': false,
+            'blobUrl': row['blobUrl'] || '',
+            'folderPath': row['folderPath'] || ''}
     }
 
     folderTileHtml(row) {
@@ -1108,7 +1202,35 @@ export class ModFolder extends ModuleBase {
             'tags': (photo && photo['tags']) || []},
             (saved) => this.onPhotoCardSaved(saved),
             {'path': this.path,
-             'linkName': (photo && photo['name']) || evData['name'] || ''})
+             'linkName': (photo && photo['name']) || evData['name'] || ''},
+            (oldHash, resp) => this.onPhotoCardRotated(oldHash, resp))
+    }
+
+    // 11.23: the photo was turned in the card of the edit mode: the page
+    // is built again with the new blob of the photo (the card lives in
+    // the body, it stays on top) and the big photo of the edit mode, if
+    // it shows that very file, takes the turned picture
+    async onPhotoCardRotated(oldHash, resp) {
+        this.applyPhotoRotated(oldHash, resp)
+        if (this.editViewer && this.editViewer['hash'] == oldHash) {
+            this.editViewer['hash'] = resp['hash']
+            if (resp['preview'])
+                this.editViewer['preview'] = resp['preview']
+            if (resp['url'])
+                this.editViewer['original'] = resp['url']
+            if (resp['width'])
+                this.editViewer['width'] = resp['width']
+            if (resp['height'])
+                this.editViewer['height'] = resp['height']
+            const img = $$('edit_viewer_img')
+            if (img && resp['preview'])
+                img.src = priorityUrl(resp['preview'])
+            const res = $$('edit_viewer_res')
+            if (res)
+                res.textContent = this.editViewerResText(this.editViewer,
+                                                         false)
+        }
+        await this.ui.render()
     }
 
     // 11.9: the photo card of a tile was saved: the page shows the new
@@ -1159,6 +1281,8 @@ export class ModFolder extends ModuleBase {
 
     uiEventHandler(evType, evData={}) {
         switch (evType) {
+        case 'viewAll':
+            return this.onViewAll()
         case 'archiveDelete':
             return this.onArchiveDelete(evData)
         case 'photoMore':

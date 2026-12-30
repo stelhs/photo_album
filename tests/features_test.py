@@ -1650,9 +1650,9 @@ ck.check('the site answers 503 maintenance while the lock is fresh',
 st, out = anon.json('GET', '/api/task')
 ck.check('the task window gets the client sync lock',
          st == 200 and out.get('maintenance') is True and
-         out.get('mine') is False and
-         (out.get('task') or {}).get('name') == 'sync' and
-         (out.get('task') or {}).get('client') is True, (st, out))
+         out.get('mine') is False and out.get('canStop') is False and
+         # 17.22: a stranger is not told what is going on
+         (out.get('task') or {}) == {'state': 'running'}, (st, out))
 st, out = admin.json('POST', '/api/task/stop')
 ck.check('a client sync lock cannot be stopped from the site',
          st != 200 or out.get('status') != 'ok', (st, out))
@@ -2590,6 +2590,270 @@ st, out = admin.json('POST', '/api/folder/photo/link',
                       'hash': aviHash})
 ck.check('29.12: a link by the hash of the old file points at the MP4',
          st == 200 and out.get('hash') == convNew, (st, out))
+
+# ===== 11.23: поворот фотографии =====
+
+ck.section('11.23: the photo turns in the card')
+
+
+def turnPng(width, height):
+    # 11.23: a real picture of two colours: the top part is red and the
+    # bottom part is blue, so the turn is visible in the pixels
+    from PIL import Image
+    import io
+    img = Image.new('RGB', (width, height), (200, 20, 20))
+    for x in range(width):
+        for y in range(height // 2, height):
+            img.putpixel((x, y), (20, 20, 200))
+    buf = io.BytesIO()
+    img.save(buf, 'JPEG', quality=95)
+    return buf.getvalue()
+
+
+st, out = admin.json('POST', '/api/folder', {'name': 'Поворот',
+                                             'parentPath': ''})
+turnPath = out.get('path')
+turnBytes = turnPng(80, 40)
+st, out = upload(admin, turnPath, 'side.jpg', turnBytes, 'image/jpeg')
+turnHash = out.get('hash')
+st, out = admin.json('POST', '/api/folder/photos/copy',
+                     {'path': turnPath, 'targetPath': subPath,
+                      'linkNames': ['side.jpg']})
+ck.check('11.23: the photo is in two folders before the turn',
+         st == 200 and out.get('copied') == 1, (st, out))
+st, out = bob.json('POST', '/api/photo/rotate',
+                   {'hash': turnHash, 'direction': 'cw'})
+ck.check('11.23: a stranger cannot turn the photo of another user',
+         st in (403, 404) and out.get('status') == 'error', (st, out))
+st, out = admin.json('POST', '/api/photo/rotate',
+                     {'hash': turnHash, 'direction': 'cw'})
+turnedHash = out.get('hash')
+ck.check('11.23: the turn gives the photo a new hash and sizes',
+         st == 200 and turnedHash and turnedHash != turnHash and
+         out.get('width') == 40 and out.get('height') == 80 and
+         (out.get('preview') or '').endswith('?size=preview'), (st, out))
+ck.check('11.23: the old blob and its metadata are gone',
+         not pa.albums.blobs.exists(turnHash, 'photo') and
+         pa.albums.blobs.exists(turnedHash, 'photo'),
+         (turnHash, turnedHash))
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(turnPath))
+turnRows = (out.get('folder') or {}).get('photos') or []
+ck.check('11.23: the folder of the photo shows the turned blob',
+         len(turnRows) == 1 and turnRows[0].get('hash') == turnedHash and
+         turnRows[0].get('width') == 40 and
+         turnRows[0].get('height') == 80, turnRows)
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(subPath))
+subRows = [r for r in ((out.get('folder') or {}).get('photos') or [])
+           if r.get('name') == 'side.jpg']
+ck.check('11.23: every link of every folder moved to the new blob',
+         st == 200 and len(subRows) == 1 and
+         subRows[0].get('hash') == turnedHash and
+         (subRows[0].get('blobUrl') or '') ==
+         '/photos/%s.jpg' % turnedHash, subRows)
+st, hdrs, data = admin.req('GET', '/api/media/%s?size=preview' %
+                            turnedHash)
+ck.check('11.23: the preview of the turned photo is a picture',
+         st == 200 and (hdrs.get('content-type') or
+                        hdrs.get('Content-Type') or '').startswith(
+             'image/jpeg'), (st, hdrs.get('content-type')))
+from PIL import Image as _TurnImage
+import io as _turnIo
+with open(pa.albums.blobs.blobPath('%s.jpg' % turnedHash,
+                                  kind='photo'), 'rb') as _f:
+    _turnedData = _f.read()
+with _TurnImage.open(_turnIo.BytesIO(_turnedData)) as _turned:
+    cwSize = _turned.size
+    # clockwise: the red top of the picture is on its right side now
+    cwLeft = _turned.getpixel((4, cwSize[1] // 2))
+    cwRight = _turned.getpixel((cwSize[0] - 5, cwSize[1] // 2))
+ck.check('11.23: the picture itself is turned clockwise',
+         cwSize == (40, 80) and cwLeft[2] > cwLeft[0] and
+         cwRight[0] > cwRight[2], (cwSize, cwLeft, cwRight))
+st, out = admin.json('POST', '/api/photo/rotate',
+                     {'hash': turnedHash, 'direction': 'ccw'})
+backHash = out.get('hash')
+ck.check('11.23: the turn back gives a new blob of the old look',
+         st == 200 and backHash and backHash != turnedHash and
+         out.get('width') == 80 and out.get('height') == 40, (st, out))
+with open(pa.albums.blobs.blobPath('%s.jpg' % backHash,
+                                  kind='photo'), 'rb') as _f:
+    _backData = _f.read()
+with _TurnImage.open(_turnIo.BytesIO(_backData)) as _back:
+    backSize = _back.size
+    backTop = _back.getpixel((backSize[0] // 2, 3))
+    backBottom = _back.getpixel((backSize[0] // 2, backSize[1] - 4))
+ck.check('11.23: the picture is upright again',
+         backSize == (80, 40) and backTop[0] > backTop[2] and
+         backBottom[2] > backBottom[0], (backSize, backTop, backBottom))
+meta = pa.albums.blobs.meta(backHash, kind='photo')
+ck.check('11.23: the metadata of the photo follows the new blob',
+         meta.get('rotatedFrom') == turnedHash and
+         meta.get('width') == 80 and meta.get('height') == 40 and
+         not (meta.get('exif') or {}).get('orientation'), meta)
+st, out = admin.json('POST', '/api/photo/rotate',
+                     {'hash': backHash, 'direction': 'sideways'})
+ck.check('11.23: an unknown direction is refused',
+         out.get('status') == 'error' and
+         'direction' in (out.get('reason') or ''), (st, out))
+st, out = admin.json('POST', '/api/photo/rotate',
+                     {'hash': 'f' * 64, 'direction': 'cw'})
+ck.check('11.23: turning a missing photo is notFound', st == 404,
+         (st, out))
+
+# ===== 11.24: «Смотреть всё» по подпапкам =====
+
+ck.section('11.24: the photos of all subfolders')
+st, out = admin.json('POST', '/api/folder', {'name': 'Смотреть всё',
+                                             'parentPath': ''})
+allPath = out.get('path')
+st, out = admin.json('POST', '/api/folder', {'name': 'Первая',
+                                             'parentPath': allPath})
+allChild1 = out.get('path')
+st, out = admin.json('POST', '/api/folder', {'name': 'Вторая',
+                                             'parentPath': allPath})
+allChild2 = out.get('path')
+st, out = admin.json('POST', '/api/folder', {'name': 'Глубокая',
+                                             'parentPath': allChild2})
+allDeep = out.get('path')
+upload(admin, allPath, 'own.png', photoBytes('own'))
+upload(admin, allChild1, 'a.png', photoBytes('all-a'))
+upload(admin, allChild2, 'b.png', photoBytes('all-b'))
+upload(admin, allDeep, 'c.png', photoBytes('all-c'))
+upload(admin, allDeep, 'clip.mp4', CLIP, 'video/mp4')
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(allPath))
+allFolder = out.get('folder') or {}
+ck.check('11.24: the folder page knows how many photos the subfolders '
+         'keep and their cover',
+         st == 200 and allFolder.get('allPhotosCount') == 3 and
+         (allFolder.get('allCover') or '').startswith('/api/media/'),
+         (allFolder.get('allPhotosCount'), allFolder.get('allCover')))
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(allChild1))
+ck.check('11.24: a folder without subfolders has no view-all tile',
+         st == 200 and (out.get('folder') or {}).get('allPhotosCount') == 0
+         and (out.get('folder') or {}).get('allCover') is None, out)
+st, out = admin.json('GET', '/api/folder/all-photos?path=%s&offset=0'
+                     '&limit=500' % quote(allPath))
+rowsAll = out.get('photos') or []
+ck.check('11.24: the mode gives the photos of the folder and all its '
+         'subfolders',
+         st == 200 and out.get('total') == 4 and
+         [r.get('name') for r in rowsAll] ==
+         ['own.png', 'b.png', 'c.png', 'a.png'],
+         (out.get('total'), [r.get('name') for r in rowsAll]))
+ck.check('11.24: the rows of the mode carry their folder and the data of '
+         'the viewer',
+         rowsAll and all(r.get('folderPath') and r.get('preview') and
+                         r.get('thumb') for r in rowsAll) and
+         rowsAll[2].get('folderPath') == allDeep and
+         all(r.get('kind') == 'photo' for r in rowsAll),
+         [r.get('folderPath') for r in rowsAll])
+st, out = admin.json('GET', '/api/folder/all-photos?path=%s&offset=1'
+                     '&limit=2' % quote(allPath))
+ck.check('11.24: the mode comes in portions',
+         st == 200 and out.get('total') == 4 and
+         [r.get('name') for r in (out.get('photos') or [])] ==
+         ['b.png', 'c.png'], out)
+st, out = carol.json('GET', '/api/folder/all-photos?path=%s' %
+                     quote(allPath))
+ck.check('11.24: a stranger is not given the photos of a foreign folder',
+         st == 404 or not (out.get('photos') or []), (st, out))
+
+# ===== 17.22: чужую актуализацию не видно и не отменить =====
+
+ck.section('17.22: the task of another user is nobody else business')
+workActualize = pa.albums.actualize
+actGate = {'sleep': True}
+
+
+def gatedActualize(progress=None, meta=True):
+    if actGate['sleep']:
+        for i in range(80):
+            time.sleep(0.1)
+            if progress:
+                progress.setMessage('Сканирование: %d' % i)
+    return workActualize(progress=progress, meta=meta)
+
+
+pa.albums.actualize = gatedActualize
+try:
+    started = pa.status.startActualize(user=pa.users.byName('admin'))
+    ck.check('17.22: the actualization of the administrator is running',
+             bool(started) and
+             (pa.status.maintenanceTask() or {}).get('name') == 'actualize',
+             started)
+    st, out = admin.json('GET', '/api/task')
+    ck.check('17.22: the initiator sees the task window with its phases',
+             st == 200 and out.get('mine') is True and
+             (out.get('task') or {}).get('title') == 'Актуализация' and
+             isinstance((out.get('task') or {}).get('phases'), list),
+             out)
+    st, out = bob.json('GET', '/api/task')
+    ck.check('17.22: another user is only told that the site is busy',
+             st == 200 and out.get('maintenance') is True and
+             out.get('mine') is False and out.get('canStop') is False and
+             (out.get('task') or {}) == {'state': 'running'},
+             out)
+    st, out = anon.json('GET', '/api/task')
+    ck.check('17.22: a stranger sees the same short answer',
+             st == 200 and out.get('maintenance') is True and
+             out.get('mine') is False and
+             (out.get('task') or {}) == {'state': 'running'}, out)
+    st, out = bob.json('POST', '/api/task/stop')
+    ck.check('17.22: another user cannot stop the actualization',
+             st in (403, 404) and out.get('status') == 'error' and
+             out.get('errCode') == 'accessDenied' and
+             (pa.status.maintenanceTask() or {}).get('name') == 'actualize'
+             and not (pa.status.task or {}).get('cancelling'), (st, out))
+    st, out = carol.json('POST', '/api/task/stop')
+    ck.check('17.22: a plain user cannot stop it either',
+             st in (403, 404) and out.get('errCode') == 'accessDenied' and
+             (pa.status.maintenanceTask() or {}).get('name') == 'actualize',
+             (st, out))
+    st, out = bob.json('GET', '/api/status')
+    ck.check('17.22: the status page is closed for another user',
+             st == 503 and out.get('errCode') == 'maintenance', (st, out))
+    st, out = bob.json('POST', '/api/status/actualize')
+    ck.check('17.22: another user cannot start a task over it',
+             st in (403, 503) and out.get('status') == 'error', (st, out))
+finally:
+    actGate['sleep'] = False
+    pa.albums.actualize = workActualize
+    for i in range(100):
+        if pa.status.maintenanceTask() is None:
+            break
+        time.sleep(0.2)
+st, out = admin.json('GET', '/api/task')
+ck.check('17.22: the site opens after the actualization is over',
+         st == 200 and out.get('maintenance') is False, (st, out))
+
+# 17.23: запрос клиента, оставленный во время задачи, не теряется
+reqPath = pa.externalChanges.requestPath()
+pa.albums.actualize = gatedActualize
+actGate['sleep'] = True
+try:
+    pa.status.startActualize(user=pa.users.byName('admin'))
+    with open(reqPath, 'w', encoding='utf-8') as f:
+        f.write(str(int(time.time())))
+    ck.check('17.23: the request of the client waits for the running task',
+             os.path.isfile(reqPath) and
+             (pa.status.maintenanceTask() or {}).get('name') == 'actualize')
+finally:
+    actGate['sleep'] = False
+applied = False
+for i in range(60):
+    time.sleep(0.2)
+    if not os.path.isfile(reqPath):
+        applied = True
+        break
+ck.check('17.23: the pending request is applied after the task itself',
+         applied)
+for i in range(100):
+    if pa.status.maintenanceTask() is None:
+        break
+    time.sleep(0.2)
+pa.albums.actualize = workActualize
+ck.check('17.23: the second actualization finished without help',
+         pa.status.maintenanceTask() is None)
 
 # ===== final =====
 
