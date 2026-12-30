@@ -37,7 +37,10 @@ def say(text):
 
 
 say("starting, python %s" % sys.version.split()[0])
-pa = Application(progress=say)
+# 17.9: the storage is scanned after the HTTP server starts: the site
+# answers at once and the actualization is visible (and stoppable) as
+# the task of the site
+pa = Application(progress=say, deferActualize=True)
 
 
 # Exit callback

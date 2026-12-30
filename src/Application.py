@@ -27,7 +27,7 @@ class Application():
     helpers below only name the common entry points (27.x).
     """
 
-    def __init__(s, startUi=True, progress=None):
+    def __init__(s, startUi=True, progress=None, deferActualize=False):
         """Creates the objects of the program and runs the start-up.
 
         Args:
@@ -36,11 +36,22 @@ class Application():
                 start-up step (photoalbum.py prints it to stdout so the
                 user sees what is being started before the console
                 prompt).
+            deferActualize (bool): 17.9, the owner's requirement: do
+                not scan the storage before the HTTP server starts.
+                The server answers at once and the actualization runs
+                right after as the task of Status: the administrator
+                logs in and sees its window with the phases (and can
+                stop it). Without the UI the storage is scanned before
+                the constructor returns (the console and the tests
+                expect the albums to be ready at once).
         Returns:
             Application: the new application.
         """
         s._name = 'application'
         s._progress = progress
+        # 17.9: the deferred actualization makes sense only with the UI:
+        # without the server nobody could watch the task
+        deferActualize = bool(deferActualize) and bool(startUi)
         s.step('starting the photo album')
         s.log = Syslog("Application")
         s.step('loading the configuration')
@@ -53,8 +64,11 @@ class Application():
         s.step('storage: %s' % storageDir)
         s.step('loading the users')
         s.users = Users(s)
-        s.step('actualizing the albums: %s' % s.albumsDirHint(storageDir))
-        s.albums = Albums(s)
+        if deferActualize:
+            s.step('the storage is scanned after the HTTP server starts')
+        else:
+            s.step('actualizing the albums: %s' % s.albumsDirHint(storageDir))
+        s.albums = Albums(s, actualize=not deferActualize)
         s.audit = Audit(s)
         # 4.5.4: the blob directory migration is written to the log and
         # to the audit journal
@@ -66,9 +80,10 @@ class Application():
                         str(migration.get('to', '')),
                         details=migration)
             s.log.info("storage migrated: %s" % migration)
-        s.step('albums: %d, photos: %d, videos: %d' % (
-            len(s.albums.albums), len(s.albums.blobs.physical),
-            len(s.albums.blobs.physicalVideo)))
+        if not deferActualize:
+            s.step('albums: %d, photos: %d, videos: %d' % (
+                len(s.albums.albums), len(s.albums.blobs.physical),
+                len(s.albums.blobs.physicalVideo)))
         s.status = Status(s)
         # 13.9: the server picks up changes made from the outside
         # (for example, after a client synchronisation)
@@ -81,20 +96,31 @@ class Application():
         # messengers (Telegram, Viber, WhatsApp)
         from PreviewPage import PreviewPage
         s.preview = PreviewPage(s)
-        # 8.7: blobs without exif/video metadata are filled in
-        # the background at start (the task is not started when there is
-        # nothing to read)
-        metaTask = s.status.startMetaFillIfNeeded()
-        if not metaTask:
-            # 12.10: when nothing is left to fill, the conversion of the
-            # videos that need it resumes by itself after a restart
-            # (todo6 10.5)
-            s.status.autoStartVideoConvert('start')
+        if not deferActualize:
+            # 8.7: blobs without exif/video metadata are filled in
+            # the background at start (the task is not started when there is
+            # nothing to read)
+            metaTask = s.status.startMetaFillIfNeeded()
+            if not metaTask:
+                # 12.10: when nothing is left to fill, the conversion of the
+                # videos that need it resumes by itself after a restart
+                # (todo6 10.5)
+                s.status.autoStartVideoConvert('start')
         if startUi:
             s.step('starting the HTTP server')
         s.ui = Ui(s) if startUi else None
         if s.ui:
             s.step('server: %s' % s.ui.httpServer.addr())
+        if deferActualize:
+            # 17.9: the storage is scanned in the background task of
+            # Status: the site is already up (the administrator logs in
+            # and watches the phases of the actualization; after it the
+            # video conversion starts by itself, see Status._run)
+            s.step('starting the actualization in the background')
+            try:
+                s.status.startActualize()
+            except Exception as e:
+                s.log.err("can't start the startup actualization: %s" % e)
         s.step('ready')
 
     def step(s, text):

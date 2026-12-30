@@ -1114,12 +1114,32 @@ export function registerShareButton(lightbox, pswp, provider) {
 }
 
 
+// 11.21: the pressed button of the viewer blinks: the copy is silent
+// (the address goes to the clipboard, a popup is not a prompt), so the
+// owner has to see that the press worked
+export function blinkButton(el) {
+    if (!el || !el.classList)
+        return
+    el.classList.remove('viewer_copy_blink')
+    // the animation starts again when the class is put back: the
+    // browser needs a frame without it
+    void el.offsetWidth
+    el.classList.add('viewer_copy_blink')
+    clearTimeout(el._blinkTimer)
+    el._blinkTimer = setTimeout(() => {
+        el.classList.remove('viewer_copy_blink')
+    }, 600)
+}
+
+
 // 11.12: copies the address into the clipboard; when the browser refuses
 // the clipboard, the address is shown to be copied by hand (never a
-// silent nothing)
-export function copyLinkOrShow(url, title) {
+// silent nothing). 11.21: the button blinks at once, and a popup in the
+// viewer says that the address is in the clipboard
+export function copyLinkOrShow(url, title, el=null) {
+    blinkButton(el)
     copyToClipboard(url).then(() => {
-        notify('Ссылка скопирована')
+        notify('Скопировано в буфер обмена')
     }).catch(() => {
         try {
             window.prompt(title, url)
@@ -1158,7 +1178,7 @@ export function registerLinkButton(lightbox, pswp, provider, options) {
                     return
                 const url = options.photoLink(hash)
                 if (url)
-                    copyLinkOrShow(url, 'Ссылка на фото:')
+                    copyLinkOrShow(url, 'Ссылка на фото:', el)
             })
             const refresh = () => {
                 const data = pswp.currSlide ? pswp.currSlide.data : null
@@ -1192,7 +1212,7 @@ export function registerBlobLinkButton(lightbox, pswp, provider) {
                 const data = pswp.currSlide ? pswp.currSlide.data : null
                 const url = blobAddress(data)
                 if (url)
-                    copyLinkOrShow(url, 'Адрес файла:')
+                    copyLinkOrShow(url, 'Адрес файла:', el)
             })
             const refresh = () => {
                 const data = pswp.currSlide ? pswp.currSlide.data : null

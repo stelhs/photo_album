@@ -1244,7 +1244,7 @@ ck.check('the viewer copies the link of the photo in this folder (11.12)',
          "name: 'link-button'" in viewerJs and
          'registerLinkButton(lightbox, pswp, provider, options)' in viewerJs and
          'copyToClipboard(url)' in viewerJs and
-         'Ссылка скопирована' in viewerJs and
+         'Скопировано в буфер обмена' in viewerJs and
          'if (!options || !options.photoLink || (provider && ' \
          'provider.sharePage))' in viewerJs and
          "'photoLink': (hash) => this.slideLinkUrl(hash)" in baseJs and
@@ -1314,7 +1314,7 @@ ck.check('the photo viewer has both copy buttons (11.12/11.13)',
          "name: 'blob-link-button'" in viewerJs and
          'export function blobAddress(data)' in viewerJs and
          "itemData['blobUrl'] = linkEl.dataset.photoBlob || ''" in viewerJs and
-         'export function copyLinkOrShow(url, title)' in viewerJs and
+         'export function copyLinkOrShow(url, title, el=null)' in viewerJs and
          'return siteOrigin() + blobUrl' in viewerJs and
          'data-photo-blob="{blobUrl}"' in open(
              os.path.join(TPL, 'w_photo_tile.html'), encoding='utf-8').read() and
@@ -1364,7 +1364,8 @@ ck.check('an empty address is never copied as a silent success (11.13)',
          "const url = videoBlobAddress(item)" in videoJs2 and
          "const url = videoSiteAddress(item)" in videoJs2 and
          videoJs2.count("notify('Не удалось скопировать ссылку')") == 2 and
-         "if (url)\n                    copyLinkOrShow(url, 'Адрес файла:')" in
+         "if (url)\n                    copyLinkOrShow(url, 'Адрес файла:'," \
+         " this.blobLink)" in
          videoJs2)
 ck.check('the Del key deletes the photo of the viewer (11.14)',
          "if (key != 'Delete')" in viewerJs and
@@ -1717,5 +1718,20 @@ ck.check('12.13: вверху окна задачи видна скорость 
          'const speed = speedText(el, task)' in taskJs2 and
          'overallText(el, task, percent)' in taskJs2 and
          'overallText(task, percent)' not in taskJs2)
+
+# ===== 11.21: кнопки копирования мигают и пишут в окно =====
+
+ck.section('11.21: отклик кнопок копирования')
+ck.check('11.21: кнопки копирования мигают и показывают окно «скопировано»',
+         'export function blinkButton(el)' in viewerJsKeys and
+         "el.classList.add('viewer_copy_blink')" in viewerJsKeys and
+         "copyLinkOrShow(url, 'Ссылка на фото:', el)" in viewerJsKeys and
+         "copyLinkOrShow(url, 'Адрес файла:', el)" in viewerJsKeys and
+         "copyLinkOrShow(url, 'Ссылка на видео:', this.link)" in videoJsKeys
+         and
+         "notify('Скопировано в буфер обмена')" in viewerJsKeys and
+         '.viewer_copy_blink {' in cssAuto and
+         '@keyframes viewer_copy_blink' in cssAuto and
+         'z-index: 100700;' in cssAuto)
 
 ck.finish('client checks')

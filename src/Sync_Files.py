@@ -34,6 +34,27 @@ class SyncFiles():
         return s._name
 
 
+    @staticmethod
+    def hidden(rel):
+        """Whether the path is a service or a temporary file (17.9).
+
+        rsync writes a file to a temporary name next to the target
+        (".<name>.XXXXXX") and renames it when the whole file has
+        arrived. A killed transfer may leave such a name behind: it is
+        not a part of the storage. No dot names take part in the
+        synchronization at all (rsync gets --exclude=.* for the same
+        reason).
+
+        Args:
+            rel (str): the path relative to the storage root.
+        Returns:
+            bool: True when any part of the path starts with a dot.
+        """
+        for part in str(rel or '').split('/'):
+            if part.startswith('.'):
+                return True
+        return False
+
     def excluded(s, rel, excludes):
         """Returns the excluded.
 
@@ -44,9 +65,14 @@ class SyncFiles():
             bool: True or False: the answer of the check "excluded"
         """
         # rel - path inside the storage with '/' separators
+        # 17.9: dot names (rsync temp files, service files) never sync
+        if s.hidden(rel):
+            return True
         parts = rel.split('/')
         for item in excludes:
             item = item.strip('/')
+            if not item or item == '.*':
+                continue
             if rel == item or rel.startswith(item + '/'):
                 return True
             if len(parts) > 1 and parts[0] == item:
@@ -160,6 +186,10 @@ class SyncFiles():
                 continue
             if ' -> ' in name:
                 name = name.split(' -> ', 1)[0]
+            # 17.9: a temporary file of a killed transfer is not a part
+            # of the storage
+            if s.hidden(name):
+                continue
             try:
                 rows[name] = int(size.replace(',', '').replace('.', ''))
             except ValueError:

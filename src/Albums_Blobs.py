@@ -2026,6 +2026,48 @@ class AlbumsBlobs():
                         name, e))
         return removed
 
+    def cleanupStray(s, maxAge=3600):
+        """Removes the stale temporary files of the blob store (17.9).
+
+        rsync writes a file to a neighbour temporary name
+        (".<name>.XXXXXX") and renames it when the whole file arrived.
+        A killed synchronization may leave such a name in blob_photo/,
+        blob_video/ or posters/. Such names are never a part of the
+        storage (scanPhysical skips them), so they are only junk: the
+        stale ones (older than maxAge) are removed here. Dot files of
+        albums/ are not touched: that is the owner's area.
+
+        Args:
+            maxAge (int): the age in seconds after which a stray file is
+                removed (0 - any age).
+        Returns:
+            int: how many files were removed.
+        """
+        directories = [s.dirPath('photo'), s.dirPath('video'),
+                       s.postersDirPath()]
+        border = now() - maxAge
+        removed = 0
+        for directory in directories:
+            try:
+                entries = list(os.scandir(directory))
+            except OSError:
+                continue
+            for entry in entries:
+                if not entry.name.startswith('.'):
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    if (maxAge and
+                            entry.stat().st_mtime > border):
+                        continue
+                    os.remove(entry.path)
+                    removed += 1
+                except OSError as e:
+                    s.log.info("can't remove stray %s: %s" % (
+                        entry.path, e))
+        return removed
+
     def recalcMetadataFile(s, kind='photo', progress=None):
         """Recalculates the metadata file.
 

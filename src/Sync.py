@@ -61,7 +61,11 @@ class Sync():
     FLAT_KEYS = set(['role', 'host', 'storagePath', 'user', 'localPath'])
     # Not synchronised: local derived and service files
     # (video posters live in .cache/posters, 4.7)
-    COMMON_EXCLUDES = ['.cache', '.tmp', 'archives', 'audit.log',
+    # 17.9: no dot names are synchronized at all: rsync writes a file
+    # to a temporary name next to the target (".<name>.XXXXXX") and a
+    # killed transfer may leave one behind; it is not a part of the
+    # storage and must never go to the other side
+    COMMON_EXCLUDES = ['.*', '.cache', '.tmp', 'archives', 'audit.log',
                        'tree.json', 'blob_photo/metadata.json',
                        'blob_video/metadata.json']
     def __init__(s, pa):
@@ -619,12 +623,65 @@ class Sync():
         data = {'lastSync': lastSync}
         if isinstance(files, dict):
             data['files'] = files
+        # 17.9: the flag of a push the server was not told about yet
+        # (setNotifyPending) survives the rewrite of the state
+        if s.readState(server).get('notifyPending'):
+            data['notifyPending'] = True
+        s.writeStateFile(data, server)
+
+    def writeStateFile(s, data, server=None):
+        """Writes the state file of one server atomically (17.9).
+
+        The file is written to a neighbour temporary name and renamed
+        over the target (filePutAtomic): a killed process never leaves
+        a half-written state (a broken state is read as empty and the
+        manifest of the last sync would be lost).
+
+        Args:
+            data (dict): the state of the server: lastSync, files,
+                notifyPending.
+            server (str): the name of the server; the default server is
+                taken when None.
+        Returns:
+            bool: True when the file is written.
+        """
         try:
-            os.makedirs(s.albums.cacheDirPath(), exist_ok=True)
-            with open(s.statePath(server), 'w', encoding='utf-8') as f:
-                json.dump(data, f)
-        except OSError as e:
+            filePutAtomic(s.statePath(server),
+                          json.dumps(data, ensure_ascii=False))
+            return True
+        except FileError as e:
             s.log.err("can't write sync state: %s" % e)
+            return False
+
+    def setNotifyPending(s, server=None, pending=True):
+        """Remembers that the server was not told about the push (17.9).
+
+        The client asks the server to actualize its storage after a
+        push (notifyServer). If the run is killed between the push and
+        that request, the next run has nothing to push (the server has
+        the files), so without the flag the server would never learn
+        about them and they would not appear in the album. The flag is
+        written before the push and taken off only after the server
+        took the request (or the request file is in place).
+
+        Args:
+            server (str): the name of the server; the default server is
+                taken when None.
+            pending (bool): True - the server has to be told; False -
+                the server was told.
+        Returns:
+            None: the method changes the stored data.
+        """
+        data = dict(s.readState(server))
+        if pending:
+            if data.get('notifyPending'):
+                return
+            data['notifyPending'] = True
+        else:
+            if not data.get('notifyPending'):
+                return
+            data.pop('notifyPending', None)
+        s.writeStateFile(data, server)
 
 
     def info(s, server=None):
@@ -922,6 +979,43 @@ class Sync():
             raise SyncError("rsync is not installed (needed for sync)")
         return found
 
+    def tempDir(s, conf):
+        """The scratch directory of the transfer (17.9).
+
+        rsync writes a file to a temporary name and renames it when the
+        whole file has arrived. A killed or stopped transfer must not
+        leave the temporary files inside the storage (album folders,
+        blob directories): the scratch files go to .cache/sync_tmp of
+        the local storage, which is not synchronized at all, and the
+        directory is wiped at the start of every run.
+
+        Args:
+            conf (dict): the settings of the server to synchronise with
+        Returns:
+            str: the path of the scratch directory.
+        """
+        local = s.localPath(conf).rstrip('/\\')
+        return os.path.join(local, '.cache', 'sync_tmp')
+
+    def clearTempDir(s, conf):
+        """Wipes and recreates the scratch directory (17.9).
+
+        Args:
+            conf (dict): the settings of the server to synchronise with
+        Returns:
+            str: the path of the scratch directory.
+        """
+        path = s.tempDir(conf)
+        try:
+            shutil.rmtree(path, ignore_errors=True)
+        except Exception:
+            pass
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError as e:
+            s.log.err("can't create the sync temp dir %s: %s" % (path, e))
+        return path
+
     def buildCommand(s, conf, push=False):
         """Builds the command.
 
@@ -953,6 +1047,10 @@ class Sync():
                '-e', ' '.join(s.sshArgs(conf))]
         if push:
             cmd += ['--ignore-existing']
+        else:
+            # 17.9: the partial files of a killed pull stay outside the
+            # storage (see Sync.tempDir)
+            cmd += ['--temp-dir', s.tempDir(conf)]
         for item in s.excludes(conf, push=push):
             cmd += ['--exclude=%s' % item]
         cmd += [src, dst]
@@ -1046,6 +1144,9 @@ class Sync():
         local = s.localPath(conf)
         remoteName = "%s:%s" % (s.remoteAuthority(conf),
                                 str(conf.get('storagePath', '')).rstrip('/'))
+        # 17.9: the scratch files of a pull that was killed or stopped
+        # are wiped: nothing temporary ever stays in the storage
+        s.clearTempDir(conf)
         if progress:
             # 17.12: every part of the sync is a phase of its own; the
             # actualization inside it goes one level deeper
@@ -1054,6 +1155,11 @@ class Sync():
         if progress:
             progress.endPhase('done')
         state = s.readState(server)
+        # 17.9: a previous run pushed the files but did not manage to
+        # ask the server for actualization (stopped or killed in
+        # between): the flag makes the next run tell it, otherwise the
+        # server would never learn about those files
+        notifyPending = bool(state.get('notifyPending'))
         manifest = state.get('files')
         if not isinstance(manifest, dict):
             # an old state file has no manifest: nothing is deleted
@@ -1090,6 +1196,10 @@ class Sync():
                                  len(plan['gone'])))
         push = {'files': 0, 'bytes': 0, 'deleted': 0}
         if plan['push']:
+            # 17.9: the flag is written BEFORE the push: a run killed
+            # between the push and the request to the server leaves it
+            # set for the next run
+            s.setNotifyPending(server, True)
             if progress:
                 progress.beginPhase(
                     "Отправка на сервер (клиент -> сервер)",
@@ -1113,7 +1223,13 @@ class Sync():
         # 29.12: the client keeps no videos: the ones that went to the
         # server are removed here with all their links (the server is
         # the place the videos live in)
+        # 17.9: not only the files of this push: a run killed after
+        # the push left the videos here, the next run deletes every
+        # video blob the server already has
         pushedVideos = s.uploadedVideoHashes(plan['push'])
+        if not s.allowDownloadVideo(conf):
+            pushedVideos = s.serverVideoHashes(remote, localFiles,
+                                               pushedVideos)
         if progress:
             progress.beginPhase(
                 "Удаление отправленных видео с клиента",
@@ -1152,12 +1268,14 @@ class Sync():
         if progress:
             progress.beginPhase("Уведомление сервера о новых файлах",
                                 text="POST /api/actualize/request"
-                                     if push['files'] else
+                                     if (push['files'] or notifyPending) else
                                      "Новых файлов нет")
-        if push['files']:
+        if push['files'] or notifyPending:
             # 13.9.2: the server is asked to actualize its storage by
-            # an explicit request (no timer on the server)
-            s.notifyServer(conf, progress)
+            # an explicit request (no timer on the server); 17.9: the
+            # flag of a previous push stays until the server took it
+            if s.notifyServer(conf, progress):
+                s.setNotifyPending(server, False)
         if progress:
             progress.endPhase('done')
         if progress:
@@ -1223,6 +1341,33 @@ class Sync():
             if hash not in hashes:
                 hashes.append(hash)
         return hashes
+
+    def serverVideoHashes(s, remote, localFiles, hashes=None):
+        """The video blobs that are on the server and still here (17.9).
+
+        The client keeps no videos (29.12): every video blob the server
+        already has is removed from the client after the push. It is
+        not only the files of this run: a run that was stopped or
+        crashed after the push left them here, and the next run has
+        nothing to push (the server has the files) - without this the
+        videos would stay on the client forever. A blob is named by its
+        content hash, so the same path on both sides is the same file.
+
+        Args:
+            remote (dict): the files of the server (path -> size).
+            localFiles (dict): the files of the client (path -> stat).
+            hashes (list or None): the hashes known so far.
+        Returns:
+            list: the hashes of the video blobs to remove locally.
+        """
+        rows = list(hashes or [])
+        for rel in sorted(remote or {}):
+            if rel not in (localFiles or {}):
+                continue
+            for hash in s.uploadedVideoHashes([rel]):
+                if hash not in rows:
+                    rows.append(hash)
+        return rows
 
     def discardUploadedVideos(s, conf, hashes, progress=None):
         """Removes the videos that went to the server from this machine.

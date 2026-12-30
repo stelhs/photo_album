@@ -68,12 +68,15 @@ class Albums():
         'і': 'i', 'ї': 'yi', 'є': 'ye', 'ґ': 'g', 'ў': 'u',
     }
 
-    def __init__(s, pa):
+    def __init__(s, pa, actualize=True):
         """Creates the collection of the albums of the storage.
 
         Args:
             pa (Application): the application object (config, log,
                 users, status and the other parts it owns).
+            actualize (bool): scan the storage now (True) or leave it
+                to the caller (False, 17.9: the server starts first and
+                the actualization runs as the task of Status).
         """
         s._name = 'albums'
         s.pa = pa
@@ -108,8 +111,9 @@ class Albums():
         # the startup actualization does not read exif/video metadata:
         # that is done in the background by the "Дозаполнение метаданных"
         # task (8.7), so the program starts at once
-        s.actualize(meta=False)
-        s.saveStatsSnapshot()
+        if actualize:
+            s.actualize(meta=False)
+            s.saveStatsSnapshot()
 
     def name(s):
         return s._name
@@ -1218,6 +1222,9 @@ class Albums():
                 progress.setMessage("Дерево ссылок: tree.json")
                 progress.step()
             s.cleanupTmp(3600)
+            # 17.9: temporary files of a killed synchronization
+            # (".<name>.XXXXXX" of rsync) are junk in the blob store
+            s.blobs.cleanupStray(3600)
             if progress:
                 progress.setMessage("Уборка .tmp/")
                 progress.step()

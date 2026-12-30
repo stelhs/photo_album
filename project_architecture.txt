@@ -102,8 +102,10 @@ Application (src/Application.py) — единственное место, где
      словарь conf.photoalbum; образцы этих файлов лежат в репозитории в
      def_configs/ (configs/ — отдельный git владельца, в .gitignore);
   3. Users(pa)                       — читает users.json, создаёт админа;
-  4. Albums(pa)                      — читает/сканирует хранилище,
+  4. Albums(pa, actualize=…)          — читает/сканирует хранилище,
      внутри создаёт AlbumsBlobs (Blobs) и делает actualize() при старте;
+     с actualize=False (deferActualize из photoalbum.py) не сканирует —
+     актуализация потом идёт задачей в фоне (см. ниже);
      затем проверяет миграцию blob/ -> blob_photo/ и пишет аудит;
   5. Audit(pa)                       — audit.log;
   6. Status(pa)                      — задачи, status.json, архивы;
@@ -116,8 +118,9 @@ Application (src/Application.py) — единственное место, где
 совсем (13.9): его зовут HTTP-запросы и клиент синхронизации.
 
 Что видно при старте (stdout до приглашения консоли). Конструктор
-Application(startUi=True, progress=None) зовёт progress(текст) на каждом
-шаге, а photoalbum.py передаёт туда свою функцию say() — она печатает
+Application(startUi=True, progress=None, deferActualize=False) зовёт
+progress(текст) на каждом шаге, а photoalbum.py передаёт туда свою функцию
+say() — она печатает
 "photoalbum: <шаг>" и сбрасывает буфер, чтобы строки появились сразу, а не
 после запуска консоли:
     photoalbum: starting, python 3.8.10
@@ -134,6 +137,21 @@ Application(startUi=True, progress=None) зовёт progress(текст) на к
 Порядок шагов = порядок создания объектов (см. список выше): если старт
 завис или упал, последняя напечатанная строка показывает, на каком шаге.
 В тестах progress не передают, поэтому в тестах ничего не печатается.
+
+Актуализация ПОСЛЕ старта сервера (30.12, 17.20): photoalbum.py создаёт
+Application(progress=say, deferActualize=True). Тогда Albums создаётся с
+actualize=False (шаг «the storage is scanned after the HTTP server
+starts»), сразу поднимается сервер (шаги «starting the HTTP server»,
+«server: …»), а после Ui(s) вызывается s.status.startActualize() (шаг
+«starting the actualization in the background») — обычная задача Status,
+поэтому владелец, зайдя на сайт, видит окно задачи с фазами и может её
+остановить; сайт на это время в режиме обслуживания, но /api/setup,
+/api/login, /api/user и /api/task открыты (MAINTENANCE_OPEN). Отдельные
+startMetaFillIfNeeded и autoStartVideoConvert('start') при отложенном
+старте не запускаются: задача actualize сама читает метаданные (meta=True),
+а после неё Status._run зовёт autoStartVideoConvert('actualize').
+По умолчанию (startUi=False, тесты, консоль без UI) deferActualize не
+включается — поведение старта прежнее (синхронная актуализация).
 
 Важно: Application — это НЕ альбом и не «фотоальбом» в смысле данных: у
 него нет ни папки, ни ссылок, ни медиа. Это объект приложения (в консоли
@@ -299,7 +317,9 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   объектом (byName -> Photo/Video, byHash, all), читать/писать/кэшировать
   метаданные (meta, metaJson, saveMeta, updateMeta, metaCacheClear),
   считать занятое место и квоту (quotaLimit, checkSpace, checkSizeLimit),
-  убирать сирот (cleanupOrphans), проверять файл (verifyBlob),
+  убирать сирот (cleanupOrphans), временные файлы rsync в blob-каталогах и
+  постерах старше часа (cleanupStray, зовёт Albums.actualize), проверять
+  файл (verifyBlob),
   карантин (quarantineBlob), удалять (removeBlob), делать метаданные
   блоки (fillMeta, pendingMeta) и постеры (ensurePoster).
   Album.Blob (src/Album_Blob.py) — медиа-объект блоба: name, hash, kind,
@@ -681,16 +701,23 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   isCrawler(conn) — робот ли это (TelegramBot, Viber, WhatsApp, Twitterbot,
   facebookexternalhit, Slackbot, Discordbot, ... — по User-Agent);
   wantsPage(conn, args) — отдавать ли страницу вместо файла по адресу
-  /photos/<hash>.<ext> (?raw=1 и ?download=1 — всегда файл; Accept,
-  начинающийся с image/, video/, audio/, application/ — файл; робот или
-  Accept: text/html — страница); origin(conn) — абсолютный адрес сайта по
+  /photos/<hash>.<ext> (?raw=1, ?download=1 и ?size= — всегда файл;
+  Accept, начинающийся с image/, video/, audio/, application/ — файл;
+  СТРАНИЦА — только роботу мессенджера (isCrawler по User-Agent);
+  браузер, даже с Accept: text/html, получает сам файл, 12.11.1);
+  previewSize(width, height) — размеры превью (лимит previewSize из conf,
+  по умолчанию 1280, пропорции сохраняются) — идут в og:image:width/height;
+  origin(conn) — абсолютный адрес сайта по
   заголовку Host (или публичный адрес web_public_url, Ui.publicUrl — он
   главнее: og-теги должны вести на настоящее имя сайта; без него при
   X-Forwarded-Proto: https схема берётся из заголовка прокси);
   publicUrl() — тот же адрес (через Ui, а без UI — из conf);
   blobPage(hash, blobName, conn) — страница превью блоба
-  (фото: og:image = сам файл ?raw=1 + ширины/высоты; видео: og:video = mp4
-  ?raw=1, og:video:type, og:image = /posters/<hash>.jpg, og:video:duration);
+  (фото: og:image = <origin>/photos/<hash>.<ext>?size=preview — превью, а
+  не оригинал (Telegram не берёт в превью картинку больше ~5 МБ),
+  og:image:width/height = previewSize, в <img> тот же адрес; видео:
+  og:video = mp4 ?raw=1, og:video:type, og:image = /posters/<hash>.jpg,
+  og:video:duration);
   sharePage(token, album, relPath, conn) — страница превью публичной папки
   (название, описание, «N фото, M видео», обложка /api/share/<token>/...);
   metaRows(fields) — строки мета-тегов (attr, name, content; значения
@@ -806,6 +833,30 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   замок на сервере (releaseLock -> removeRemoteFile через ssh rm -f).
   Ключи конфига в секции sync: lockTimeout (60) и lockInterval (20);
   lockInterval всегда не больше половины lockTimeout.
+  Атомарность и обрыв (18.14 ТЗ, 30.12):
+   - tempDir(conf) = <localPath>/.cache/sync_tmp, clearTempDir(conf)
+     пересоздаёт его в начале runWork; pull-команда rsync получает
+     --temp-dir с этим каталогом (buildCommand(push=False)), поэтому
+     частично скачанный файл остаётся в .cache, а не в albums/;
+   - SyncFiles.hidden(rel) — имя с точкой (временные файлы rsync
+     .имя.XXXXXX) не считается файлом хранилища: excluded() отсекает его
+     и пропускает шаблон '.*' (он в COMMON_EXCLUDES), parseList
+     отбрасывает скрытые имена, в rsync обоих направлений идёт
+     --exclude=.*;
+   - writeStateFile(data, server) пишет состояние атомарно
+     (lib/common.py filePutAtomic), поэтому оборванная запись не
+     оставляет битый sync.<имя>.json (а битый читается как пустой —
+     локально ничего не удаляется);
+   - setNotifyPending(server)/notifyPending в state: флаг ставится перед
+     push-фазой, снимается после успешного notifyServer; если прогон убили
+     между отправкой и уведомлением, следующий run уведомляет сервер без
+     push (условие push['files'] or notifyPending);
+   - serverVideoHashes(remote, localFiles, hashes) — видео-блобы, которые
+     есть и на сервере, и локально: при allowDownloadVideo=false runWork
+     добивает удаление видео, оставшихся от оборванного прогона (18.12);
+   - повторный запуск идемпотентен: имена блобов — sha256, push идёт с
+     --ignore-existing, deleteLocal идёт через .cache/sync_trash и пишет
+     манифест ПОСЛЕ переноса.
   notifyServer(conf, progress) — после отправки файлов просит сервер
   актуализировать: actualizeRequest() читает по SSH .cache/actualize.json
   (remoteFileText) и делает POST /api/actualize/request с заголовком
@@ -1219,8 +1270,12 @@ START BLOCK / END BLOCK).
       входа (UiHttpHandlers.photoAddress, 11.13). Копирует общий
       common.js copyToClipboard (на http — скрытая textarea с удержанием
       фокуса, иначе PhotoSwipe забирает фокус и буфер остаётся пустым), а
-      PhotoViewer.copyLinkOrShow при отказе браузера показывает адрес в
-      prompt.
+      PhotoViewer.copyLinkOrShow(url, title, el) при успехе мигает кнопкой
+      (blinkButton: класс viewer_copy_blink на 600 мс, CSS @keyframes
+      viewer_copy_blink) и показывает внизу «Скопировано в буфер обмена»
+      (PhotoViewer.notify, #photo_notify, z-index 100700 — выше .pswp
+      100000: иначе уведомление уходило под переоткрытый просмотрщик,
+      11.21), а при отказе браузера — адрес в prompt.
       Видео в просмотрщике (12.8–12.10): нижняя строка — имя файла,
       videoMetaText (дата записи из метаданных файла, камера, контейнер,
       кодек, W×H; кодек — codecLabel, контейнер — containerLabel), плюс
@@ -1416,6 +1471,16 @@ value-помощники), где это не вредит скорости и �
   удаляет их у себя (Sync.discardUploadedVideos -> Albums.
   deleteVideoBlobs, 18.12 ТЗ): ссылки, блобы, метаданные и превью видео,
   ушедших на сервер; фотографии остаются.
+  Прерванная синхронизация (18.14 ТЗ): обрыв на любом шаге — тот же
+  случай, что «Отмена»; следующий запуск доходит до согласованного
+  состояния. Защищают: --ignore-existing и sha256-имена (доставленное не
+  дублируется), --temp-dir в .cache/sync_tmp для pull и чистка каталога в
+  начале прогона (полуфайл не попадает в albums/), скрытые имена вне
+  списков (SyncFiles.hidden), атомарный writeStateFile и флаг
+  notifyPending (сервер узнает об отправленном следующим прогоном),
+  serverVideoHashes (добивает удаление видео клиента), манифест после
+  переноса в корзину. Замок сайта без heartbeat открывается сам через
+  lockTimeout — вечно закрытым сайт не остаётся.
   На сервере в это время: любой HTTP-запрос -> maintenanceGuard ->
   ExternalChanges.check -> checkSyncLock ->
   Status.setSyncLock -> maintenanceTask() отдаёт псевдо-задачу sync ->

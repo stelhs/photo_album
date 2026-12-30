@@ -2068,13 +2068,18 @@ a.tag:hover {
     white-space: pre-line;
 }
 
-/* всплывающее уведомление просмотрщика (PhotoViewer.notify) */
+/* всплывающее уведомление просмотрщика (PhotoViewer.notify).
+   11.21: z-index вше PhotoSwipe (--pswp-root-z-index 100000), окна
+   карточки фото (100200) и виджета папок (100300): раньше окно
+   рисовалось на одном уровне с просмотрщиком и, если просмотрщик
+   открыли заново, уведомление оказывалось ПОЗАДИ него: после нажатия
+   на кнопку «скопировать» ничего не было видно */
 .photo_notify {
     position: fixed;
     left: 50%;
     bottom: 24px;
     transform: translateX(-50%);
-    z-index: 100000;
+    z-index: 100700;
     background: rgba(0,0,0,0.85);
     color: #ffffff;
     padding: 10px 16px;
@@ -2083,6 +2088,18 @@ a.tag:hover {
     max-width: 90%;
     text-align: center;
     pointer-events: none;
+}
+
+/* 11.21: кнопка просмотрщика мигает в момент нажатия (копирование
+   адреса): фото-кнопки с кружком и кнопки видео-просмотрщика */
+@keyframes viewer_copy_blink {
+    0% { transform: scale(1); }
+    35% { transform: scale(1.28); }
+    100% { transform: scale(1); }
+}
+
+.viewer_copy_blink {
+    animation: viewer_copy_blink 0.45s ease;
 }
 
 

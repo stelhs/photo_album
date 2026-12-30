@@ -213,16 +213,18 @@ class PreviewPage():
     def wantsPage(s, conn, args=None):
         """Whether a blob address should answer with the preview page.
 
-        The file itself is given to <img> and <video> of the pages (their
-        Accept is image/* or video/*), to a download (?download=1) and to
-        the tools without a browser (no Accept at all); the preview page
-        goes to the crawlers of the messengers and to a browser tab (a
-        person who opened the link).
+        Only the crawlers of the messengers (TelegramBot, Viber, ...)
+        get the server-rendered HTML page with the Open Graph tags: it
+        is what they read to draw a link preview. A browser gets the
+        file itself - the page is not for people (11.18: the owner
+        opens the link of a photo and wants the photo, not a web page).
+        The file itself is also given to ?raw=1, ?download=1 and
+        ?size=thumb|preview (the image the og:image points to).
 
         Args:
             conn (HttpServer.Connection): the client connection.
-            args (dict): the parameters of the request (raw=1 and
-                download=1 are asked without the page).
+            args (dict): the parameters of the request (raw, download and
+                size are asked without the page).
         Returns:
             bool: True when the HTML page with the Open Graph tags is
                 to be sent instead of the file.
@@ -232,6 +234,9 @@ class PreviewPage():
             return False
         if str(args.get('download') or '') in ('1', 'true'):
             return False
+        if str(args.get('size') or '').strip():
+            # a thumb or a preview image is an image, never the page
+            return False
         accept = s.accept(conn)
         if accept:
             first = accept.split(',')[0].strip()
@@ -239,10 +244,9 @@ class PreviewPage():
                                  'application/')):
                 # an <img> or a <video> of a page: the file itself
                 return False
-        if s.isCrawler(conn):
-            # the crawler of a messenger builds the link preview
-            return True
-        return 'text/html' in accept
+        # 11.18: the page is for the crawlers of the messengers only;
+        # a browser opening the link gets the file itself
+        return s.isCrawler(conn)
 
     def escape(s, text):
         """Escapes a text for HTML and for a meta tag value.
@@ -598,12 +602,49 @@ class PreviewPage():
                          'value': ' '.join('#%s' % tag for tag in tags)})
         return rows
 
+    def previewSize(s, width, height):
+        """The size of the preview image of a photo (21.2, 11.18).
+
+        The preview of the viewer is made with previewSize as the limit
+        of the longer side and the same proportions (the server keeps
+        them); the og:image of a link preview is that image, so the
+        sizes of the tag are the sizes of the file the messenger will
+        download.
+
+        Args:
+            width (int): the width of the original photo.
+            height (int): the height of the original photo.
+        Returns:
+            tuple: (width, height) of the preview, (0, 0) when the
+                original size is unknown.
+        """
+        try:
+            w = int(width or 0)
+            h = int(height or 0)
+        except (TypeError, ValueError):
+            return (0, 0)
+        if not w or not h:
+            return (0, 0)
+        limit = confInt(s.conf.photoalbum, 'previewSize', 1280) or 1280
+        scale = min(1.0, float(limit) / float(max(w, h)))
+        if scale >= 1.0:
+            return (w, h)
+        return (int(round(w * scale)), int(round(h * scale)))
+
     def blobPage(s, hash, blobName, conn):
         """The preview page of a blob (/photos/<hash>.<ext>) (12.11).
 
         A photo becomes a photo preview in a messenger, a video becomes a
         playable video preview (og:video with the mp4 and its poster). A
         file a browser cannot play gets the poster and the name only.
+
+        The image of a photo in the preview (og:image, 11.18) is the
+        1280 px preview, not the original file: Telegram does not take
+        pictures larger than about 5 MB for a link preview, and the
+        originals of a camera are 3-10 MB - the photo preview simply did
+        not appear. The preview is a few hundred kilobytes; the address
+        /photos/<hash>.<ext>?size=preview answers without a session.
+        The poster of a video (a few tens of kilobytes) stays as it was.
 
         Args:
             hash (str): the sha256 hash of the blob.
@@ -617,6 +658,8 @@ class PreviewPage():
         origin = s.origin(conn)
         ext = os.path.splitext(blobName)[1].lstrip('.').lower()
         fileUrl = "%s/photos/%s?raw=1" % (origin, blobName)
+        # 11.18: the small image of the photo for the link preview
+        previewUrl = "%s/photos/%s?size=preview" % (origin, blobName)
         pageUrl = "%s/photos/%s" % (origin, blobName)
         title = s.fileTitle(meta, blobName)
         description = s.fileDescription(meta, kind)
@@ -649,11 +692,12 @@ class PreviewPage():
                     fields['videoHeight'] = height
             fields['videoTag'] = {'src': fileUrl, 'poster': poster}
         else:
-            fields['image'] = fileUrl
-            if width and height:
-                fields['imageWidth'] = width
-                fields['imageHeight'] = height
-            fields['photo'] = {'src': fileUrl, 'alt': title}
+            fields['image'] = previewUrl
+            pWidth, pHeight = s.previewSize(width, height)
+            if pWidth and pHeight:
+                fields['imageWidth'] = pWidth
+                fields['imageHeight'] = pHeight
+            fields['photo'] = {'src': previewUrl, 'alt': title}
         fields['meta'] = s.metaRows(fields)
         return s.pageResponse(fields)
 

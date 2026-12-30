@@ -1983,12 +1983,21 @@ class UiHttpHandlers():
         if not path or not os.path.isfile(path):
             raise HttpHandlerError("file is not found", "notFound")
         # 12.11: a messenger that builds a link preview (Telegram, Viber,
-        # WhatsApp) and a browser tab get the HTML page with the Open
-        # Graph tags; <img>, <video> and a download (?raw=1) get the file
+        # WhatsApp) gets the HTML page with the Open Graph tags; a browser
+        # and <img>, <video>, ?raw=1, ?download=1 get the file
         preview = getattr(s.pa, 'preview', None)
         if preview is not None and preview.wantsPage(conn, args):
             return preview.blobPage(hash, blobName, conn)
         kind = blobs.kindOfBlob(blobName)
+        size = str(args.get('size') or '').strip()
+        if size in ('thumb', 'preview'):
+            # 11.18: the small image of a photo without a session: the
+            # og:image of a link preview points here (Telegram does not
+            # take a multi-megabyte original for a photo preview). The
+            # hash is the secret of the address, as for /photos/...
+            # itself; priority=True - a one-shot robot waits for the
+            # image instead of getting the placeholder
+            return s.mediaSizeResponse(hash, kind, size, True)
         return FileResponse(
             path, s.blobMime(path, kind),
             cacheControl='public, max-age=31536000, immutable')

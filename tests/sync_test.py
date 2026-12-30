@@ -113,6 +113,8 @@ def fakeNotifyServer(s, conf, progress=None):
     return True
 
 
+# 17.9: the real buildCommand is kept for the checks of its options
+realBuildCommand = Sync.buildCommand
 Sync.checkSsh = fakeCheckSsh
 Sync.notifyServer = fakeNotifyServer
 Sync.buildCommand = localBuildCommand
@@ -402,8 +404,33 @@ ck.check('excluded matches whole directories and their content',
          sync.files.excluded('.cache/thumbs/x.jpg', ['.cache']) and
          sync.files.excluded('archives/a.zip', ['archives']) and
          sync.files.excluded('.cache', ['.cache']) and
-         not sync.files.excluded('albums/.cache/x.jpg', ['.cache']) and
+         # 17.9: no dot names take part in the sync at all
+         sync.files.excluded('albums/.cache/x.jpg', ['.cache']) and
+         sync.files.hidden('blob_photo/.1234.jpg.AbC123') and
+         sync.files.hidden('.tmp') and
+         not sync.files.hidden('albums/a/photo.jpg') and
          not sync.files.excluded('albums/a/photo.jpg', ['.cache']))
+ck.check('17.9: a killed transfer never leaves temp files in the lists '
+         'or in the transfer command',
+         '.*' in sync.excludes(conf, push=False) and
+         '.*' in sync.excludes(conf, push=True) and
+         'blob_photo/.abc.jpg.Xy12Z' not in sync.files.parseList(
+             '-rw-r--r--   1,234 2026/12/30 12:00:00 '
+             'blob_photo/.abc.jpg.Xy12Z\n'
+             '-rw-r--r--   1,234 2026/12/30 12:00:00 '
+             'blob_photo/abc.jpg\n') and
+         sync.files.parseList(
+             '-rw-r--r--   1,234 2026/12/30 12:00:00 '
+             'blob_photo/.abc.jpg.Xy12Z\n') == {})
+pullCmd = realBuildCommand(sync, conf, push=False)
+pushCmd = realBuildCommand(sync, conf, push=True)
+ck.check('17.9: the pull writes its scratch files to .cache/sync_tmp, '
+         'the push does not change the command',
+         '--temp-dir' in pullCmd and
+         pullCmd[pullCmd.index('--temp-dir') + 1].endswith(
+             os.path.join('.cache', 'sync_tmp')) and
+         '--exclude=.*' in pullCmd and '--exclude=.*' in pushCmd and
+         '--temp-dir' not in pushCmd, (pullCmd, pushCmd))
 excludes = sync.excludes(conf, push=False)
 ck.check('excludes drop the service directories and video blobs',
          '.cache' in excludes and 'archives' in excludes and
@@ -590,6 +617,62 @@ ck.check('29.12: the video does not come back and is not sent twice',
          not os.path.isfile(os.path.join(LOCAL, 'blob_video',
                                          '%s.mp4' % clipHash)) and
          os.path.isfile(remoteClip), afterVideo)
+
+# ===== 17.9: атомарность: что будет, если синхронизацию прервать =====
+
+ck.section('17.9: an interrupted synchronization leaves no mess')
+# (a) временные файлы rsync ("<имя>.XXXXXX") — не часть хранилища
+localTemp = os.path.join(LOCAL, 'blob_photo',
+                         '.%s.jpg.Q1w2E3' % serverHash)
+remoteTemp = os.path.join(REMOTE, 'albums', 'server-album',
+                          '.photo.jpg.Z9x8')
+write_bytes(localTemp, b'partial local')
+write_bytes(remoteTemp, b'partial remote')
+sync.run(Progress())
+ck.check('17.9: temp files of a killed transfer are never pushed or '
+         'pulled',
+         os.path.isfile(localTemp) and os.path.isfile(remoteTemp) and
+         not os.path.exists(os.path.join(
+             REMOTE, 'blob_photo', '.%s.jpg.Q1w2E3' % serverHash)) and
+         not os.path.exists(os.path.join(
+             LOCAL, 'albums', 'server-album', '.photo.jpg.Z9x8')),
+         (dir_names(os.path.join(REMOTE, 'blob_photo')),
+          dir_names(os.path.join(LOCAL, 'albums', 'server-album'))))
+os.remove(localTemp)
+os.remove(remoteTemp)
+# (b) флаг «серверу не сказали об отправке» переживает обрыв
+notifiedBefore = len(notified)
+sync.setNotifyPending(pending=True)
+ck.check('17.9: the pending server notification is kept in the sync state',
+         sync.readState().get('notifyPending') is True and
+         read_json(sync.statePath()).get('notifyPending') is True)
+noPush = sync.run(Progress())
+ck.check('17.9: the next run tells the server about the interrupted push '
+         'even when there is nothing to send',
+         noPush['uploadedFiles'] == 0 and
+         len(notified) == notifiedBefore + 1 and
+         not sync.readState().get('notifyPending'),
+         (noPush.get('uploadedFiles'), notifiedBefore, len(notified),
+          sync.readState().get('notifyPending')))
+# (c) видео, оставшееся на клиенте после оборванной отправки
+pa.albums.uploadPhoto('server-album', 'leftover-clip.mp4', CLIP,
+                      'video/mp4')
+write_bytes(os.path.join(REMOTE, 'blob_video', '%s.mp4' % clipHash), CLIP)
+write_bytes(os.path.join(REMOTE, 'blob_video', '%s.json' % clipHash),
+            read_bytes(os.path.join(LOCAL, 'blob_video',
+                                    '%s.json' % clipHash)))
+remoteLeftLink = os.path.join(REMOTE, 'albums', 'server-album',
+                              'leftover-clip.mp4')
+if not os.path.lexists(remoteLeftLink):
+    os.symlink('../../blob_video/%s.mp4' % clipHash, remoteLeftLink)
+leftoverRun = sync.run(Progress())
+ck.check('17.9: a video left on the client by an interrupted run is '
+         'removed by the next run (the server already has it)',
+         leftoverRun['uploadedFiles'] == 0 and
+         leftoverRun['deletedVideos'] == 1 and
+         not os.path.isfile(os.path.join(LOCAL, 'blob_video',
+                                         '%s.mp4' % clipHash)) and
+         os.path.isfile(remoteClip), leftoverRun)
 
 # ===== 17.10: the client closes the site on the server while it syncs =====
 

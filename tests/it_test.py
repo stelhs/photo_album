@@ -881,6 +881,67 @@ st, out = admin.json('GET', '/api/user')
 check('logged out device is unauthorized', st == 401 and
       out.get('errCode') == 'authErr', (st, out))
 
+# ----- 17.9: актуализация — уже после старта веб-сервера -----
+# (требование владельца: при запуске сначала поднимается сайт, а
+# сканирование хранилища идёт после, как задача Status: администратор
+# заходит и видит окно задачи с фазами актуализации)
+from Status import Status
+work2 = WORK + '_defer'
+port2 = pick_port(18093, 'PA_TEST_DEFER_PORT')
+prepare_work(work2, port=port2)
+# на диске уже лежит папка с фото: её найдёт фоновая актуализация
+os.makedirs(os.path.join(work2, 'storage', 'albums', 'rasklad'),
+            exist_ok=True)
+with open(os.path.join(work2, 'storage', 'albums', 'rasklad',
+                       'defer-photo.png'), 'wb') as f:
+    f.write(PNG)
+os.chdir(work2)
+seenStarts = []
+realStart = Status.startActualize
+
+def spyStart(self, user=None):
+    seenStarts.append({'user': user, 'albums': len(self.pa.albums.albums)})
+    return realStart(self, user)
+
+Status.startActualize = spyStart
+try:
+    pa2 = Application(deferActualize=True)
+finally:
+    Status.startActualize = realStart
+check('17.9: при отложенной актуализации хранилище до старта сервера не '
+      'сканируется',
+      len(seenStarts) == 1 and seenStarts[0]['user'] is None and
+      seenStarts[0]['albums'] == 0, seenStarts)
+conn2 = http.client.HTTPConnection('127.0.0.1', port2, timeout=60)
+conn2.request('GET', '/api/setup')
+r2 = conn2.getresponse()
+setupData = r2.read()
+setupStatus = r2.status
+conn2.close()
+check('17.9: сайт отвечает сразу после старта (актуализация идёт '
+      'задачей)',
+      setupStatus == 200 and b'"config"' in setupData,
+      (setupStatus, setupData[:120]))
+endAt = time.time() + 60
+while time.time() < endAt and pa2.status.maintenanceTask() is not None:
+    time.sleep(0.1)
+check('17.9: фоновая актуализация старта находит папку с диска',
+      pa2.status.maintenanceTask() is None and
+      'rasklad' in pa2.albums.albums, sorted(pa2.albums.albums))
+conn2 = http.client.HTTPConnection('127.0.0.1', port2, timeout=60)
+conn2.request('GET', '/api/setup')
+r2 = conn2.getresponse()
+setupData = r2.read()
+conn2.close()
+check('17.9: после актуализации сайт открыт',
+      r2.status == 200 and b'"config"' in setupData, r2.status)
+try:
+    pa2.destroy()
+except Exception:
+    pass
+os.chdir(WORK)
+shutil.rmtree(work2, ignore_errors=True)
+
 print()
 print('checks: %d, failed: %d' % (COUNTER[0], len(FAILED)))
 for name in FAILED:

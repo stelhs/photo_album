@@ -1368,6 +1368,26 @@ ck.check('cleanupTmp removes only stale files',
 removedAll = albums.cleanupTmp(maxAge=0)
 ck.check('cleanupTmp(maxAge=0) removes every temp file',
          removedAll == 1 and dir_names(tmpDir) == [])
+# 17.9: rsync temp names of a killed sync in the blob store are junk
+strayDir = blobs.dirPath('photo')
+strayOld = os.path.join(strayDir, '.%s.jpg.AbC123' % ('a' * 64))
+strayNew = os.path.join(strayDir, '.%s.jpg.DeF456' % ('b' * 64))
+strayPoster = os.path.join(blobs.postersDirPath(),
+                           '.%s.jpg.GhI789' % ('c' * 64))
+for path in (strayOld, strayNew, strayPoster):
+    write_bytes(path, b'\xff\xd8\xff')
+pastStray = time.time() - 7200
+for path in (strayOld, strayPoster):
+    os.utime(path, (pastStray, pastStray))
+strayRemoved = blobs.cleanupStray(3600)
+ck.check('cleanupStray removes only stale rsync temp files',
+         strayRemoved == 2 and not os.path.exists(strayOld) and
+         not os.path.exists(strayPoster) and os.path.exists(strayNew) and
+         strayNew in [os.path.join(strayDir, n) for n in os.listdir(strayDir)],
+         strayRemoved)
+blobs.cleanupStray(0)
+ck.check('cleanupStray(maxAge=0) removes the fresh temp file too',
+         not os.path.exists(strayNew))
 legacyPosters = albums.legacyPostersDirPath()
 os.makedirs(legacyPosters, exist_ok=True)
 write_bytes(os.path.join(legacyPosters, 'legacy.jpg'), b'\xff\xd8\xff')
@@ -3583,18 +3603,21 @@ imgConn = FakeConn({'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)',
 plainConn = FakeConn({'Host': 'sr90.org:4080'})
 rawConn = FakeConn({'User-Agent': 'TelegramBot (like TwitterBot)',
                     'Host': 'sr90.org:4080'})
-ck.check('12.11: the crawlers and a browser tab get the page, <img> the file',
+ck.check('12.11: the crawlers get the page, a browser and <img> the file',
          preview.isCrawler(tgConn) is True and
          preview.isCrawler(viberConn) is True and
          preview.isCrawler(tabConn) is False and
          preview.wantsPage(tgConn) is True and
-         preview.wantsPage(tabConn) is True and
+         preview.wantsPage(viberConn) is True and
+         preview.wantsPage(tabConn) is False and
          preview.wantsPage(imgConn) is False and
          preview.wantsPage(plainConn) is False and
          preview.wantsPage(rawConn, {'raw': '1'}) is False and
          preview.wantsPage(rawConn, {'download': '1'}) is False and
+         preview.wantsPage(rawConn, {'size': 'preview'}) is False and
          preview.origin(tgConn) == 'http://sr90.org:4080',
-         (preview.isCrawler(tgConn), preview.wantsPage(imgConn)))
+         (preview.isCrawler(tgConn), preview.wantsPage(imgConn),
+          preview.wantsPage(tabConn)))
 # the storage of this test has the clip.mp4 uploaded at the start
 videoHash = clipHash
 pageVideo = preview.blobPage(videoHash, blobs.blobNameByHash(
@@ -3610,13 +3633,21 @@ ck.check('12.11: a video page carries og:video, its poster and the sizes',
 photoHash = albumPhotoHash
 pagePhoto = preview.blobPage(photoHash, '%s.jpg' % photoHash,
                              tgConn).data().decode('utf-8')
-ck.check('12.11: a photo page carries og:image with ?raw=1 and its size',
+ck.check('12.11: a photo page carries og:image with the small preview and '
+         'its size',
          'property="og:image" content="http://sr90.org:4080/photos/%s.jpg'
-         '?raw=1"' % photoHash in pagePhoto and
+         '?size=preview"' % photoHash in pagePhoto and
          'property="og:image:width" content="64"' in pagePhoto and
          'name="twitter:card" content="summary_large_image"' in pagePhoto and
-         '<img src="http://sr90.org:4080/photos/%s.jpg?raw=1"' %
+         '<img src="http://sr90.org:4080/photos/%s.jpg?size=preview"' %
          photoHash in pagePhoto, pagePhoto[:400])
+ck.check('11.18: the preview image of a photo is smaller than the original '
+         'and keeps the proportions',
+         preview.previewSize(4000, 3000) == (1280, 960) and
+         preview.previewSize(1000, 800) == (1000, 800) and
+         preview.previewSize(3000, 4000) == (960, 1280) and
+         preview.previewSize(0, 0) == (0, 0) and
+         preview.previewSize(None, None) == (0, 0))
 ck.check('12.11: the text of the page is escaped',
          preview.escape('<b>"x" & \'y\'</b>') ==
          '&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;' and

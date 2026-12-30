@@ -2371,19 +2371,41 @@ ck.check('12.11: a photo link gives Telegram a page with the Open Graph '
          'tags (12.11)',
          st == 200 and (hdrs.get('content-type') or '').startswith('text/html')
          and 'property="og:image"' in page and
-         ('/photos/%s.png?raw=1' % photoHash2) in page and
+         ('/photos/%s.png?size=preview' % photoHash2) in page and
          'property="og:title"' in page and
          'property="og:type" content="website"' in page and
          'name="twitter:card"' in page and
-         '?raw=1' in page and 'property="og:image:width"' in page, page[:300])
+         'property="og:image:width"' in page, page[:300])
 st, hdrs, data = botReq('/photos/%s.png' % photoHash2, 'TelegramBot',
                         'image/avif,image/webp,*/*')
 ck.check('12.11: the image of the preview and an <img> get the file itself',
          st == 200 and (hdrs.get('content-type') or '').startswith('image/png')
          and data == PNG, (st, hdrs.get('content-type'), len(data)))
 st, hdrs, data = botReq('/photos/%s.png?raw=1' % photoHash2, 'TelegramBot')
-ck.check('12.11: ?raw=1 always gives the file (the og:image of the page)',
+ck.check('12.11: ?raw=1 always gives the file',
          st == 200 and data == PNG, (st, len(data)))
+st, hdrs, data = botReq('/photos/%s.png?size=preview' % photoHash2,
+                        'TelegramBot')
+ck.check('11.18: the og:image of a photo page is the small preview, not the '
+         'original file (Telegram does not take files over 5 MB)',
+         st == 200 and (hdrs.get('content-type') or '') == 'image/jpeg' and
+         len(data) > 0 and data != PNG, (st, hdrs.get('content-type'),
+                                         len(data)))
+st, hdrs, data = anonAddr.req(
+    'GET', '/photos/%s.png' % photoHash2, csrf=False,
+    headers={'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)',
+             'Accept': 'text/html,application/xhtml+xml'})
+ck.check('11.18: a browser opening the /photos/ link gets the file itself, '
+         'not the HTML page',
+         st == 200 and (hdrs.get('content-type') or '').startswith('image/png')
+         and data == PNG, (st, hdrs.get('content-type'), len(data)))
+st, hdrs, data = anonAddr.req(
+    'GET', '/photos/%s.mp4' % videoHash2, csrf=False,
+    headers={'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)',
+             'Accept': 'text/html,application/xhtml+xml'})
+ck.check('11.18: a browser opening a video link gets the video file',
+         st == 200 and (hdrs.get('content-type') or '').startswith('video/'),
+         (st, hdrs.get('content-type')))
 st, hdrs, data = botReq('/photos/%s.mp4' % videoHash2, 'Viber')
 vpage = data.decode('utf-8', 'replace')
 ck.check('12.11: a video link gives a playable video preview (og:video)',

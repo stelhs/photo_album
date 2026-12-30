@@ -357,7 +357,7 @@ class VideoViewer {
                     return
                 const url = videoSiteAddress(item)
                 if (url)
-                    copyLinkOrShow(url, 'Ссылка на видео:')
+                    copyLinkOrShow(url, 'Ссылка на видео:', this.link)
                 else
                     notify('Не удалось скопировать ссылку')
             })
@@ -373,7 +373,7 @@ class VideoViewer {
                 // 11.13: an empty address is never "copied": a silent
                 // success with an empty clipboard was the bug
                 if (url)
-                    copyLinkOrShow(url, 'Адрес файла:')
+                    copyLinkOrShow(url, 'Адрес файла:', this.blobLink)
                 else
                     notify('Не удалось скопировать ссылку')
             })
