@@ -319,6 +319,10 @@ export async function lightboxOpen(gallery, onRegister=null) {
                     closeInfoPanel()
                     return
                 }
+                // 11.15: the list of the auto slideshow closes together
+                // with the bars of the photo
+                if (pswp.autoplayMenuOpen)
+                    autoplayMenuShow(pswp, false)
                 if (pswp.element)
                     pswp.element.classList.toggle('pswp--ui-visible')
                 return
@@ -688,6 +692,174 @@ export function registerOriginalButton(lightbox, pswp, provider) {
 }
 
 
+// 11.15: the auto slideshow of the photo viewer (the owner's requirement):
+// the round button in the top bar opens the list of intervals (2, 5, 10
+// seconds, none); while an interval is chosen the viewer goes to the next
+// photo itself. The choice belongs to one viewer: it is off ("нет") when
+// the viewer opens again.
+
+// 11.15: the delay of the auto slideshow in milliseconds, 0 - off
+export function autoplayDelay(seconds) {
+    const value = Number(seconds || 0)
+    if (!(value > 0))
+        return 0
+    return value * 1000
+}
+
+
+// 11.15: takes the timer of the auto slideshow off (the viewer is closed,
+// the tab is hidden, another interval is chosen)
+export function autoplayStop(pswp) {
+    if (!pswp)
+        return
+    if (pswp.autoplayTimer) {
+        clearTimeout(pswp.autoplayTimer)
+        pswp.autoplayTimer = null
+    }
+}
+
+
+// 11.15: starts the timer of the auto slideshow over: the next photo is
+// shown when the chosen interval has passed since that photo appeared on
+// the screen. A hidden tab or an open list of intervals hold the timer.
+export function autoplayRestart(pswp) {
+    if (!pswp)
+        return
+    autoplayStop(pswp)
+    const delay = autoplayDelay(pswp.autoplaySeconds)
+    if (!delay || !pswp.isOpen || pswp.autoplayMenuOpen || document.hidden)
+        return
+    pswp.autoplayTimer = setTimeout(() => {
+        pswp.autoplayTimer = null
+        if (!pswp.isOpen || pswp.autoplayMenuOpen || document.hidden)
+            return
+        if (!autoplayDelay(pswp.autoplaySeconds))
+            return
+        // to the right: the next photo (PhotoSwipe loops at the last one)
+        pswp.next()
+        // a new slide restarts the timer by itself (the change event);
+        // a folder with one photo gives no change, so it goes on here
+        if (!pswp.autoplayTimer)
+            autoplayRestart(pswp)
+    }, delay)
+}
+
+
+// 11.15: the chosen interval is highlighted in the list, and the circle of
+// the button turns green while the photos flip themselves
+export function syncAutoplayButton(pswp) {
+    if (!pswp)
+        return
+    const seconds = Number(pswp.autoplaySeconds || 0)
+    if (pswp.autoplayButton)
+        pswp.autoplayButton.classList.toggle('viewer_autoplay_on',
+                                             autoplayDelay(seconds) > 0)
+    if (!pswp.autoplayChoices)
+        return
+    for (let i = 0; i < pswp.autoplayChoices.length; i++) {
+        const item = pswp.autoplayChoices[i]
+        const value = Number(item.getAttribute('data-seconds') || 0)
+        item.classList.toggle('viewer_autoplay_item_on', value == seconds)
+    }
+}
+
+
+// 11.15: opens or closes the list of intervals; the timer is held while
+// the list is open
+export function autoplayMenuShow(pswp, show) {
+    if (!pswp || !pswp.autoplayMenu)
+        return
+    pswp.autoplayMenuOpen = !!show
+    pswp.autoplayMenu.style.display = show ? 'flex' : 'none'
+    syncAutoplayButton(pswp)
+    autoplayRestart(pswp)
+}
+
+
+// 11.15: the chosen interval (0 - "нет": the photos do not flip
+// themselves): the list closes and the timer starts over
+export function autoplaySet(pswp, seconds) {
+    if (!pswp)
+        return
+    const value = Number(seconds || 0)
+    pswp.autoplaySeconds = autoplayDelay(value) ? value : 0
+    autoplayMenuShow(pswp, false)
+}
+
+
+// 11.15: the round button "Автолистание фото" in the top bar of the photo
+// viewer: pressing it opens (or closes) the list of intervals. The list
+// lives in the viewer root, not in the button: a .pswp__button clips its
+// content (overflow: hidden)
+export function registerAutoplayButton(lightbox, pswp, provider) {
+    pswp.ui.registerElement({
+        name: 'autoplay-button',
+        order: 15,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'autoplay_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Автолистание фото'
+            el.setAttribute('aria-label', 'Автолистание фото')
+            // the auto slideshow is off when the viewer opens
+            pswp.autoplayButton = el
+            pswp.autoplaySeconds = 0
+            pswp.autoplayMenuOpen = false
+            pswp.autoplayTimer = null
+            const holder = document.createElement('div')
+            holder.innerHTML = provider.tplRender('photo_viewer.html',
+                                                  'autoplay_menu')
+            const menu = holder.firstElementChild
+            if (menu) {
+                // the list fades away together with the bars of the viewer
+                menu.classList.add('pswp__hide-on-close')
+                menu.style.display = 'none'
+                pswp.autoplayMenu = menu
+                pswp.autoplayChoices =
+                    menu.querySelectorAll('.viewer_autoplay_item')
+                const root = pswp.element || document.body
+                root.appendChild(menu)
+                menu.addEventListener('click', (e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    const item = e.target && e.target.closest ?
+                        e.target.closest('.viewer_autoplay_item') : null
+                    if (!item)
+                        return
+                    autoplaySet(pswp,
+                                Number(item.getAttribute('data-seconds')))
+                })
+            }
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                autoplayMenuShow(pswp, !pswp.autoplayMenuOpen)
+            })
+            // a new photo (the timer, a swipe, an arrow) closes the list and
+            // starts the interval of that photo over
+            pswp.on('change', () => autoplayMenuShow(pswp, false))
+            pswp.on('close', () => {
+                autoplayMenuShow(pswp, false)
+                autoplayStop(pswp)
+            })
+            // 21.4: a hidden tab does not flip the photos
+            const onVisibility = () => autoplayRestart(pswp)
+            document.addEventListener('visibilitychange', onVisibility)
+            pswp.on('destroy', () => {
+                autoplayStop(pswp)
+                document.removeEventListener('visibilitychange',
+                                             onVisibility)
+                if (menu && menu.parentNode)
+                    menu.parentNode.removeChild(menu)
+            })
+            syncAutoplayButton(pswp)
+        }
+    })
+}
+
+
 // The hash of the media file of a slide: the viewer knows it from the
 // /api/media/<hash> source
 export function mediaHash(data) {
@@ -993,14 +1165,15 @@ export function applyViewerMeta(pswp, hash, info) {
 
 
 // The whole interactive part of the viewer: caption, Info, Share,
-// Download, Original and, when the page module allows it, the pencil
-// (the photo card) and the bin (delete)
+// Download, Original, the auto slideshow and, when the page module allows
+// it, the pencil (the photo card) and the bin (delete)
 export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerCaption(lightbox, pswp, provider)
     registerInfoButton(lightbox, pswp, provider)
     registerShareButton(lightbox, pswp, provider)
     registerDownloadButton(lightbox, pswp, provider)
     registerOriginalButton(lightbox, pswp, provider)
+    registerAutoplayButton(lightbox, pswp, provider)
     registerEditButton(lightbox, pswp, provider, options)
     registerDeleteButton(lightbox, pswp, provider, options)
     registerLinkButton(lightbox, pswp, provider, options)

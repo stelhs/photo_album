@@ -1070,6 +1070,35 @@ START BLOCK / END BLOCK).
       отдаёт его всем слайдам (а не только первому) — вместо серого
       экрана видна растянутая миниатюра, а её размер попадает в строку
       разрешения («миниатюра»).
+  Автолистание фото (11.15, PhotoViewer.js): круглая кнопка «Автолистание
+      фото» в панели просмотрщика фото (registerAutoplayButton, order 15,
+      иконка autoplay_icon, кружок .viewer_circle viewer_autoplay_circle).
+      Нажатие открывает список интервалов (блок autoplay_menu,
+      #viewer_autoplay_menu: 2 сек / 5 сек / 10 сек / нет,
+      data-seconds у пунктов). Список — отдельный элемент в корне
+      просмотрщика (pswp.element, appendChild в onInit), а не внутри
+      кнопки: у .pswp__button overflow: hidden; он позиционируется под
+      правым верхним углом (.viewer_autoplay_menu) и гаснет с панелями
+      (класс pswp__hide-on-close). Состояние — поля самого pswp:
+      autoplaySeconds (0 — выключено, по умолчанию), autoplayMenuOpen,
+      autoplayTimer, autoplayMenu, autoplayChoices, autoplayButton.
+      autoplayDelay(секунды) -> мс, autoplayStop(pswp) снимает таймер,
+      autoplayRestart(pswp) ставит setTimeout на выбранный интервал (не
+      ставит, если таймер на паузе: список открыт или document.hidden) и
+      в таймере зовёт pswp.next() — следующее фото вправо, на последнем
+      PhotoSwipe заворачивает на первое; если смены слайда не было (одно
+      фото), таймер тут же ставится снова. autoplayMenuShow(pswp, show)
+      открывает/закрывает список (и перезапускает таймер),
+      autoplaySet(pswp, seconds) — выбор интервала (0 — «нет»),
+      syncAutoplayButton(pswp) красит кружок (viewer_autoplay_on) и
+      подсвечивает пункт (viewer_autoplay_item_on). События: change —
+      список закрывается и таймер нового фото идёт заново; close/destroy —
+      таймер снимается, слушатель visibilitychange снимается, список
+      удаляется; visibilitychange — таймер снимается на скрытой вкладке и
+      ставится снова при возврате (21.4); tapAction по фото (панели
+      прячутся) закрывает список. registerViewerUi зовёт
+      registerAutoplayButton — кнопка есть в папке, в «Альбомах» и на
+      публичной странице (Share).
   Карточка фотографии (11.9, www/js/PhotoCard.js — ui.photoCard):
       модальное окно поверх всего сайта (w_photo_card.html, #photo_card,
       .modal_overlay .photo_card_overlay, z-index 100200 — выше PhotoSwipe):

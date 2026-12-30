@@ -459,6 +459,58 @@ a.tag:hover {
     background-color: rgba(214,64,64,0.95);
 }
 
+/* 11.15: the round button "auto slideshow" of the photo viewer: the circle
+   turns green while the photos flip themselves; below the button the list
+   of intervals opens (2 сек / 5 сек / 10 сек / нет) */
+.viewer_autoplay_circle svg {
+    display: block;
+}
+
+.viewer_autoplay_on .viewer_autoplay_circle {
+    border-color: #35b46c;
+    background-color: #35b46c;
+}
+
+.viewer_autoplay_menu {
+    position: absolute;
+    top: 62px;
+    right: 12px;
+    display: flex;
+    flex-direction: column;
+    min-width: 88px;
+    padding: 6px;
+    border-radius: 12px;
+    background-color: rgba(20,24,30,0.92);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.45);
+}
+
+/* the list lives in the viewer root: it is above the top bar and above the
+   photo */
+.pswp .viewer_autoplay_menu.pswp__hide-on-close {
+    z-index: 20;
+}
+
+.viewer_autoplay_item {
+    padding: 10px 14px;
+    border-radius: 8px;
+    color: #ffffff;
+    font-size: 15px;
+    line-height: 1.2;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.viewer_autoplay_item:hover,
+.viewer_autoplay_item:active {
+    background-color: rgba(255,255,255,0.16);
+}
+
+.viewer_autoplay_item_on {
+    background-color: rgba(53,180,108,0.32);
+    font-weight: 600;
+}
+
 @keyframes viewer_hd_pulse {
     0% { opacity: 1; }
     50% { opacity: 0.6; }

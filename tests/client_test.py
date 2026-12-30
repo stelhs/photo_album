@@ -1557,4 +1557,58 @@ ck.check('19.10: every copied link is built from the public address',
          'window.location.origin +' not in treeJs and
          'window.location.origin +' not in folderJs)
 
+# ===== 11.15: авто листание фото в просмотрщике =====
+
+ck.section('11.15: автолистание фото в просмотрщике')
+viewerJsAuto = open(os.path.join(JS, 'PhotoViewer.js'),
+                    encoding='utf-8').read()
+viewerTplAuto = open(os.path.join(TPL, 'photo_viewer.html'),
+                     encoding='utf-8').read()
+cssAuto = open(os.path.join(WWW, 'css', 'ui.css'), encoding='utf-8').read()
+ck.check('11.15: у просмотрщика есть круглая кнопка автолистания и список '
+         'интервалов 2/5/10 сек/нет',
+         'START BLOCK: autoplay_icon' in viewerTplAuto and
+         'START BLOCK: autoplay_menu' in viewerTplAuto and
+         'viewer_circle viewer_autoplay_circle' in viewerTplAuto and
+         'data-seconds="2">2 сек' in viewerTplAuto and
+         'data-seconds="5">5 сек' in viewerTplAuto and
+         'data-seconds="10">10 сек' in viewerTplAuto and
+         'data-seconds="0">нет' in viewerTplAuto and
+         "'autoplay_icon'" in viewerJsAuto and
+         "'autoplay_menu'" in viewerJsAuto and
+         'export function registerAutoplayButton' in viewerJsAuto and
+         "name: 'autoplay-button'" in viewerJsAuto and
+         'order: 15' in viewerJsAuto and
+         'registerAutoplayButton(lightbox, pswp, provider)' in
+         viewerJsAuto)
+ck.check('11.15: автолистание выключено по умолчанию и листает само '
+         'вправо по таймеру',
+         'pswp.autoplaySeconds = 0' in viewerJsAuto and
+         'export function autoplayDelay' in viewerJsAuto and
+         'export function autoplayRestart' in viewerJsAuto and
+         'export function autoplayStop' in viewerJsAuto and
+         'export function autoplaySet' in viewerJsAuto and
+         'clearTimeout(pswp.autoplayTimer)' in viewerJsAuto and
+         'pswp.autoplayTimer = setTimeout(' in viewerJsAuto and
+         'pswp.next()' in viewerJsAuto and
+         "pswp.on('change', () => autoplayMenuShow(pswp, false))" in
+         viewerJsAuto and
+         'autoplayStop(pswp)' in viewerJsAuto and
+         "document.addEventListener('visibilitychange', onVisibility)" in
+         viewerJsAuto and
+         'document.hidden' in viewerJsAuto)
+ck.check('11.15: список интервалов лежит в корне просмотрщика и '
+         'показывает выбранный интервал',
+         'const menu = holder.firstElementChild' in viewerJsAuto and
+         'root.appendChild(menu)' in viewerJsAuto and
+         "menu.classList.add('pswp__hide-on-close')" in viewerJsAuto and
+         '.style.display = show ?' in viewerJsAuto and
+         'export function autoplayMenuShow' in viewerJsAuto and
+         'export function syncAutoplayButton' in viewerJsAuto and
+         "item.getAttribute('data-seconds')" in viewerJsAuto and
+         '.viewer_autoplay_on .viewer_autoplay_circle {' in cssAuto and
+         '.viewer_autoplay_menu {' in cssAuto and
+         '.viewer_autoplay_item_on {' in cssAuto and
+         '.pswp .viewer_autoplay_menu.pswp__hide-on-close {' in cssAuto)
+
 ck.finish('client checks')

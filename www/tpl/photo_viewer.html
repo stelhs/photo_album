@@ -7,6 +7,10 @@
        share_icon    - the "Share" button icon
        info_icon     - the "Info" button icon (exif/video, 11.5)
        original_icon - the "Original" button (HD) of the photo viewer
+       autoplay_icon - the round play button of the photo viewer: the
+                       auto slideshow of the photos (11.15)
+       autoplay_menu - the list of intervals of the auto slideshow:
+                       2 сек / 5 сек / 10 сек / нет (11.15)
        edit_icon     - the pencil in a circle: the photo card (11.3.2)
        delete_icon   - the bin in a circle: delete the photo (11.3.2)
        link_icon     - the chain links in a circle: copy the address of
@@ -78,6 +82,30 @@
 <!-- START BLOCK: original_icon -->
     <span class="viewer_hd">HD</span>
 <!-- END BLOCK: original_icon -->
+
+<!-- 11.15: the round button "auto slideshow" of the photo viewer: it
+     opens the list of intervals below; the photos flip themselves while
+     an interval is chosen -->
+<!-- START BLOCK: autoplay_icon -->
+    <span class="viewer_circle viewer_autoplay_circle">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+             width="17" height="17" fill="currentColor" stroke="none">
+            <path d="M8 5v14l11-7z"/>
+        </svg>
+    </span>
+<!-- END BLOCK: autoplay_icon -->
+
+<!-- 11.15: the list of intervals of the auto slideshow; "нет" turns the
+     auto slideshow off (the default when the viewer opens) -->
+<!-- START BLOCK: autoplay_menu -->
+<div class="viewer_autoplay_menu" id="viewer_autoplay_menu"
+     style="display: none">
+    <span class="viewer_autoplay_item" data-seconds="2">2 сек</span>
+    <span class="viewer_autoplay_item" data-seconds="5">5 сек</span>
+    <span class="viewer_autoplay_item" data-seconds="10">10 сек</span>
+    <span class="viewer_autoplay_item" data-seconds="0">нет</span>
+</div>
+<!-- END BLOCK: autoplay_menu -->
 
 <!-- The pencil of the viewer: opens the card of the photo (11.3.2) -->
 <!-- START BLOCK: edit_icon -->
