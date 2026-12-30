@@ -2894,8 +2894,8 @@ python-пакетов нет. Опционально используются py
      скрытые объекты), аудит (фильтры/страницы, JSON Lines, отсутствие
      паролей), статус (сводка, security, syncDisabled, restore ссылки),
      архивы (admin/пользователь, видимость, чужие архивы, ошибки).
-25.4. tests/storage_test.py — белый ящик хранилища и парсеров (421
-     проверка, без HTTP): именование (normalizeTags, transliterate,
+25.4. tests/storage_test.py — белый ящик хранилища и парсеров (423
+     проверки, без HTTP): именование (normalizeTags, transliterate,
      titleToDirName, cleanLinkName, uniqueLinkName, normalizePath, kind/
      mime/sniff/ext, imageSizeByHeader), EXIF (JPEG/PNG/WebP/TIFF, нулевая
      дата, ориентация, GPS, exposure/ISO, cleanText/isoDate), видео
@@ -3049,8 +3049,8 @@ python-пакетов нет. Опционально используются py
      исчезает через 20 с; у видео → сдвинуло слайдер 0 → 2 с, ←
      вернуло на 0 и видео не переключилось (кнопка «›» переключает).
 25.9. Критерии готовности: всё из разделов 8–24 работает; python3
-     tests/run_all.py завершается с failed checks: 0 (1292 проверки:
-     http 55, client 153, storage 421, features 381, it 136,
+     tests/run_all.py завершается с failed checks: 0 (1294 проверки:
+     http 55, client 153, storage 423, features 381, it 136,
      reliability 70, sync 76);
      на пустом хранилище создаётся пользователь defaultUser и пустое
      дерево; на существующем хранилище миграции идут сами; сервер работает
