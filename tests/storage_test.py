@@ -620,6 +620,18 @@ ck.check('actualize imports files into content-addressed blobs',
          os.path.isfile(os.path.join(STORAGE, 'blob_video',
                                      '%s.mp4' % clipHash)),
          (manualHash, pngHash, clipHash))
+# 17.21: a real file of albums/ is hashed and copied by chunks: a video of
+# a few gigabytes never goes through the memory of the process
+_importSrc = open(os.path.join(os.path.dirname(HERE), 'src',
+                               'Albums_Blobs.py'),
+                  encoding='utf-8').read()
+_importFileSrc = _importSrc.split('    def importFile(')[1].split(
+    '\n    def ')[0]
+ck.check('17.21: the import of a file of albums/ is streamed by chunks',
+         'body = f.read()' not in _importFileSrc and
+         's.importStream(readChunk, size, origName' in _importFileSrc and
+         'def readChunk(n)' in _importFileSrc and
+         "checkLimit=checkLimit)" in _importFileSrc)
 ck.check('actualize creates valid relative symlinks',
          all(os.path.islink(os.path.join(STORAGE, 'albums',
                                          'ruchnaya-papka', name)) and
@@ -2560,6 +2572,33 @@ ck.check('the long scan runs under actualizeLock, not under s.lock',
          _actualizeSrc.count('with s.lock:') == 1 and
          'with s.lock:\n                s.albums = folders' in _actualizeSrc,
          _actualizeSrc.count('with s.lock:'))
+
+# 17.21: an album is published into the live map as soon as it is scanned,
+# so the public pages of the share links work while the scan is still on
+from Album_Folder import AlbumFolder
+seen = {}
+_origReadMeta = AlbumFolder.readMeta
+
+
+def spyReadMeta(folder):
+    # the albums that are already in the live map at this moment
+    seen[folder.path()] = len(albums.albums)
+    return _origReadMeta(folder)
+
+
+savedMap = albums.albums
+with albums.lock:
+    albums.albums = {}
+AlbumFolder.readMeta = spyReadMeta
+try:
+    albums.actualize(meta=False)
+finally:
+    AlbumFolder.readMeta = _origReadMeta
+ck.check('the scan publishes the albums into the live map as it goes',
+         seen and max(seen.values()) >= 1 and
+         max(seen.values()) < len(albums.albums) and
+         len(albums.albums) >= len(savedMap),
+         (len(seen), len(albums.albums), len(savedMap)))
 
 # ===== 17.10: the lock of a client synchronization =====
 

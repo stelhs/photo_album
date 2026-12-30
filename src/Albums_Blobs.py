@@ -1373,7 +1373,8 @@ class AlbumsBlobs():
                 meta = s.saveMeta(hash, meta, kind=kind)
             return hash, blobName, meta
 
-    def _precheckStream(s, contentLength, origName, mime, kind):
+    def _precheckStream(s, contentLength, origName, mime, kind,
+                        checkLimit=True):
         """Returns the precheck stream.
 
         Args:
@@ -1382,14 +1383,16 @@ class AlbumsBlobs():
             mime (str): the content type ("image/jpeg"); "" to sniff it from
                         the content
             kind (str): the kind of media: "photo", "video" or None for both
+            checkLimit (bool): False to skip the upload size limit (17.21)
         """
         # Fast refusal by Content-Length before the body is read (6.2.3)
         if contentLength:
-            s.checkSizeLimit(contentLength, kind, origName)
+            if checkLimit:
+                s.checkSizeLimit(contentLength, kind, origName)
             s.checkSpace(contentLength, kind, origName)
 
     def importStream(s, readChunk, contentLength, origName, mime='',
-                     createdBy=None):
+                     createdBy=None, checkLimit=True):
         """Imports the stream.
 
         Args:
@@ -1399,6 +1402,9 @@ class AlbumsBlobs():
             mime (str): the content type ("image/jpeg"); "" to sniff it from
                         the content
             createdBy (int or None): the id of the user of the record
+            checkLimit (bool): False to import a file that is already in the
+                storage even when it is over the upload size limit (17.21: a
+                real file of albums/ is moved into the blob store)
         Returns:
             dict: the import stream
         """
@@ -1406,7 +1412,7 @@ class AlbumsBlobs():
         # temporary file in storage/.tmp/ with sha256 and size counted on
         # the fly. readChunk(n) returns bytes, b'' at the end of the body
         # and None on a broken connection. Returns dict with keys
-        # hash, blobName, kind, meta, duplicate, size.
+        # hash, sourceHash, blobName, kind, meta, duplicate, size.
         tmpDir = s.tmpDirPath()
         os.makedirs(tmpDir, exist_ok=True)
         tmpName = os.path.join(tmpDir, "%s%d_%d_%d" % (
@@ -1439,10 +1445,11 @@ class AlbumsBlobs():
                                         origName or 'file'),
                                     code='unsupportedType')
                         s._precheckStream(contentLength, origName, mime,
-                                          kind)
+                                          kind, checkLimit)
                         zeroKindChecked = True
                     size += len(chunk)
-                    s.checkSizeLimit(size, kind, origName)
+                    if checkLimit:
+                        s.checkSizeLimit(size, kind, origName)
                     digest.update(chunk)
                     f.write(chunk)
                 f.flush()
@@ -1470,7 +1477,8 @@ class AlbumsBlobs():
                 # folder gets a link to that blob, the old file is not
                 # stored (the temporary file is removed in finally)
                 newHash = converted.split('.')[0]
-                return {'hash': newHash, 'blobName': converted,
+                return {'hash': newHash, 'sourceHash': hash,
+                        'blobName': converted,
                         'kind': 'video', 'meta': s.meta(newHash,
                                                         kind='video'),
                         'duplicate': True, 'size': size}
@@ -1508,8 +1516,9 @@ class AlbumsBlobs():
                     # 4.4: the body was never in memory here, so the
                     # dimensions are read from the stored file
                     meta = s.fillPhotoSize(hash, meta, kind=kind)
-            return {'hash': hash, 'blobName': blobName, 'kind': kind,
-                    'meta': meta, 'duplicate': duplicate, 'size': size}
+            return {'hash': hash, 'sourceHash': hash, 'blobName': blobName,
+                    'kind': kind, 'meta': meta, 'duplicate': duplicate,
+                    'size': size}
         finally:
             try:
                 if os.path.isfile(tmpName):
@@ -1538,72 +1547,77 @@ class AlbumsBlobs():
 
 
     def importFile(s, srcPath, origName=None, warnCb=None, checkLimit=False):
-        """Imports the file.
+        """Imports a real media file of albums/ into the blob store.
+
+        The file is read and hashed by chunks (17.21): a video of a few
+        gigabytes is copied, never loaded into memory, so the
+        actualization imports it on a small machine too. The whole work
+        is done by importStream: the same way as an upload from the
+        browser (a temporary file in storage/.tmp/, sha256 and size
+        counted on the fly, then an atomic move into blob_photo/ or
+        blob_video/). The source file is removed only after the blob is
+        in place.
 
         Args:
-            srcPath (str): the slug path of the source album
-            origName (str): the orig name.
-            warnCb (callable): the warn cb.
-            checkLimit (bool): True to check the size limit of the upload
+            srcPath (str): the full path of the real file in albums/.
+            origName (str or None): the name of the file in its album (the
+                name of the file on the disk when None).
+            warnCb (callable): the callback that takes the text of a warning
+                and the path of the bad file (None - no warnings).
+            checkLimit (bool): True to refuse a file over the upload size
+                limit of the configuration.
         Returns:
-            str: the import file
+            tuple or None: (hash, blobName) of the blob of the file, None
+                when the file is not a media file, is empty or could not
+                be imported.
         """
-        # Import a real media file from albums (actualization).
-        # Returns tuple (hash, blobName) or None if file is not imported.
         origName = origName or os.path.basename(srcPath)
         try:
-            with open(srcPath, 'rb') as f:
-                body = f.read()
+            size = os.path.getsize(srcPath)
+            handle = open(srcPath, 'rb')
         except OSError as e:
             AlbumsBlobs.warnCbCall(
                 warnCb, "не удалось прочитать файл %s: %s" % (srcPath, e),
                 srcPath)
             return None
-        if not body:
-            return None
-        ext = s.extForBody(body, origName, '')
-        if not ext:
-            return None
-        sniffed = AlbumsBlobs.sniffMime(body)
-        kind = (AlbumsBlobs.kindForMime(sniffed) if sniffed else None)
-        if kind is None:
-            kind = AlbumsBlobs.kindForExt(ext) or 'photo'
-        hash = hashlib.sha256(body).hexdigest()
-        converted = s.convertedSuccessor(hash, kind)
-        if converted:
-            # 29.12: the old file is the one already converted here
-            try:
-                os.remove(srcPath)
-            except OSError as e:
-                AlbumsBlobs.warnCbCall(
-                    warnCb, "не удалось удалить исходный файл %s: %s" % (
-                        srcPath, e), srcPath)
-            return converted.split('.')[0], converted
-        blobName = "%s.%s" % (hash, ext)
-        with s.lock:
-            try:
-                exist = os.path.isfile(s.blobPath(blobName, kind=kind))
-                if not exist:
-                    if kind == 'video' and checkLimit:
-                        s.checkSizeLimit(len(body), kind, origName)
-                    s.checkSpace(len(body), kind, origName)
-                s._storeBody(hash, blobName, body, origName=origName,
-                             mime=sniffed or AlbumsBlobs.mimeByExt(ext),
-                             kind=kind)
-                if kind == 'video' and sniffed is None:
-                    meta = s.meta(hash, kind=kind)
-                    meta['unknownContainer'] = True
-                    s.saveMeta(hash, meta, kind=kind)
-            except Exception as e:
-                AlbumsBlobs.warnCbCall(
-                    warnCb, "ошибка импорта %s: %s" % (srcPath, e), srcPath)
+
+        def readChunk(n):
+            return handle.read(n)
+
+        try:
+            if not size:
                 return None
             try:
-                os.remove(srcPath)
-            except OSError as e:
-                AlbumsBlobs.warnCbCall(
-                    warnCb, "не удалось удалить исходный файл %s: %s" % (
-                        srcPath, e), srcPath)
+                result = s.importStream(readChunk, size, origName,
+                                        checkLimit=checkLimit)
+            except UploadError as e:
+                # an empty file, a file of an unknown type or a file that
+                # could not be written: the same as before, a warning and
+                # the file stays where it is
+                if e.code() not in ('unsupportedType',):
+                    AlbumsBlobs.warnCbCall(
+                        warnCb, "ошибка импорта %s: %s" % (srcPath, e),
+                        srcPath)
+                return None
+        except OSError as e:
+            AlbumsBlobs.warnCbCall(
+                warnCb, "ошибка импорта %s: %s" % (srcPath, e), srcPath)
+            return None
+        finally:
+            try:
+                handle.close()
+            except OSError:
+                pass
+        # 29.12: the file is the source of a video already converted here:
+        # the blob of that video takes the link, the old file is removed
+        hash = result.get('hash')
+        blobName = result.get('blobName')
+        try:
+            os.remove(srcPath)
+        except OSError as e:
+            AlbumsBlobs.warnCbCall(
+                warnCb, "не удалось удалить исходный файл %s: %s" % (
+                    srcPath, e), srcPath)
         return hash, blobName
 
     # ----- video info and posters (see 4.7) -----

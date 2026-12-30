@@ -1736,6 +1736,13 @@ class Albums():
                             "%s/metadata.json" % currentAbs)
         album.links = Album.Links(album, links)
         albums[newRel] = album
+        # 17.21: the album becomes visible to the readers (the public
+        # pages of the share links) at once, not only after the whole
+        # scan: at the start of the server the map is empty until the
+        # scan ends. The parent is always registered before its
+        # subfolders, so the path of the album is already there
+        with s.lock:
+            s.albums[newRel] = album
         # the folder itself was already counted as an entry of its parent
         for sub in subdirs:
             s._scanDir("%s/%s" % (currentAbs, sub), newRel, progress,
