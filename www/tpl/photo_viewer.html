@@ -13,6 +13,10 @@
                        2 сек / 5 сек / 10 сек / нет (11.15)
        copy_icon     - the folder with an arrow in a circle: copy the
                        photo into another folder (11.17)
+       fullscreen_icon - the four corners in a circle: the round "full
+                       screen" button in the bottom right corner of the
+                       photo viewer (11.22); in full screen the corners
+                       look inwards (viewer_fs_exit)
        edit_icon     - the pencil in a circle: the photo card (11.3.2)
        delete_icon   - the bin in a circle: delete the photo (11.3.2)
        link_icon     - the chain links in a circle: copy the address of
@@ -123,6 +127,27 @@
         </svg>
     </span>
 <!-- END BLOCK: copy_icon -->
+
+<!-- 11.22: the round "full screen" button of the photo viewer (the
+     bottom right corner, where the video player keeps its own): the
+     four corners enter the full screen, the turned-in corners leave it -->
+<!-- START BLOCK: fullscreen_icon -->
+    <span class="viewer_circle viewer_fs_circle">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+             width="17" height="17" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round">
+            <g class="viewer_fs_enter">
+                <path d="M4 9V4h5"/><path d="M20 9V4h-5"/>
+                <path d="M4 15v5h5"/><path d="M20 15v5h-5"/>
+            </g>
+            <g class="viewer_fs_exit">
+                <path d="M9 4v5H4"/><path d="M15 4v5h5"/>
+                <path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>
+            </g>
+        </svg>
+    </span>
+<!-- END BLOCK: fullscreen_icon -->
 
 <!-- The pencil of the viewer: opens the card of the photo (11.3.2) -->
 <!-- START BLOCK: edit_icon -->

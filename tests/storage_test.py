@@ -2545,6 +2545,22 @@ ck.check('the scope of a user is a part of UsersUser',
          UsersUser.Scope().isAll())
 partAlbum.delete()
 
+# ===== 17.21: the actualization does not hold the collection lock =====
+
+ck.section('17.21: the actualization leaves the readers alone')
+ck.check('the actualization guards itself with its own lock',
+         hasattr(albums, 'actualizeLock') and
+         albums.actualizeLock is not albums.lock)
+_srcDir = os.path.join(os.path.dirname(HERE), 'src')
+_albumsSrc = open(os.path.join(_srcDir, 'Albums.py'),
+                  encoding='utf-8').read()
+_actualizeSrc = _albumsSrc.split('    def actualize(')[1].split('\n    def ')[0]
+ck.check('the long scan runs under actualizeLock, not under s.lock',
+         'with s.actualizeLock:' in _actualizeSrc and
+         _actualizeSrc.count('with s.lock:') == 1 and
+         'with s.lock:\n                s.albums = folders' in _actualizeSrc,
+         _actualizeSrc.count('with s.lock:'))
+
 # ===== 17.10: the lock of a client synchronization =====
 
 ck.section('sync lock: the site is closed while a client syncs')

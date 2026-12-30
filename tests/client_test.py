@@ -190,6 +190,10 @@ ck.section('share page and the size format')
 shareTpl = open(os.path.join(TPL, 'share_page.html'),
                 encoding='utf-8').read()
 shareJs = open(os.path.join(JS, 'Share.js'), encoding='utf-8').read()
+taskJs0 = open(os.path.join(JS, 'TaskWindow.js'), encoding='utf-8').read()
+uiJs0 = open(os.path.join(JS, 'Ui.js'), encoding='utf-8').read()
+handlersPy0 = open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
+                  encoding='utf-8').read()
 commonJs = open(os.path.join(JS, 'common.js'), encoding='utf-8').read()
 uploaderJs = open(os.path.join(JS, 'Uploader.js'), encoding='utf-8').read()
 ck.check('the share page has no ".." parent card any more',
@@ -201,13 +205,33 @@ ck.check('the share page navigates by the breadcrumb chain',
          'w_breadcrumbs_share.html' in shareJs and
          'breadcrumbs_html' in shareTpl and
          'breadcrumbs' in shareJs)
-ck.check('the share page shows the maintenance screen of the site',
-         'w_maintenance.html' in shareJs and '/api/task' in shareJs and
-         'maintenance_screen' in shareJs and
-         'Дождитесь' in shareJs)
-ck.check('the maintenance screen asks to wait for the end of the work',
-         'Дождитесь' in open(os.path.join(JS, 'TaskWindow.js'),
-                             encoding='utf-8').read())
+ck.check('the share page does not wait out the maintenance screen '
+         '(17.21)',
+         'w_maintenance.html' not in shareJs and
+         '/api/task' not in shareJs and
+         'maintenance_screen' not in shareJs and
+         'startMaintenanceWatch' not in shareJs and
+         "url.startswith('/s/')" in handlersPy0 and
+         "url.startswith('/api/share/')" in handlersPy0 and
+         # the SPA does not boot on the share page: Ui.js is in its
+         # import graph, but the page has no #mainContent
+         "if ($$('mainContent')) {" in uiJs0 and
+         "new Ui()" in uiJs0)
+ck.check('the maintenance screen only says that the site is unavailable '
+         '(17.21)',
+         'Сайт временно недоступен' in taskJs0 and
+         'Подождите, пожалуйста, сайт будет доступен ' in taskJs0 and
+         'Дождитесь' not in taskJs0 and
+         # the non-administrator never sees the name of the task
+         "'title': 'Сайт временно недоступен'" in taskJs0 and
+         "task['title']" not in taskJs0.split('function showMaintenance')[1]\
+             .split('function ')[0] and
+         'не позднее чем через' not in
+         taskJs0.split('function showMaintenance')[1].split('function ')[0]
+         and
+         'Сайт временно недоступен' in uiJs0 and
+         'будет доступен чуть позже' in uiJs0 and
+         'Дождитесь' not in uiJs0)
 ck.check('there is one size format in the client',
          'function formatSize' in commonJs and
          'function fmtSize' not in commonJs and
@@ -237,9 +261,10 @@ ck.check('the task state is a long-poll with a hidden-tab pause (21.4)',
          'visibilitychange' in taskJs and
          'RETRY_MS' in taskJs and
          'setInterval(poll' not in taskJs)
-ck.check('the share page long-polls the task state too (21.4)',
-         '/api/task?wait=' in shareJs and 'document.hidden' in shareJs and
-         'setInterval(() => this.checkMaintenance' not in shareJs)
+ck.check('the share page keeps no task poll at all (21.4)',
+         '/api/task' not in shareJs and
+         'document.hidden' not in shareJs and
+         'setInterval' not in shareJs)
 ck.check('the status page polls 3 s in quiet times and 1 s while busy',
          'static POLL_MS = 3000' in statusJs and
          'static POLL_BUSY_MS = 1000' in statusJs and
@@ -440,18 +465,10 @@ ck.check('the album tree page shows the counters of the opened folder '
 uploadJs = open(os.path.join(JS, 'Uploader.js'),
                 encoding='utf-8').read()
 ck.check('the page and the server agree on the date album flag (7.4)',
-         "async ensureFolder()" in uploadJs and
-         "params['dateTitle'] = true" in uploadJs and
+         "data['dateTitle'] = true" in uploadJs and
          "createDateFolder=1" not in uploadJs and
-         "args.get('createDateAlbum'," in
-         open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
-              encoding='utf-8').read() and
-         "args.get('createDateAlbum'," in
-         open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
-              encoding='utf-8').read() and
-         "args.get('createDateFolder')" in
-         open(os.path.join(ROOT, 'src', 'Ui_HttpHandlers.py'),
-              encoding='utf-8').read())
+         "args.get('createDateAlbum'," in handlersPy0 and
+         'createDateFolder' in handlersPy0)
 ck.check('the shared folders path is clickable breadcrumbs (13.4)',
          'breadcrumbs_html' in shareRowTpl and
          'path_text' not in shareRowTpl and
@@ -969,16 +986,19 @@ ck.check('the upload window has the album name and the folder path '
          uploadPanelTpl and
          'onclick="ui.uploader.pickFolder()"' in uploadPanelTpl and
          "this.panelText('upload_album_path_text'" in uploadJs)
-ck.check('the album name names the folder of the upload (13.4.3)',
+ck.check('the album name and the path are applied by "Далее" only '
+         '(13.4.7)',
          'onAlbumNameInput(value)' in uploadJs and
-         'static NAME_DELAY = 600' in uploadJs and
-         'applyAlbumName()' in uploadJs and
-         'applyFolderPath()' in uploadJs and
-         'queueFieldChange(fn)' in uploadJs and
-         'this.fieldsChain' in uploadJs and
-         "await this.fieldsChain" in uploadJs and
+         'static NAME_DELAY' not in uploadJs and
+         'applyAlbumName()' not in uploadJs and
+         'applyFolderPath()' not in uploadJs and
+         'queueFieldChange(fn)' not in uploadJs and
+         'this.fieldsChain' not in uploadJs and
+         "this.albumName = String(value || '')" in uploadJs and
+         'async finishFolder()' in uploadJs and
          "'/api/folder/update'" in uploadJs and
-         "params['name'] = albumName" in uploadJs and
+         "data['name'] = albumName" in uploadJs and
+         "data['dateTitle'] = true" in uploadJs and
          "'overModal': true" in uploadJs and
          "'rootSelectable': true" in uploadJs and
          'def uploadAlbumTitle' in albumsPy and
@@ -1197,16 +1217,16 @@ ck.check('the folder picker takes the channel from the upload (13.4.4)',
          "row.paused && err && err.errCode == 'aborted'" in uploadJs and
          'this.pending.unshift(index)' in uploadJs and
          "'title': 'Куда положить папку'" in uploadJs)
-ck.check('"Далее" applies the name and the path before the folder opens '
-         '(13.4.3)',
+ck.check('"Далее" moves the temporary folder to the chosen place and '
+         'name (13.4.7)',
          '>Далее</a>' in uploadPanelTpl and
          "onclick=\"ui.uploader.onNext()\"" in uploadPanelTpl and
          'Закрыть</a>' not in uploadPanelTpl and
          'async onNext()' in uploadJs and
-         'async applyFields()' in uploadJs and
-         'applyFieldsLater()' in uploadJs and
-         'const path = await this.applyFields()' in uploadJs and
-         'this.applyFieldsLater()' in uploadJs and
+         'path = await this.finishFolder()' in uploadJs and
+         'async finishFolder()' in uploadJs and
+         'this.panelError(err && err.message ? err.message : String(err))'
+         in uploadJs and
          'Ещё раз' not in uploadJs)
 ck.check('a slow network shows the spinner (24.10)',
          'export function busyStart' in busyJs and
@@ -1272,13 +1292,13 @@ ck.check('the folder cards keep one design in 1, 2 and 3 columns (11.11)',
          '.album_list.album_cols_3 {' in cssJs and
          '@media (min-width: 700px)' in cssJs and
          '@media (max-width: 699px)' in cssJs)
-ck.check('the folder of the upload is made once before the first file '
-         '(13.4.6)',
+ck.check('the upload goes into a temporary folder of the root, made once '
+         '(13.4.6, 13.4.7)',
          'async ensureFolder()' in uploadJs and
          'await this.ensureFolder()' in uploadJs and
-         "params['dateTitle'] = true" in uploadJs and
-         "params['name'] = albumName" in uploadJs and
-         'this.ui.requestPost(\'/api/folder\', params)' in uploadJs and
+         "static TEMP_PREFIX = '_временно_'" in uploadJs and
+         'tempTitle()' in uploadJs and
+         "'parentPath': '', 'name': this.tempTitle()" in uploadJs and
          'async dropEmptyFolder()' in uploadJs and
          "requestPost('/api/folder/delete'" in uploadJs and
          'createDateAlbum' not in uploadJs and
@@ -1733,5 +1753,54 @@ ck.check('11.21: кнопки копирования мигают и показ�
          '.viewer_copy_blink {' in cssAuto and
          '@keyframes viewer_copy_blink' in cssAuto and
          'z-index: 100700;' in cssAuto)
+
+# ===== 11.22: кнопка полного экрана у фото и клавиша Enter входа =====
+
+ck.section('11.22/24.13: полный экран фото и Enter в форме входа')
+loginJsAuto = open(os.path.join(JS, 'ModLogin.js'), encoding='utf-8').read()
+ck.check('11.22: круглая кнопка full screen внизу справа и выход по крестику',
+         'START BLOCK: fullscreen_icon' in viewerTplAuto and
+         'export function registerFullscreenButton(lightbox, pswp, provider)'
+         in viewerJsKeys and
+         "name: 'fullscreen-button'" in viewerJsKeys and
+         "appendTo: 'root'" in viewerJsKeys and
+         "el.classList.add('viewer_fs_btn')" in viewerJsKeys and
+         'registerFullscreenButton(lightbox, pswp, provider)' in
+         viewerJsKeys and
+         'export function fullscreenSupported()' in viewerJsKeys and
+         'export function syncFullscreenButton(pswp)' in viewerJsKeys and
+         # the full screen goes away with the photo (the close cross)
+         "pswp.on('close', () => {" in viewerJsKeys and
+         'if (document.fullscreenElement)' in viewerJsKeys and
+         'toggleViewerFullscreen(pswp, false)' in viewerJsKeys and
+         "document.addEventListener('fullscreenchange', onFullscreen)" in
+         viewerJsKeys and
+         "el.classList.toggle('viewer_fs_on', on)" in viewerJsKeys and
+         '.pswp .viewer_fs_btn {' in cssAuto and
+         'right: 16px;' in cssAuto and
+         'bottom: 12px;' in cssAuto and
+         '.viewer_fs_btn .viewer_fs_exit {' in cssAuto and
+         '.viewer_fs_btn.viewer_fs_on .viewer_fs_enter {' in cssAuto and
+         # a tap on the photo toggles the panel with the buttons in the
+         # full screen too (the same PhotoSwipe class)
+         "pswp.element.classList.toggle('pswp--ui-visible')" in
+         viewerJsKeys and
+         'export function toggleViewerBars(pswp)' in viewerJsKeys and
+         'export function isViewerImage(originalEvent)' in viewerJsKeys and
+         'toggleViewerBars(pswp)' in viewerJsKeys and
+         'imageClickAction: function (point, originalEvent) {' in
+         viewerJsKeys)
+ck.check('24.13: Enter в полях логина и пароля работает как кнопка ОК',
+         "document.addEventListener('keydown', (e) => this.onKeyDown(e))" in
+         loginJsAuto and
+         'onKeyDown(e) {' in loginJsAuto and
+         "if (!e || e.key != 'Enter')" in loginJsAuto and
+         'const login = $$(\'login_input\')' in loginJsAuto and
+         'const password = $$(\'password_input\')' in loginJsAuto and
+         'e.preventDefault()' in loginJsAuto and
+         'this.onLoginBtn()' in loginJsAuto and
+         'if (this.logging)' in loginJsAuto and
+         'return await this.submitLogin()' in loginJsAuto and
+         'async submitLogin()' in loginJsAuto)
 
 ck.finish('client checks')

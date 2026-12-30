@@ -612,21 +612,16 @@ function updateWindow(task, canStop, finished=false) {
 
 
 function showMaintenance(task) {
+    // 17.21: the one who is not the administrator never sees WHAT is going
+    // on: no name of the task, no per cent, no countdown - only that the
+    // site is unavailable for a short while (the owner's requirement)
     const tpl = ui.tplOpen('w_maintenance.html')
     tpl.assign(null)
-    const title = (task && task['title']) ? task['title'] : ''
-    let hint = 'Страница откроется сама, когда работы закончатся.'
-    if (task && task['client'] && task['remaining']) {
-        // 17.10: the client synchronization holds the site by a
-        // heartbeat: the window tells when it opens at the latest
-        hint = sprintf('Страница откроется сама: не позднее чем через ' +
-                       '%d с', Math.max(0, Number(task['remaining'] || 0)))
-    }
     tpl.assign('screen', {
-        'title': escapeHtml(title || 'Технические работы'),
-        'message': 'Идут технические работы — сайт временно недоступен. ' +
-                   'Дождитесь, пожалуйста, их завершения.',
-        'hint': escapeHtml(hint)})
+        'title': 'Сайт временно недоступен',
+        'message': 'Подождите, пожалуйста, сайт будет доступен ' +
+                   'чуть позже.',
+        'hint': 'Страница откроется сама.'})
     const holder = document.createElement('div')
     holder.innerHTML = tpl.result()
     const el = holder.firstElementChild

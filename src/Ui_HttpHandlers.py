@@ -202,9 +202,20 @@ class UiHttpHandlers():
         Args:
             url (str): the url of the request
         Returns:
-            str: the maintenance open url
+            bool: True when the url stays open while a long task closes the
+                site
         """
-        return url in UiHttpHandlers.MAINTENANCE_OPEN
+        if url in UiHttpHandlers.MAINTENANCE_OPEN:
+            return True
+        # 17.21: the public pages of the share links keep working: they
+        # are read only and change nothing in the storage, so a visitor
+        # of a shared folder sees the album and not a "technical work"
+        # screen while the storage is being actualized or synchronized
+        if url == '/s' or url.startswith('/s/'):
+            return True
+        if url == '/api/share' or url.startswith('/api/share/'):
+            return True
+        return False
 
 
     def isInitiator(s, conn, task):
@@ -1409,8 +1420,18 @@ class UiHttpHandlers():
                     s.visibleFolder(access, targetParent)
                 if not access.canCreate(targetParent):
                     raise HttpHandlerError("access denied", "accessDenied")
-        if name is not None and not str(name).strip():
+        if name is not None and not str(name).strip() and \
+                not s.boolValue(data.get('dateTitle')):
             raise HttpHandlerError("folder name cannot be empty")
+        # 13.4.7: an empty (or missing) name with dateTitle gives the
+        # folder the date and the time as its title (like on creation,
+        # the upload of the client applies it by "Далее")
+        if (name is None or not str(name).strip()) and \
+                s.boolValue(data.get('dateTitle')):
+            parentForTitle = (oldParent if parentPath is None
+                              else s.albums.normalizePath(parentPath))
+            name = s.albums.uniqueTitle(s.albums.defaultTitle(),
+                                        parentForTitle)
         try:
             folder = s.albums.updateAlbum(oldPath, title=name,
                                            description=description,

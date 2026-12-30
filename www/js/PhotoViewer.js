@@ -286,6 +286,37 @@ export function showPreview(pswp, slide=null) {
 }
 
 
+// 11.22: whether the event happened on the photo itself (and not on the
+// background or on a button)
+export function isViewerImage(originalEvent) {
+    const target = originalEvent ? originalEvent.target : null
+    return !!(target && target.classList &&
+              target.classList.contains('pswp__img'))
+}
+
+
+// 11.22: a tap or a click on the photo shows and hides the panel of the
+// viewer (the close cross, the buttons and the caption). The same class
+// is used while the viewer is full screen: a tap brings the panel back
+// and the cross closes the photo together with the full screen
+export function toggleViewerBars(pswp) {
+    if (!pswp)
+        return
+    // 11.5: a click on the photo closes the info panel first, then the
+    // bars toggle as before
+    if (infoPanelOpen()) {
+        closeInfoPanel()
+        return
+    }
+    // 11.15: the list of the auto slideshow closes together with the
+    // bars of the photo
+    if (pswp.autoplayMenuOpen)
+        autoplayMenuShow(pswp, false)
+    if (pswp.element)
+        pswp.element.classList.toggle('pswp--ui-visible')
+}
+
+
 // gallery - the element with a.photo_link links, onRegister(lightbox, pswp) -
 // an optional uiRegister handler (buttons and so on)
 // provider - ui or the Share page: the template supplier (tplOpen)
@@ -309,25 +340,18 @@ export async function lightboxOpen(gallery, onRegister=null) {
         // the bars.
         tapAction: function (point, originalEvent) {
             const pswp = this
-            const target = originalEvent ? originalEvent.target : null
-            const isImage = target && target.classList &&
-                            target.classList.contains('pswp__img')
-            if (isImage) {
-                // 11.5: a click on the photo closes the info
-                // panel first, then the bars toggle as before
-                if (infoPanelOpen()) {
-                    closeInfoPanel()
-                    return
-                }
-                // 11.15: the list of the auto slideshow closes together
-                // with the bars of the photo
-                if (pswp.autoplayMenuOpen)
-                    autoplayMenuShow(pswp, false)
-                if (pswp.element)
-                    pswp.element.classList.toggle('pswp--ui-visible')
-                return
-            }
-            pswp.close()
+            if (isViewerImage(originalEvent))
+                toggleViewerBars(pswp)
+            else
+                pswp.close()
+        },
+        // 11.22: a click of the mouse on the photo does the same as a
+        // tap of the finger: it shows and hides the panel of the viewer
+        // (the full screen is left by the cross and the panel comes
+        // back by the same click). PhotoSwipe would close a small photo
+        // by such a click
+        imageClickAction: function (point, originalEvent) {
+            toggleViewerBars(this)
         },
         getViewportSizeFn: () => {
             const rect = visualRect()
@@ -339,7 +363,8 @@ export async function lightboxOpen(gallery, onRegister=null) {
         }
     })
 
-    // 24.9: the viewer is a layer of the browser history: Back closes
+
+// 24.9: the viewer is a layer of the browser history: Back closes
     // the viewer and stays on the page (a closed viewer takes its
     // history state away in its turn)
     lightbox.on('afterInit', () => {
@@ -905,7 +930,8 @@ export function panSlideBy(pswp, dx, dy) {
 
 
 // 12.8/11.16: the full screen of the viewer (the photo with its caption
-// and buttons): F on the keyboard, Escape leaves it first
+// and buttons): F on the keyboard, the round button of the bottom right
+// corner (11.22), Escape leaves it first
 export function toggleViewerFullscreen(pswp, force) {
     const el = pswp ? pswp.element : null
     if (!el || !document.fullscreenEnabled)
@@ -919,8 +945,87 @@ export function toggleViewerFullscreen(pswp, force) {
                 req.call(el)
         } else if (document.exitFullscreen) {
             document.exitFullscreen()
+        } else if (document.webkitExitFullscreen) {
+            document.webkitExitFullscreen()
         }
     } catch (err) {}
+}
+
+
+// 11.22: whether the browser can make an element full screen at all
+// (iPhone Safari can not: the button is not shown there)
+export function fullscreenSupported() {
+    if (!document.fullscreenEnabled)
+        return false
+    const probe = document.createElement('div')
+    return !!(probe.requestFullscreen || probe.webkitRequestFullscreen)
+}
+
+
+// 11.22: the state of the full screen is mirrored on the button of the
+// viewer: the corners look inwards while the viewer is full screen
+export function syncFullscreenButton(pswp) {
+    const el = pswp ? pswp.fullscreenButton : null
+    if (!el)
+        return
+    const on = !!document.fullscreenElement
+    el.classList.toggle('viewer_fs_on', on)
+    const title = on ? 'Выйти из полноэкранного режима' : 'Во весь экран'
+    el.title = title
+    el.setAttribute('aria-label', title)
+}
+
+
+// 11.22: the round "full screen" button of the photo viewer (the owner's
+// requirement): the phone has no F key, so the full screen of the photo
+// is a button in the bottom right corner - where the video player keeps
+// its own. In the full screen a tap on the photo shows and hides the
+// panel above (the close cross and the rest), a second tap hides it
+// again; closing the viewer leaves the full screen too
+export function registerFullscreenButton(lightbox, pswp, provider) {
+    if (!fullscreenSupported())
+        return
+    pswp.ui.registerElement({
+        name: 'fullscreen-button',
+        order: 17,
+        isButton: true,
+        tagName: 'a',
+        // the button lives in the root of the viewer (not in the top
+        // bar), in the corner of the screen
+        appendTo: 'root',
+        html: provider.tplRender('photo_viewer.html', 'fullscreen_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.classList.add('viewer_fs_btn')
+            el.setAttribute('role', 'button')
+            pswp.fullscreenButton = el
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                toggleViewerFullscreen(pswp)
+            })
+            // the browser leaves the full screen by itself (the Back
+            // gesture, Escape outside the viewer): the button follows
+            const onFullscreen = () => syncFullscreenButton(pswp)
+            document.addEventListener('fullscreenchange', onFullscreen)
+            document.addEventListener('webkitfullscreenchange',
+                                      onFullscreen)
+            pswp.on('close', () => {
+                // 11.22: the photo is closed - the full screen goes away
+                // with it (the close cross in the corner does both)
+                if (document.fullscreenElement)
+                    toggleViewerFullscreen(pswp, false)
+            })
+            pswp.on('destroy', () => {
+                document.removeEventListener('fullscreenchange',
+                                             onFullscreen)
+                document.removeEventListener('webkitfullscreenchange',
+                                             onFullscreen)
+            })
+            syncFullscreenButton(pswp)
+        }
+    })
 }
 
 
@@ -1379,6 +1484,7 @@ export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerOriginalButton(lightbox, pswp, provider)
     registerAutoplayButton(lightbox, pswp, provider)
     registerCopyButton(lightbox, pswp, provider, options)
+    registerFullscreenButton(lightbox, pswp, provider)
     registerEditButton(lightbox, pswp, provider, options)
     registerDeleteButton(lightbox, pswp, provider, options)
     registerLinkButton(lightbox, pswp, provider, options)

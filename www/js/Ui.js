@@ -15,12 +15,16 @@ import { startTaskWatch, taskStateNow, taskWindowState }
 import { busyEnd, busyStart } from './Busy.js'
 
 // 17.9: the text shown on the page while a long task closes the site
+// (17.21: the administrator who runs the task sees its name and the
+// window, everybody else only learns that the site is unavailable for a
+// short while)
 function maintenanceText() {
     const state = taskWindowState()
     if (state.mine)
         return 'Идёт «' + (state.title || 'операция') +
                '» — сайт закрыт до конца операции'
-    return 'Идут технические работы — сайт временно недоступен'
+    return 'Сайт временно недоступен. Подождите, пожалуйста, сайт ' +
+           'будет доступен чуть позже.'
 }
 
 
@@ -662,8 +666,16 @@ export class Ui {
 }
 
 
-window.addEventListener('load', ()=>{
-    const ui = new Ui()
-    window.ui = ui
-    ui.init()
-})
+// 17.21: the main page (index.html) has #mainContent and starts the
+// whole SPA here; the public share page (share.html, /s/<token>) only
+// imports the modules it needs (Ui.js gets into its graph through
+// Archives_UI.js) and runs its own Share object - it must not start the
+// task watch nor show the maintenance screen while the storage is
+// actualized or synchronized
+if ($$('mainContent')) {
+    window.addEventListener('load', ()=>{
+        const ui = new Ui()
+        window.ui = ui
+        ui.init()
+    })
+}

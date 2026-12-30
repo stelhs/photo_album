@@ -8,28 +8,9 @@ import { assignTileCaption, cameraLabel } from './Caption.js'
 import { ThumbQueue } from './ThumbQueue.js'
 import { busyEnd, busyStart } from './Busy.js'
 
-// 21.4: the share page keeps the same long-poll of the task state
-const WAIT_SECONDS = 25
-const RETRY_MS = [2000, 4000, 8000, 15000]
 // 21.3: the rows of a long shared folder come in portions of PAGE rows
 const PAGE = 100
 
-
-// A hidden tab waits here: no request while the page is in the
-// background
-function waitVisible() {
-    if (!document.hidden)
-        return Promise.resolve()
-    return new Promise(resolve => {
-        const onVisible = () => {
-            if (document.hidden)
-                return
-            document.removeEventListener('visibilitychange', onVisible)
-            resolve()
-        }
-        document.addEventListener('visibilitychange', onVisible)
-    })
-}
 
 
 // Public folder page (share link /s/TOKEN/relpath, see shareUrl).
@@ -99,17 +80,9 @@ class SharePage {
         this.lightbox = null
         this.videoBinder = null
         this.archiveBox = null
-        this.maintenanceTimer = null
-        this.wasBusy = false
-        this.maintenanceOn = false
-        this.retryIndex = 0
-        // 21.3: how many rows of the folder are in the DOM now
-        this.photoOffset = 0
-        this.videoOffset = 0
-        this.photosTotal = 0
-        this.videosTotal = 0
-        this.loadingMore = false
-        this.moreObserver = null
+        // 17.21: the public page does NOT watch the maintenance state:
+        // the share links are served while the storage is actualized or
+        // synchronized, so there is nothing to wait out
         window.addEventListener('popstate', () => {
             const cur = parseLocation()
             this.token = cur.token
@@ -120,78 +93,6 @@ class SharePage {
 
     async init() {
         await this.load()
-        this.startMaintenanceWatch()
-    }
-
-    // 17.9/17.10: while a long task runs (a client synchronization
-    // too) the site is closed: the share page shows the same
-    // "maintenance" screen as the main site and opens by itself when
-    // the work is over. 21.4: the state is a long-poll (GET
-    // /api/task?wait=25) - one quiet request, no poll every 2 s; a
-    // hidden tab keeps no request at all.
-    startMaintenanceWatch() {
-        if (this.maintenanceOn)
-            return
-        this.maintenanceOn = true
-        this.maintenanceLoop()
-    }
-
-    async maintenanceLoop() {
-        while (this.maintenanceOn) {
-            if (document.hidden) {
-                await waitVisible()
-                continue
-            }
-            let data = null
-            try {
-                const resp = await fetch('/api/task?wait=' + WAIT_SECONDS)
-                data = await resp.json()
-            } catch (err) {
-                data = null
-            }
-            if (!data || data['status'] != 'ok') {
-                await sleep(RETRY_MS[Math.min(this.retryIndex || 0,
-                                              RETRY_MS.length - 1)])
-                this.retryIndex = (this.retryIndex || 0) + 1
-                continue
-            }
-            this.retryIndex = 0
-            this.applyMaintenance(data)
-        }
-    }
-
-    applyMaintenance(data) {
-        const busy = !!data['maintenance'] && !data['mine']
-        if (busy) {
-            this.showMaintenance(data['task'] || {})
-            return
-        }
-        if (this.wasBusy) {
-            this.wasBusy = false
-            const el = document.getElementById('maintenance_screen')
-            if (el && el.parentNode)
-                el.parentNode.removeChild(el)
-            this.load()
-        }
-    }
-
-    showMaintenance(task) {
-        this.wasBusy = true
-        if (!this.templates || document.getElementById('maintenance_screen'))
-            return
-        const tpl = this.tplOpen('w_maintenance.html')
-        tpl.assign(null)
-        const title = (task && task['title']) ? task['title'] : ''
-        tpl.assign('screen', {
-            'title': escapeHtml(title || 'Технические работы'),
-            'message': 'Идут технические работы — сайт временно ' +
-                       'недоступен. Дождитесь, пожалуйста, их завершения.',
-            'hint': 'Страница откроется сама, когда работы закончатся.'})
-        const holder = document.createElement('div')
-        holder.innerHTML = tpl.result()
-        const el = holder.firstElementChild
-        if (el)
-            document.body.appendChild(el)
     }
 
     // Page templates come from the server (GET /api/setup, no auth)
@@ -317,10 +218,11 @@ class SharePage {
             const data = await resp.json()
             if (data['status'] != 'ok') {
                 if (data['errCode'] == 'maintenance') {
-                    // 17.9: the site is closed while a long task runs
-                    this.errorShow('Идут технические работы — сайт ' +
-                                   'временно недоступен. Дождитесь, ' +
-                                   'пожалуйста, их завершения.')
+                    // 17.21: the share routes are open while the storage
+                    // is actualized, this answer is only a fallback
+                    this.errorShow('Сайт временно недоступен. ' +
+                                   'Подождите, пожалуйста, сайт будет ' +
+                                   'доступен чуть позже.')
                     return
                 }
                 this.errorShow(data['reason'] || 'Папка не найдена')

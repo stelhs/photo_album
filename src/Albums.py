@@ -83,6 +83,11 @@ class Albums():
         s.conf = pa.conf
         s.log = pa.log
         s.lock = threading.RLock()
+        # 17.21: the actualization is one at a time (a second one waits
+        # for the first), but it does NOT hold s.lock for the whole run:
+        # readers (the public pages of the share links, the task window)
+        # must not wait minutes for the scan to end
+        s.actualizeLock = threading.RLock()
         s.albums = {}  # slug path -> Album
         s.warnings = []
         s.blobs = Albums.Blobs(s)
@@ -1088,7 +1093,10 @@ class Albums():
         # per entry of albums/ and per blob plus six final phases.
         warnings = []
         s.metaStats = {'total': 0, 'read': 0, 'errors': 0, 'warnings': 0}
-        with s.lock:
+        # 17.21: the long scan does not hold the collection lock: the
+        # share pages stay open while the storage is actualized, the
+        # other requests are refused by the maintenance guard anyway
+        with s.actualizeLock:
             s.ensureDirs()
             s._keepHashes = {'photo': set(), 'video': set()}
             if progress:
@@ -1131,7 +1139,11 @@ class Albums():
                            folders)
             finally:
                 s._scanState = None
-            s.albums = folders
+            # 17.21: the new map of the albums replaces the old one in
+            # one short step under the collection lock: a reader sees
+            # either the old storage or the new one, never a half one
+            with s.lock:
+                s.albums = folders
             s.linkTree()
             if progress:
                 progress.step()

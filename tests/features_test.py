@@ -741,6 +741,44 @@ st, out = admin.json('POST', '/api/folder/update',
                      {'path': renamedPath, 'name': '   '})
 ck.check('folder update rejects an empty name',
          out.get('status') == 'error', (st, out))
+# 13.4.7: the upload of the client goes into a temporary folder of the
+# root, and "Далее" renames it and moves it in ONE request
+st, out = admin.json('POST', '/api/folder',
+                     {'parentPath': '', 'name': '_временно_01.01.2026_10-00'})
+tempPath = out.get('path')
+ck.check('the temporary folder of the upload is made in the root',
+         st == 200 and tempPath and '/' not in tempPath and
+         out.get('folder', {}).get('name') == '_временно_01.01.2026_10-00',
+         (st, out))
+st, out = admin.json('POST', urlUpload(tempPath, 'temp.png'), PNG,
+                     headers={'Content-Type': 'image/png'})
+ck.check('a file goes into the temporary folder',
+         st == 200 and out.get('status') == 'ok', (st, out))
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': tempPath, 'name': 'Отпуск 2026',
+                      'parentPath': otherPath})
+donePath = out.get('path')
+ck.check('"Далее" renames and moves the temporary folder at once '
+         '(13.4.7)',
+         st == 200 and donePath == otherPath + '/otpusk-2026' and
+         out.get('moved') is True and
+         out.get('folder', {}).get('name') == 'Отпуск 2026', (st, out))
+st, out = admin.json('GET', '/api/folder?path=%s' % donePath)
+ck.check('the uploaded file is inside the renamed folder',
+         st == 200 and
+         any(p.get('name') == 'temp.png'
+             for p in out.get('folder', {}).get('photos', [])), (st, out))
+st, out = admin.json('POST', '/api/folder',
+                     {'parentPath': '', 'name': '_временно_02.01.2026_10-00'})
+tempPath2 = out.get('path')
+st, out = admin.json('POST', '/api/folder/update',
+                     {'path': tempPath2, 'parentPath': otherPath,
+                      'dateTitle': True})
+ck.check('"Далее" with an empty name gives the folder the date title '
+         '(13.4.7)',
+         st == 200 and out.get('path', '').startswith(otherPath + '/') and
+         re.match(r'^\d\d\.\d\d\.\d{4} \d\d:\d\d',
+                  out.get('folder', {}).get('name', '')), (st, out))
 st, out = admin.json('POST', '/api/folder/update',
                      {'path': movedPath, 'parentPath': movedPath})
 ck.check('folder cannot be moved into itself',
@@ -1619,7 +1657,16 @@ st, out = admin.json('POST', '/api/task/stop')
 ck.check('a client sync lock cannot be stopped from the site',
          st != 200 or out.get('status') != 'ok', (st, out))
 st, out = anon.json('GET', '/api/share/%s' % lockToken)
-ck.check('share content is closed while the site is busy',
+ck.check('share content stays open while a long task closes the site '
+         '(17.21)',
+         st == 200 and out.get('status') == 'ok' and
+         out.get('folder', {}).get('name'), (st, out))
+st, hdrs, data = anon.req('GET', '/s/%s' % lockToken)
+ck.check('the public share page itself stays open while the site is busy '
+         '(17.21)',
+         st == 200, st)
+st, out = anon.json('GET', '/api/folders')
+ck.check('the private routes are still closed for the public (17.21)',
          st == 503 and out.get('errCode') == 'maintenance', (st, out))
 # 17.10: the lock lives by its heartbeat (ttl from the moment the file
 # came): an old file means the client is gone and the site opens
@@ -1639,6 +1686,58 @@ ck.check('the task window is clear after the lock is gone',
          st == 200 and out.get('maintenance') is False, (st, out))
 os.remove(lockPath)
 admin.json('POST', '/api/share/close', {'path': pubPath})
+
+# ===== 17.21: the actualization closes the site, but not the share links =====
+
+ck.section('shares stay open while the storage is actualized (17.21)')
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': pubPath, 'subfolders': True})
+actToken = out.get('shareToken')
+realActualize = pa.albums.actualize
+actState = {'sleep': True}
+
+
+def slowActualize(progress=None, meta=True):
+    if actState['sleep']:
+        for i in range(60):
+            time.sleep(0.1)
+            if progress:
+                progress.setMessage('Сканирование: %d' % i)
+    return realActualize(progress=progress, meta=meta)
+
+
+pa.albums.actualize = slowActualize
+try:
+    started = pa.status.startActualize()
+    ck.check('the actualization task is running',
+             bool(started) and
+             (pa.status.maintenanceTask() or {}).get('name') == 'actualize',
+             started)
+    st, out = admin.json('GET', '/api/folders')
+    ck.check('the private routes are closed during the actualization',
+             st == 503 and out.get('errCode') == 'maintenance', (st, out))
+    st, out = anon.json('GET', '/api/share/%s' % actToken)
+    ck.check('a share link answers during the actualization (17.21)',
+             st == 200 and out.get('status') == 'ok' and
+             out.get('folder', {}).get('name'), (st, out))
+    st, hdrs, data = anon.req('GET', '/s/%s' % actToken)
+    ck.check('the public share page opens during the actualization',
+             st == 200, st)
+    # the scan no longer holds the collection lock: a reader does not
+    # wait for the end of the actualization
+    began = time.time()
+    folder = pa.albums.albumByPath(pubPath)
+    ck.check('the albums are readable while the actualization runs (17.21)',
+             folder is not None and (time.time() - began) < 0.5,
+             round(time.time() - began, 3))
+finally:
+    actState['sleep'] = False
+    pa.albums.actualize = realActualize
+    for i in range(100):
+        if pa.status.maintenanceTask() is None:
+            break
+        time.sleep(0.2)
+    admin.json('POST', '/api/share/close', {'path': pubPath})
 
 # ===== 21: speed of the phone page: thumbnails, portions, setup =====
 
@@ -2264,9 +2363,12 @@ for _ in range(100):
     time.sleep(0.2)
     st, out = admin.json('GET', '/api/status')
     vblock = out.get('videoConvert') or {}
-    if vblock.get('running'):
+    if vblock.get('running') and isinstance(vblock.get('current'), dict):
         running = vblock
         break
+    if vblock.get('running') and running is None:
+        # the loop is on, the file has not started yet: keep waiting
+        running = vblock
 ck.check('12.10: the running task shows the current file and the bars '
          '(2.7)',
          bool(running) and running.get('state') == 'running' and

@@ -35,9 +35,11 @@ export class Uploader {
     // 13.4.1: the pause before the next try grows (ms): 2, 4, 6, 8
     static RETRY_DELAY = 2000
 
-    // 7.4: the pause of the typing in the field of the album name before
-    // the folder is renamed (ms)
-    static NAME_DELAY = 600
+    // 13.4.7: the title of the temporary folder of the upload: it is made
+    // in the root of the storage, and only "Далее" moves it to the
+    // chosen place with the typed name (the name is NOT applied letter
+    // by letter while it is being typed)
+    static TEMP_PREFIX = '_временно_'
 
     constructor(ui) {
         this.ui = ui
@@ -53,12 +55,11 @@ export class Uploader {
         this.quotaText = ''
         this.targetPath = null
         this.uploadedCount = 0
-        // 7.4: the folder of the upload: the name typed by the user and
-        // the parent path (the path where the new folder is put)
+        // 7.4, 13.4.7: the folder of the upload: the name typed by the
+        // user and the parent path (where the folder is moved by "Далее")
         this.albumName = ''
         this.folderPath = ''
         this.folderPathText = '/'
-        this.fieldsChain = Promise.resolve()
         this.picker = null
         // 13.4.4: the upload stands still while the folder picker above
         // the window is loading (the picker gets the channel first)
@@ -195,17 +196,12 @@ export class Uploader {
         this.panelText('upload_album_path_text', text)
     }
 
-    // The name typed while the files are going: it becomes the name of
-    // the folder (the folder of the first file is renamed when the
-    // typing pauses for a moment)
+    // 7.4: the folder of the upload: the name typed by the user and
+    // the parent path (the path where the new folder is put). 13.4.7:
+    // they are applied to the folder in ONE request by "Далее", not
+    // letter by letter while the name is being typed
     onAlbumNameInput(value) {
         this.albumName = String(value || '')
-        if (this.nameTimer)
-            clearTimeout(this.nameTimer)
-        this.nameTimer = setTimeout(() => {
-            this.nameTimer = null
-            this.queueFieldChange(() => this.applyAlbumName())
-        }, Uploader.NAME_DELAY)
     }
 
     // The path field opens the folder picker above this window
@@ -237,7 +233,6 @@ export class Uploader {
         this.folderPathText = folderPathLabel(target['displayPath'],
                                               this.folderPath)
         this.panelText('upload_album_path_text', this.folderPathText)
-        this.queueFieldChange(() => this.applyFolderPath())
     }
 
     // 13.4.4: the upload is put on hold while the folder picker loads
@@ -261,66 +256,49 @@ export class Uploader {
             this.runQueue()
     }
 
-    // The changes of the two fields go one after another and never
-    // while a file is on its way (uploadAttempt waits for this chain)
-    queueFieldChange(fn) {
-        this.fieldsChain = this.fieldsChain.then(fn).catch((err) => {
-            if (err && err.errCode == 'authErr')
-                return
-            this.panelError(err && err.message ? err.message : String(err))
-        })
+    // 13.4.7: the title of the temporary folder of the upload: "временно"
+    // and the date and the time (the owner's requirement: the folder that
+    // appears in the album tree while the files go is clearly temporary)
+    tempTitle() {
+        const d = new Date()
+        const pad = (n) => (n < 10 ? '0' + n : String(n))
+        return Uploader.TEMP_PREFIX + sprintf('%s.%s.%s_%s-%s',
+            pad(d.getDate()), pad(d.getMonth() + 1), d.getFullYear(),
+            pad(d.getHours()), pad(d.getMinutes()))
     }
 
-    // 13.4.3: the folder of the upload gets the name and the place that
-    // the two fields say right now; waits for both requests and returns
-    // the final path of the folder
-    async applyFields() {
-        if (this.nameTimer) {
-            clearTimeout(this.nameTimer)
-            this.nameTimer = null
-        }
-        this.queueFieldChange(() => this.applyAlbumName())
-        this.queueFieldChange(() => this.applyFolderPath())
-        try {
-            await this.fieldsChain
-        } catch (err) {}
+    // 13.4.7: all the files of the upload go into ONE temporary folder in
+    // the ROOT of the storage: no real folder is made where the user
+    // stands, and the typed name does not rename anything while typing.
+    // The folder is made once, before the first file (13.4.6)
+    async ensureFolder() {
+        if (this.targetPath)
+            return this.targetPath
+        const resp = await this.ui.requestPost('/api/folder', {
+            'parentPath': '', 'name': this.tempTitle()})
+        this.targetPath = resp['path']
         return this.targetPath
     }
 
-    // 13.4.3: a file has just made the folder: the name and the path
-    // typed earlier could not be applied (the folder did not exist yet)
-    // - they are applied now, so the folder is right before "Далее"
-    applyFieldsLater() {
-        if (String(this.albumName || '').trim())
-            this.queueFieldChange(() => this.applyAlbumName())
-        this.queueFieldChange(() => this.applyFolderPath())
-    }
-
-    // The folder of the first uploaded file is renamed to the typed name
-    async applyAlbumName() {
-        const path = this.targetPath
-        const name = String(this.albumName || '').trim()
-        if (!path || !name)
-            return
-        this.panelError('')
-        const resp = await this.ui.requestPost('/api/folder/update', {
-            'path': path, 'name': name})
-        if (resp && resp['path'])
-            this.targetPath = resp['path']
-    }
-
-    // The folder of the first uploaded file is moved into the path
-    async applyFolderPath() {
+    // 13.4.7: "Далее": the temporary folder gets the name and the place
+    // from the two fields at once (one request: a rename and a move of
+    // the same folder). An empty name gives the folder the date and the
+    // time (the server makes the title, like on creation)
+    async finishFolder() {
         const path = this.targetPath
         if (!path)
-            return
-        if ((path.split('/').slice(0, -1).join('/')) == this.folderPath)
-            return
+            return null
+        const albumName = String(this.albumName || '').trim()
+        const data = {'path': path, 'parentPath': this.folderPath}
+        if (albumName)
+            data['name'] = albumName
+        else
+            data['dateTitle'] = true
         this.panelError('')
-        const resp = await this.ui.requestPost('/api/folder/update', {
-            'path': path, 'parentPath': this.folderPath})
-        if (resp && resp['path'])
-            this.targetPath = resp['path']
+        const resp = await this.ui.requestPost('/api/folder/update', data)
+        const newPath = (resp && resp['path']) ? resp['path'] : path
+        this.targetPath = newPath
+        return newPath
     }
 
     panelText(id, text) {
@@ -546,27 +524,37 @@ export class Uploader {
         this.runQueue()
     }
 
-    // 13.4.3: "Далее" of the finished upload (13.4.3): the name and the
-    // path of the fields are applied to the folder first (the user may
-    // have typed them after the last file), then the window is closed
-    // and the folder opens in edit mode. Everything is saved at this
-    // very moment: "Сохранить" there only adds tags and a description.
+    // 13.4.7: "Далее" of the finished upload: the temporary folder is
+    // moved to the place of the fields and gets the typed name (or the
+    // date and the time), then the window is closed and the folder opens
+    // in edit mode. Everything is saved at this very moment: "Сохранить"
+    // there only adds tags and a description
     async onNext() {
         if (this.uploading)
             return
-        const path = await this.applyFields()
-        this.panelHide()
-        if (this.uploadedCount > 0) {
-            if (path !== null && path !== undefined)
-                await this.openUploaded(path)
+        if (this.uploadedCount <= 0) {
+            this.panelHide()
+            await this.dropEmptyFolder()
             return
         }
-        // 13.4.6: nothing was uploaded - the folder made for the upload
-        // is not left empty
-        await this.dropEmptyFolder()
+        let path = this.targetPath
+        try {
+            path = await this.finishFolder()
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            // the folder stays where it is (the temporary one): the
+            // window is not closed, the user can try again
+            this.panelError(err && err.message ? err.message : String(err))
+            return
+        }
+        this.panelHide()
+        if (path !== null && path !== undefined)
+            await this.openUploaded(path)
     }
 
-    // 13.4.6: the folder of an upload that brought nothing is removed
+    // 13.4.6: nothing was uploaded - the folder made for the upload
+    // is not left empty
     async dropEmptyFolder() {
         const path = this.targetPath
         if (!path || this.uploadedCount > 0)
@@ -583,14 +571,7 @@ export class Uploader {
     async closePanel() {
         if (this.uploading)
             return
-        const path = await this.applyFields()
-        this.panelHide()
-        if (this.uploadedCount > 0) {
-            if (path !== null && path !== undefined)
-                await this.openUploaded(path)
-            return
-        }
-        await this.dropEmptyFolder()
+        await this.onNext()
     }
 
     // 6.5.4: after the upload - the folder in edit mode
@@ -622,29 +603,6 @@ export class Uploader {
                 throw err
             return {'ok': false, 'message': err.message || String(err)}
         }
-    }
-
-    // 13.4.6: the folder of the upload is made ONCE, before the first
-    // file goes: its name is the typed album name or, when it is empty,
-    // the date and the time; the folder is put into the chosen path.
-    // Every file (a file that goes again after the picker stopped it or
-    // after a broken connection, and a link of a file the storage already
-    // has) goes into that very folder - a second folder never appears
-    async ensureFolder() {
-        if (this.targetPath)
-            return this.targetPath
-        const albumName = String(this.albumName || '').trim()
-        const params = {'parentPath': this.folderPath}
-        if (albumName)
-            params['name'] = albumName
-        else
-            params['dateTitle'] = true
-        const resp = await this.ui.requestPost('/api/folder', params)
-        this.targetPath = resp['path']
-        // the name or the path may have changed while the folder was
-        // being made
-        this.applyFieldsLater()
-        return this.targetPath
     }
 
     // The parameters of one file: it goes into the folder of the upload
@@ -732,9 +690,6 @@ export class Uploader {
     async linkRow(index, hash) {
         const row = this.rows[index]
         const file = row.file
-        try {
-            await this.fieldsChain
-        } catch (err) {}
         this.rowSet(index, 'upload', 'уже в хранилище — делаю ссылку…')
         try {
             await this.ensureFolder()
@@ -763,11 +718,6 @@ export class Uploader {
     async uploadAttempt(index) {
         const row = this.rows[index]
         const file = row.file
-        // 7.4: the name or the path of the folder may be changing right
-        // now: the file waits for that to finish
-        try {
-            await this.fieldsChain
-        } catch (err) {}
         this.rowSet(index, 'upload', '0%')
         const control = {'index': index}
         this.current = control
@@ -883,7 +833,6 @@ export class Uploader {
         this.targetPath = null
         this.uploadedCount = 0
         this.quotaText = ''
-        this.fieldsChain = Promise.resolve()
         this.pauseCount = 0
         this.startedAt = Date.now()
         this.rows = []

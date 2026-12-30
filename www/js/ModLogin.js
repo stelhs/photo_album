@@ -9,6 +9,28 @@ import { Ui } from './Ui.js'
 export class ModLogin extends ModuleBase {
     constructor(ui) {
         super(ui, 'login');
+        // 24.13: Enter in the login or the password field is the same
+        // as pressing the "Войти" button
+        this.logging = false
+        document.addEventListener('keydown', (e) => this.onKeyDown(e))
+    }
+
+    // 24.13: Enter works as the OK button of the login form (the owner's
+    // requirement): Enter in either field sends the login and the
+    // password; the page itself has no <form>, so the browser does not
+    // do it by itself
+    onKeyDown(e) {
+        if (!e || e.key != 'Enter')
+            return
+        const login = $$('login_input')
+        const password = $$('password_input')
+        if (!login || !password)
+            return
+        const active = document.activeElement
+        if (active && active != login && active != password)
+            return
+        e.preventDefault()
+        this.onLoginBtn()
     }
 
     async html(args) {
@@ -18,6 +40,18 @@ export class ModLogin extends ModuleBase {
     }
 
     async onLoginBtn() {
+        // 24.13: a double Enter does not send two logins at once
+        if (this.logging)
+            return
+        this.logging = true
+        try {
+            return await this.submitLogin()
+        } finally {
+            this.logging = false
+        }
+    }
+
+    async submitLogin() {
         let login = $$('login_input').value
         let password = $$('password_input').value
         try {
