@@ -46,11 +46,40 @@ h3 { font-size: 16px; }
 
 .topbar .topbar_title {
     flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
     font-size: 18px;
     font-weight: 700;
+}
+
+.topbar .topbar_title_text {
+    flex: 0 0 auto;
+    max-width: 60%;
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* 11.20: the status line of the top bar next to the title: the short
+   news of what has just happened (copied / moved N objects); it goes
+   away by itself. The title keeps its width, the line takes the free
+   place after it and is cut only on a narrow screen */
+.topbar .topbar_status {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 400;
+    color: #b8f0c8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.topbar .topbar_status:empty {
+    display: none;
 }
 
 .topbar .topbar_user {

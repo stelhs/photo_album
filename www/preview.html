@@ -7,8 +7,11 @@
          /photos/... - it gets the file itself; the page is what the
          crawler of a messenger sees, and what a browser tab shows.
          Marks: title. Blocks: meta (a meta tag of the preview), photo
-         (the picture), video (the player), caption (the name), text
-         (the description line), link (the way to the site). -->
+         (the picture), video (the player), caption (the name),
+         description (the description of the photo or of the video, when
+         it is set), info (one property of the file: album, shooting
+         date, camera, resolution, duration, codec, size, tags - 11.18),
+         text (the line of the share page), link (the way to the site). -->
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -50,6 +53,34 @@
                 font-size: 14px;
                 opacity: 0.85;
             }
+            /* 11.18: the description of the photo or of the video */
+            .preview_description {
+                margin-top: 8px;
+                font-size: 14px;
+                line-height: 1.35;
+                opacity: 0.92;
+                max-width: 640px;
+                margin-left: auto;
+                margin-right: auto;
+                white-space: pre-wrap;
+                word-break: break-word;
+            }
+            /* 11.18: the properties of the file, one row each */
+            .preview_row {
+                display: flex;
+                justify-content: center;
+                gap: 6px;
+                margin-top: 4px;
+                font-size: 14px;
+                line-height: 1.3;
+            }
+            .preview_label {
+                opacity: 0.7;
+                white-space: nowrap;
+            }
+            .preview_value {
+                word-break: break-word;
+            }
             .preview_link {
                 display: inline-block;
                 margin-top: 14px;
@@ -69,6 +100,15 @@
             <!-- START BLOCK: caption -->
             <div class="preview_title">{text}</div>
             <!-- END BLOCK: caption -->
+            <!-- 11.18: the description of the photo or of the video -->
+            <!-- START BLOCK: description -->
+            <div class="preview_description">{text}</div>
+            <!-- END BLOCK: description -->
+            <!-- 11.18: the properties of the file: album, date, camera,
+                 resolution, duration, codec, size, tags -->
+            <!-- START BLOCK: info -->
+            <div class="preview_row"><span class="preview_label">{label}:</span><span class="preview_value">{value}</span></div>
+            <!-- END BLOCK: info -->
             <!-- START BLOCK: text -->
             <div class="preview_text">{text}</div>
             <!-- END BLOCK: text -->

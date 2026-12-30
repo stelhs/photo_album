@@ -472,7 +472,33 @@ function elapsedSeconds(task) {
 }
 
 
-function overallText(task, percent) {
+// 12.13: the speed of the transfer (bytes per second) as the task moves
+// the data: how many bytes the phases added since the previous poll,
+// smoothed; "" while nothing moves (a task that is not running, the
+// first poll, a phase without bytes)
+function speedText(el, task) {
+    const nowMs = Date.now()
+    let bytes = 0
+    for (let phase of (task['phases'] || []))
+        bytes += Number(phase['bytes'] || 0)
+    const prev = el._speed || null
+    if (!prev || task['state'] != 'running') {
+        el._speed = {'bytes': bytes, 'time': nowMs, 'value': 0}
+        return ''
+    }
+    const dt = (nowMs - prev.time) / 1000
+    if (dt < 0.5)
+        return (prev.value > 0) ? formatSize(prev.value) + '/с' : ''
+    const value = Math.max(bytes - prev.bytes, 0) / dt
+    let smooth = value
+    if (prev.value > 0 && value > 0)
+        smooth = (prev.value + value) / 2
+    el._speed = {'bytes': bytes, 'time': nowMs, 'value': smooth}
+    return (smooth > 0) ? formatSize(smooth) + '/с' : ''
+}
+
+
+function overallText(el, task, percent) {
     const elapsed = elapsedSeconds(task)
     const parts = [percent + '%']
     const phases = task['phases'] || []
@@ -486,6 +512,10 @@ function overallText(task, percent) {
         parts.push(sprintf('%s из %s', formatSize(Math.min(bytes,
                                                             bytesTotal)),
                            formatSize(bytesTotal)))
+    // 12.13: the speed of the transfer is at the top of the window
+    const speed = speedText(el, task)
+    if (speed)
+        parts.push(speed)
     if (elapsed > 0) {
         parts.push('прошло ' + clockText(elapsed))
         // 17.12: the time left is an estimate by the per cent so far
@@ -532,7 +562,7 @@ function updateWindow(task, canStop, finished=false) {
     if (bar)
         bar.style.width = Math.max(0, Math.min(100, percent)) + '%'
     setText(el, '#task_window_counts',
-            overallText(task, percent))
+            overallText(el, task, percent))
     updatePhases(el, task['phases'] || [])
     // 17.12: the line of the message is shown only when it adds
     // something to the text of the phase that runs now

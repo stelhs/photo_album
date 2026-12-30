@@ -49,10 +49,17 @@ export class Ui {
     // (ms): a fast answer never flashes it
     static BUSY_DELAY = 250
 
+    // 11.20: how long the status line of the top bar stays (ms): what
+    // has just been copied or moved, then it goes away by itself
+    static TOP_STATUS_MS = 20000
+
     constructor() {
         this.templates = {}
         this.divMainContent = $$('mainContent')
         this.userInfo = null
+        this.topStatusText = ''
+        this.topStatusUntil = 0
+        this.topStatusTimer = null
         // 17.9: bumped on a login and on a logout: the answers of the
         // requests made before it belong to the previous user
         this.authSeq = 0
@@ -200,7 +207,41 @@ export class Ui {
         if (seq != this.renderSeq)
             return false
         this.contentSet(html)
+        // 11.20: the top bar is drawn again with the page: the status
+        // line of what has happened lately comes back into it
+        this.topStatusApply()
         return true
+    }
+
+    // 11.20: the status line of the top bar (the owner's requirement):
+    // the news of what has just happened (copied / moved N objects)
+    // instead of a browser alert with the OK button; the line is next to
+    // the page title and goes away by itself after TOP_STATUS_MS
+    topStatus(text) {
+        const msg = String(text === null || text === undefined ?
+                           '' : text).trim()
+        if (!msg)
+            return
+        this.topStatusText = msg
+        this.topStatusUntil = Date.now() + Ui.TOP_STATUS_MS
+        clearTimeout(this.topStatusTimer)
+        this.topStatusTimer = setTimeout(() => {
+            this.topStatusText = ''
+            this.topStatusApply()
+        }, Ui.TOP_STATUS_MS)
+        this.topStatusApply()
+    }
+
+    // 11.20: puts the current status line into the top bar (nothing when
+    // there is no news or the time of the line is over)
+    topStatusApply() {
+        const el = $$('topbar_status')
+        if (!el)
+            return
+        const text = (this.topStatusText &&
+                      Date.now() < this.topStatusUntil) ?
+            this.topStatusText : ''
+        el.textContent = text
     }
 
     async renderPage(seq, retried=false) {

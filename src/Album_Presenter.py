@@ -50,7 +50,7 @@ class AlbumPresenter():
         access = s.albums.accessFor(access)
         album = s.album
         for kind in ('photo', 'video'):
-            for linkName in sorted(album.links.keys()):
+            for linkName in s.orderedLinks(album.links.keys()):
                 blobName = album.links.get(linkName) or ''
                 if s.blobs.kindOfBlob(blobName) != kind:
                     continue
@@ -160,6 +160,64 @@ class AlbumPresenter():
             row['canEdit'] = access.canEditPhotoMeta(hash)
         return row
 
+    def mediaDate(s, album, linkName):
+        """The shooting date of the media of a link (11.18).
+
+        The date comes from the metadata of the file itself: the EXIF
+        date of a photo (dateTaken) or the recording date of a video
+        (dateRecorded). Both are ISO strings ("2017-10-23T20:16:54"),
+        so the text order is the time order.
+
+        Args:
+            album (Album): the album that holds the link.
+            linkName (str): the name of the link in the album.
+        Returns:
+            str: the ISO date of the file, "" when the metadata has no
+                date.
+        """
+        blobName = album.links.get(linkName) or ''
+        hash = str(blobName).split('.')[0]
+        kind = s.blobs.kindOfBlob(blobName)
+        meta = s.blobs.meta(hash, kind=kind)
+        info = meta.get('video') if kind == 'video' else meta.get('exif')
+        if not isinstance(info, dict):
+            return ''
+        key = 'dateRecorded' if kind == 'video' else 'dateTaken'
+        return str(info.get(key) or '').strip()
+
+    def mediaSortKey(s, album, linkName):
+        """The display order of the media rows of an album (11.18).
+
+        The owner's requirement: the photos and the videos of an album
+        are shown by the shooting date of the file, the earliest first.
+        A file without a date goes after the dated ones, by name.
+
+        Args:
+            album (Album): the album that holds the link.
+            linkName (str): the name of the link in the album.
+        Returns:
+            tuple: (0 for a dated file, 1 for an undated one, the ISO
+                date, the link name in lower case).
+        """
+        date = s.mediaDate(album, linkName)
+        return (0 if date else 1, date, str(linkName).lower())
+
+    def orderedLinks(s, linkNames, album=None):
+        """The links of one kind of media in the display order (11.18).
+
+        Args:
+            linkNames (list): the link names of the album (photos or
+                videos).
+            album (Album or None): the album that holds the links; the
+                own one of the presenter when None.
+        Returns:
+            list: the same names sorted by mediaSortKey: the earliest
+                dates first, the files without a date at the end.
+        """
+        album = album or s.album
+        return sorted(list(linkNames),
+                      key=lambda name: s.mediaSortKey(album, name))
+
     def albumBrief(s, access=None):
         """The short JSON form of the album (a row of an album list).
 
@@ -242,6 +300,10 @@ class AlbumPresenter():
                     videoLinks.append(linkName)
                 else:
                     photoLinks.append(linkName)
+            # 11.18: the rows of the page go by the shooting date of the
+            # file, the earliest first (the owner's requirement)
+            photoLinks = s.orderedLinks(photoLinks)
+            videoLinks = s.orderedLinks(videoLinks)
             offset = max(int(offset or 0), 0)
             limit = int(limit or 0)
             data['photosTotal'] = len(photoLinks)

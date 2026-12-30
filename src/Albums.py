@@ -3146,6 +3146,11 @@ class Albums():
                 videoLinks.append(linkName)
             else:
                 photoLinks.append(linkName)
+        # 11.18: the public page shows the same order as the album page:
+        # by the shooting date of the file, the earliest first
+        presenter = current.presenter()
+        photoLinks = presenter.orderedLinks(photoLinks)
+        videoLinks = presenter.orderedLinks(videoLinks)
         offset = max(int(offset or 0), 0)
         limit = int(limit or 0)
         photos = []

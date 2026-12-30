@@ -279,13 +279,15 @@ export class PhotoCard {
             this.errorShow(err.message || err)
             return
         }
+        const folderLabel = target['displayPath'] || target['name'] ||
+            target['path']
         if (move) {
             const skipped = (resp['skipped'] || []).length
             if (skipped)
-                alert('Фотография уже есть в этой папке')
+                this.ui.topStatus('Фотография уже есть в этой папке')
             else
-                alert('Фотография перенесена в папку «' +
-                      (target['name'] || target['path']) + '»')
+                this.ui.topStatus('Фотография перенесена в папку «' +
+                                  folderLabel + '»')
             this.close()
             const [mod] = this.ui.urlParse()
             if (mod && mod.stopLightbox)
@@ -293,8 +295,8 @@ export class PhotoCard {
             await this.ui.render()
             return
         }
-        alert('Фотография добавлена в папку «' +
-              (target['name'] || target['path']) + '»')
+        this.ui.topStatus('Фотография добавлена в папку «' +
+                          folderLabel + '»')
         await this.loadInfo()
     }
 

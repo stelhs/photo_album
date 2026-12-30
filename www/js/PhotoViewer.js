@@ -860,6 +860,189 @@ export function registerAutoplayButton(lightbox, pswp, provider) {
 }
 
 
+// 11.16: the keyboard of the photo viewer (the owner's requirement):
+// "+"/"-" change the zoom, the arrow keys move the photo when it is
+// bigger than the screen (when it fits, the arrows switch the photos as
+// before), F makes the viewer full screen and Escape leaves the full
+// screen first (as the video viewer does, 12.8)
+const KEY_ZOOM_STEP = 1.25
+const KEY_PAN_STEP = 80
+const KEY_PAN_STEP_FAST = 240
+
+
+// 11.16: zooms the photo on the screen in (factor > 1) or out
+export function zoomSlideBy(pswp, factor) {
+    const slide = pswp ? pswp.currSlide : null
+    if (!slide || !slide.isZoomable || !slide.isZoomable())
+        return
+    const levels = slide.zoomLevels || {}
+    const min = levels.fit || levels.initial || 1
+    const max = levels.max || min
+    const current = slide.currZoomLevel || min
+    let next = current * factor
+    if (next > max)
+        next = max
+    if (next < min)
+        next = min
+    if (Math.abs(next - current) < 0.001)
+        return
+    slide.zoomTo(next, null, 200)
+}
+
+
+// 11.16: moves the zoomed photo by one step of the arrow keys; False
+// when the photo fits the screen (the arrows switch the photos)
+export function panSlideBy(pswp, dx, dy) {
+    const slide = pswp ? pswp.currSlide : null
+    if (!slide || !slide.zoomLevels ||
+            !(slide.currZoomLevel > slide.zoomLevels.fit))
+        return false
+    slide.pan.x += dx
+    slide.pan.y += dy
+    slide.panTo(slide.pan.x, slide.pan.y)
+    return true
+}
+
+
+// 12.8/11.16: the full screen of the viewer (the photo with its caption
+// and buttons): F on the keyboard, Escape leaves it first
+export function toggleViewerFullscreen(pswp, force) {
+    const el = pswp ? pswp.element : null
+    if (!el || !document.fullscreenEnabled)
+        return
+    const want = (force === undefined) ?
+        !document.fullscreenElement : !!force
+    try {
+        if (want) {
+            const req = el.requestFullscreen || el.webkitRequestFullscreen
+            if (req)
+                req.call(el)
+        } else if (document.exitFullscreen) {
+            document.exitFullscreen()
+        }
+    } catch (err) {}
+}
+
+
+// 11.16: the keys of the photo viewer: +/-, the arrows and F; the keys
+// are taken before the keyboard of PhotoSwipe, so a zoomed photo is
+// moved by the arrows instead of switching the photos
+export function registerKeyboardControls(lightbox, pswp, provider) {
+    pswp.on('keydown', (ev) => {
+        const e = ev.originalEvent || {}
+        const key = e.key || ''
+        if (!key)
+            return
+        if (key == 'Escape') {
+            // 12.8: Escape leaves the full screen first and keeps the
+            // viewer open; the next Escape closes it
+            if (document.fullscreenElement) {
+                ev.preventDefault()
+                toggleViewerFullscreen(pswp, false)
+            }
+            return
+        }
+        if (key == 'f' || key == 'F' ||
+                key == '\u0430' || key == '\u0410') {
+            // 12.8: F switches the viewer to the full screen and back
+            // (on the Russian layout the same key gives "\u0430")
+            ev.preventDefault()
+            toggleViewerFullscreen(pswp)
+            return
+        }
+        if (key == '+' || key == '=') {
+            ev.preventDefault()
+            zoomSlideBy(pswp, KEY_ZOOM_STEP)
+            return
+        }
+        if (key == '-' || key == '_') {
+            ev.preventDefault()
+            zoomSlideBy(pswp, 1 / KEY_ZOOM_STEP)
+            return
+        }
+        if (key != 'ArrowLeft' && key != 'ArrowRight' &&
+                key != 'ArrowUp' && key != 'ArrowDown')
+            return
+        const step = e.shiftKey ? KEY_PAN_STEP_FAST : KEY_PAN_STEP
+        let dx = 0
+        let dy = 0
+        if (key == 'ArrowLeft')
+            dx = step
+        else if (key == 'ArrowRight')
+            dx = -step
+        else if (key == 'ArrowUp')
+            dy = step
+        else
+            dy = -step
+        // a photo that fits the screen is left to PhotoSwipe: the arrow
+        // switches the photos (arrowKeys)
+        if (panSlideBy(pswp, dx, dy))
+            ev.preventDefault()
+    })
+}
+
+
+// 11.17: the round button "copy the photo into another folder": the page
+// module opens the folder picker above the viewer (the option
+// onCopyToFolder); after the choice the photo is added to that folder
+// too, the picker closes and the viewer stays on the same photo
+export function registerCopyButton(lightbox, pswp, provider, options) {
+    if (!options || !options.onCopyToFolder ||
+            (provider && provider.sharePage))
+        return
+    pswp.ui.registerElement({
+        name: 'copy-button',
+        order: 16,
+        isButton: true,
+        tagName: 'a',
+        html: provider.tplRender('photo_viewer.html', 'copy_icon'),
+        onInit: (el, pswp) => {
+            el.style.color = '#fff'
+            el.style.padding = '8px'
+            el.title = 'Скопировать фотографию в другую папку'
+            el.setAttribute('aria-label', 'Скопировать в папку')
+            el.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const slide = pswp.currSlide
+                if (slide && slide.data && options.onCopyToFolder)
+                    options.onCopyToFolder(slideViewData(pswp, slide))
+            })
+            const refresh = () => {
+                const slide = pswp.currSlide
+                const data = slide ? slide.data : null
+                el.style.display = (data && data.photoName) ? '' : 'none'
+            }
+            pswp.on('change', refresh)
+            refresh()
+        }
+    })
+}
+
+
+// 11.17: while a dialog (the folder picker) is open above the viewer the
+// keys and the focus do not reach the viewer under it: PhotoSwipe
+// listens on the document and takes the focus back; returns the
+// function that takes the guard off
+export function holdViewerInput(onEscape=null) {
+    const onKey = (ev) => {
+        ev.stopPropagation()
+        if (ev.key == 'Escape') {
+            ev.preventDefault()
+            if (onEscape)
+                onEscape()
+        }
+    }
+    const onFocus = (ev) => ev.stopPropagation()
+    document.addEventListener('keydown', onKey, true)
+    document.addEventListener('focusin', onFocus, true)
+    return () => {
+        document.removeEventListener('keydown', onKey, true)
+        document.removeEventListener('focusin', onFocus, true)
+    }
+}
+
+
 // The hash of the media file of a slide: the viewer knows it from the
 // /api/media/<hash> source
 export function mediaHash(data) {
@@ -1165,8 +1348,9 @@ export function applyViewerMeta(pswp, hash, info) {
 
 
 // The whole interactive part of the viewer: caption, Info, Share,
-// Download, Original, the auto slideshow and, when the page module allows
-// it, the pencil (the photo card) and the bin (delete)
+// Download, Original, the auto slideshow, copying into another folder
+// and, when the page module allows it, the pencil (the photo card) and
+// the bin (delete); the keyboard of the viewer (11.16)
 export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerCaption(lightbox, pswp, provider)
     registerInfoButton(lightbox, pswp, provider)
@@ -1174,10 +1358,12 @@ export function registerViewerUi(lightbox, pswp, provider, options=null) {
     registerDownloadButton(lightbox, pswp, provider)
     registerOriginalButton(lightbox, pswp, provider)
     registerAutoplayButton(lightbox, pswp, provider)
+    registerCopyButton(lightbox, pswp, provider, options)
     registerEditButton(lightbox, pswp, provider, options)
     registerDeleteButton(lightbox, pswp, provider, options)
     registerLinkButton(lightbox, pswp, provider, options)
     registerBlobLinkButton(lightbox, pswp, provider)
+    registerKeyboardControls(lightbox, pswp, provider)
 }
 
 

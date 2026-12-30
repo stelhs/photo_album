@@ -1,4 +1,5 @@
 import os
+import re
 
 from HttpServer import Response
 from StrontiumTpl import StrontiumTpl, StrontiumTplError
@@ -30,7 +31,8 @@ class PreviewPage():
     the server template engine lib/StrontiumTpl.py (21.19): the meta
     tags are the rows of the block "meta", the picture or the player
     are the blocks "photo" and "video", the lines under them are the
-    blocks "caption", "text" and "link".
+    blocks "caption", "description", "info" (the properties of the
+    file, 11.18), "text" and "link".
     """
     # 12.11: the crawlers of the messengers (a part of the name is enough:
     # "TelegramBot (like TwitterBot)", "WhatsApp/2.23...", "Viber/..."):
@@ -42,6 +44,15 @@ class PreviewPage():
                 'applebot', 'yandexbot', 'googlebot', 'bingbot',
                 'duckduckbot', 'msnbot', 'mailru', 'sogou')
     SITE_NAME = 'Фотоальбом'
+    # 11.18: the codec of a video as people read it ("h264" -> "H.264"),
+    # the same names as codecLabel in www/js/PhotoViewer_Video.js
+    CODEC_LABELS = {'h264': 'H.264', 'hevc': 'H.265', 'vp8': 'VP8',
+                    'vp9': 'VP9', 'av1': 'AV1', 'mjpeg': 'MJPEG',
+                    'mpeg1video': 'MPEG-1', 'mpeg2video': 'MPEG-2',
+                    'mpeg4': 'MPEG-4', 'msmpeg4v2': 'MS MPEG-4',
+                    'msmpeg4v3': 'MS MPEG-4', 'wmv1': 'WMV1',
+                    'wmv2': 'WMV2', 'wmv3': 'WMV3', 'theora': 'Theora',
+                    'flv1': 'FLV1'}
     # 12.11: the page of the site when www/preview.html is not readable
     FALLBACK = ('<!DOCTYPE html><html><head><meta charset="utf-8">'
                 '<title>{title}</title>'
@@ -54,6 +65,10 @@ class PreviewPage():
                 ' src="{src}"></video><!-- END BLOCK: video -->'
                 '<!-- START BLOCK: caption --><div>{text}</div>'
                 '<!-- END BLOCK: caption -->'
+                '<!-- START BLOCK: description --><div>{text}</div>'
+                '<!-- END BLOCK: description -->'
+                '<!-- START BLOCK: info -->'
+                '<div>{label}: {value}</div><!-- END BLOCK: info -->'
                 '<!-- START BLOCK: text --><div>{text}</div>'
                 '<!-- END BLOCK: text -->'
                 '<!-- START BLOCK: link -->'
@@ -309,12 +324,15 @@ class PreviewPage():
         lib/StrontiumTpl.py (21.19): the marks of the page are the
         title, the rows of the meta tags are the block "meta", the
         picture and the player are the blocks "photo" and "video", the
-        lines under them are "caption", "text" and "link".
+        lines under them are "caption", "description", "info" (the
+        properties of the file: {label, value}, 11.18), "text" and
+        "link".
 
         Args:
             fields (dict): template (the file of the template), title,
                 description, meta (the rows of metaRows), photo ({src,
-                alt}), video ({src, poster}), caption, text, link ({href,
+                alt}), video ({src, poster}), caption, bodyDescription,
+                info (the rows of the properties), text, link ({href,
                 text}).
         Returns:
             bytes: the HTML page in UTF-8.
@@ -340,6 +358,12 @@ class PreviewPage():
                                  'poster': s.escape(video.get('poster'))})
         if fields.get('caption'):
             tpl.assign('caption', {'text': s.escape(fields['caption'])})
+        if fields.get('bodyDescription'):
+            tpl.assign('description',
+                       {'text': s.escape(fields['bodyDescription'])})
+        for row in (fields.get('info') or []):
+            tpl.assign('info', {'label': s.escape(row.get('label')),
+                                'value': s.escape(row.get('value'))})
         if fields.get('text'):
             tpl.assign('text', {'text': s.escape(fields['text'])})
         link = fields.get('link')
@@ -404,6 +428,176 @@ class PreviewPage():
             parts.append('видео %d с' % int(duration))
         return ', '.join(parts)
 
+    @staticmethod
+    def dateText(iso):
+        """The shooting date of a media file as people read it (11.18).
+
+        The metadata stores the date as ISO ("2017-10-23T20:16:54");
+        the page shows "23.10.2017 20:16:54".
+
+        Args:
+            iso (str): the ISO date of the exif or of the video block.
+        Returns:
+            str: the date for the page, "" when there is no date.
+        """
+        text = str(iso or '').strip()
+        m = re.match(r'^(\d{4})-(\d{2})-(\d{2})'
+                     r'(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?', text)
+        if not m:
+            return ''
+        year, month, day, hour, minute, second = m.groups()
+        out = "%s.%s.%s" % (day, month, year)
+        if hour:
+            out += " %s:%s" % (hour, minute)
+            if second:
+                out += ":%s" % second
+        return out
+
+    @staticmethod
+    def durationText(seconds):
+        """The duration of a video as people read it (11.18, 12.8).
+
+        The same form as fmtDuration in www/js/PhotoViewer_Video.js.
+
+        Args:
+            seconds (int or float): the duration of the video.
+        Returns:
+            str: "1:23" or "1:02:03", "" when the duration is unknown.
+        """
+        try:
+            total = int(round(float(seconds or 0)))
+        except (TypeError, ValueError):
+            return ''
+        if total <= 0:
+            return ''
+        hours = total // 3600
+        minutes = (total % 3600) // 60
+        sec = total % 60
+        if hours:
+            return "%d:%02d:%02d" % (hours, minutes, sec)
+        return "%d:%02d" % (minutes, sec)
+
+    @staticmethod
+    def codecLabel(codec):
+        """The codec of a video as people read it (11.18).
+
+        Args:
+            codec (str): the codec name of the video block ("h264").
+        Returns:
+            str: "H.264", "MJPEG"; an unknown codec as it is stored.
+        """
+        text = str(codec or '').strip()
+        if not text:
+            return ''
+        return PreviewPage.CODEC_LABELS.get(text.lower(), text)
+
+    @staticmethod
+    def cameraLabel(make, model):
+        """The camera of a photo or of a video as one name (11.18, 11.2).
+
+        The same rule as cameraLabel in www/js/Caption.js: the first
+        word of the make without the vendor noise ("OLYMPUS IMAGING
+        CORP." -> "Olympus") and the model; the make is not doubled
+        when the model starts with it.
+
+        Args:
+            make (str): the make of the exif block ("OLYMPUS IMAGING
+                CORP.").
+            model (str): the model of the exif block ("XZ-1").
+        Returns:
+            str: "Olympus XZ-1", "" when both are empty.
+        """
+        makeText = str(make or '').strip()
+        brand = ''
+        if makeText:
+            brand = makeText.split()[0]
+            if len(brand) > 3 and brand == brand.upper():
+                brand = brand[0] + brand[1:].lower()
+        name = str(model or '').strip()
+        if not name:
+            return brand
+        if not brand:
+            return name
+        if name.lower().startswith(brand.lower()):
+            return name
+        return "%s %s" % (brand, name)
+
+    def blobAlbums(s, hash):
+        """The names of the albums that hold a blob (11.18).
+
+        Args:
+            hash (str): the sha256 hash of the blob.
+        Returns:
+            list: the titles of the albums the file is in (without
+                repeats, in the order of the album paths).
+        """
+        try:
+            rows = s.albums.photoFolders(hash)
+        except Exception:
+            return []
+        names = []
+        for row in rows:
+            title = str(row.get('name') or '').strip()
+            if title and title not in names:
+                names.append(title)
+        return names
+
+    def fileInfoRows(s, meta, kind, hash):
+        """The properties of a media file for the page (11.18).
+
+        The owner's requirement: for a photo the album, the exif date,
+        the camera, the resolution and the size; for a video the album,
+        the date of its metadata, the resolution, the duration, the
+        codec and the size. Rows without a value are left out.
+
+        Args:
+            meta (dict): the metadata of the blob.
+            kind (str): "photo" or "video".
+            hash (str): the sha256 hash of the blob.
+        Returns:
+            list: the rows: {label, value} in the order they go to the
+                page.
+        """
+        rows = []
+        albums = s.blobAlbums(hash)
+        if albums:
+            rows.append({'label': 'Альбом' if len(albums) == 1
+                                  else 'Альбомы',
+                         'value': ', '.join(albums)})
+        info = meta.get('video') if kind == 'video' else meta.get('exif')
+        if not isinstance(info, dict):
+            info = {}
+        date = PreviewPage.dateText(
+            info.get('dateRecorded') if kind == 'video'
+            else info.get('dateTaken'))
+        if date:
+            rows.append({'label': 'Дата съёмки', 'value': date})
+        camera = PreviewPage.cameraLabel(info.get('cameraMake'),
+                                         info.get('cameraModel'))
+        if camera:
+            rows.append({'label': 'Камера', 'value': camera})
+        width = meta.get('width')
+        height = meta.get('height')
+        if width and height:
+            rows.append({'label': 'Разрешение',
+                         'value': '%s×%s' % (width, height)})
+        if kind == 'video':
+            duration = PreviewPage.durationText(meta.get('duration'))
+            if duration:
+                rows.append({'label': 'Длительность', 'value': duration})
+            codec = PreviewPage.codecLabel(meta.get('codec'))
+            if codec:
+                rows.append({'label': 'Кодек', 'value': codec})
+        size = meta.get('size')
+        if size:
+            rows.append({'label': 'Размер', 'value': humanSize(size)})
+        tags = [str(tag).strip() for tag in (meta.get('tags') or [])
+                if str(tag).strip()]
+        if tags:
+            rows.append({'label': 'Теги',
+                         'value': ' '.join('#%s' % tag for tag in tags)})
+        return rows
+
     def blobPage(s, hash, blobName, conn):
         """The preview page of a blob (/photos/<hash>.<ext>) (12.11).
 
@@ -432,7 +626,10 @@ class PreviewPage():
         fields = {'title': title, 'description': description,
                   'url': pageUrl, 'type': 'website',
                   'site': PreviewPage.SITE_NAME,
-                  'caption': title, 'text': description}
+                  'caption': title,
+                  'bodyDescription': str(meta.get('description') or
+                                         '').strip(),
+                  'info': s.fileInfoRows(meta, kind, hash)}
         if kind == 'video':
             fields['type'] = 'video.other'
             poster = "%s/posters/%s.jpg" % (origin, hash)

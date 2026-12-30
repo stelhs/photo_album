@@ -11,6 +11,8 @@
                        auto slideshow of the photos (11.15)
        autoplay_menu - the list of intervals of the auto slideshow:
                        2 сек / 5 сек / 10 сек / нет (11.15)
+       copy_icon     - the folder with an arrow in a circle: copy the
+                       photo into another folder (11.17)
        edit_icon     - the pencil in a circle: the photo card (11.3.2)
        delete_icon   - the bin in a circle: delete the photo (11.3.2)
        link_icon     - the chain links in a circle: copy the address of
@@ -106,6 +108,21 @@
     <span class="viewer_autoplay_item" data-seconds="0">нет</span>
 </div>
 <!-- END BLOCK: autoplay_menu -->
+
+<!-- 11.17: the round button "copy the photo into another folder": the
+     folder picker opens above the viewer and the photo is added to the
+     chosen folder too -->
+<!-- START BLOCK: copy_icon -->
+    <span class="viewer_circle">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+             width="17" height="17" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+            <path d="M12 15v-5"/><path d="M9.5 12.5L12 10l2.5 2.5"/>
+        </svg>
+    </span>
+<!-- END BLOCK: copy_icon -->
 
 <!-- The pencil of the viewer: opens the card of the photo (11.3.2) -->
 <!-- START BLOCK: edit_icon -->

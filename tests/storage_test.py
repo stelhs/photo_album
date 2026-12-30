@@ -3648,6 +3648,112 @@ if savedPublicUrl is None:
 else:
     pa.conf.photoalbum['web_public_url'] = savedPublicUrl
 
+# ===== 11.18: the details of a media file on the preview page =====
+
+ck.section('11.18: the details of the file on the preview page')
+infoAlbum = albums.createAlbum('', 'Подробности', createdBy=1)
+infoPhoto = albums.uploadPhoto(infoAlbum.path(), 'info-photo.jpg',
+                               EXIF_JPG, 'image/jpeg', createdBy=1)
+infoHash = infoPhoto.get('hash')
+albums.updatePhotoMeta(infoHash, description='Снято на даче')
+infoClip = albums.uploadPhoto(infoAlbum.path(), 'info-clip.mp4', CLIP,
+                              'video/mp4', createdBy=1)
+infoClipHash = infoClip.get('hash')
+infoPage = preview.blobPage(infoHash, '%s.jpg' % infoHash,
+                            tgConn).data().decode('utf-8')
+ck.check('11.18: the photo page shows the album, the description, the '
+         'exif date, the camera, the resolution and the size',
+         'class="preview_row"' in infoPage and
+         'Подробности' in infoPage and
+         ('Альбом:' in infoPage or 'Альбомы:' in infoPage) and
+         'class="preview_description"' in infoPage and
+         'Снято на даче' in infoPage and
+         'Дата съёмки:' in infoPage and
+         '23.10.2017 20:16:54' in infoPage and
+         'Камера:' in infoPage and 'Olympus XZ-1' in infoPage and
+         'Разрешение:' in infoPage and '64×48' in infoPage and
+         'Размер:' in infoPage and humanSize(len(EXIF_JPG)) in infoPage,
+         infoPage[:900])
+infoVideoPage = preview.blobPage(infoClipHash, '%s.mp4' % infoClipHash,
+                                 tgConn).data().decode('utf-8')
+infoClipMeta = blobs.meta(infoClipHash, kind='video')
+ck.check('11.18: the video page shows the album, the resolution, the '
+         'duration, the codec and the size',
+         ('Альбом:' in infoVideoPage or 'Альбомы:' in infoVideoPage) and
+         'Подробности' in infoVideoPage and
+         'Разрешение:' in infoVideoPage and
+         'Длительность:' in infoVideoPage and
+         'Кодек:' in infoVideoPage and 'Размер:' in infoVideoPage and
+         preview.codecLabel(infoClipMeta.get('codec')) in infoVideoPage and
+         preview.durationText(infoClipMeta.get('duration')) in
+         infoVideoPage and
+         humanSize(len(CLIP)) in infoVideoPage,
+         infoVideoPage[:900])
+videoRows = preview.fileInfoRows(
+    {'width': 1280, 'height': 720, 'duration': 83, 'codec': 'h264',
+     'size': 1048576,
+     'video': {'dateRecorded': '2016-07-09T12:34:56',
+               'cameraMake': 'NIKON CORPORATION',
+               'cameraModel': 'D3100'}}, 'video', infoClipHash)
+videoLabels = [row['label'] for row in videoRows]
+videoValues = dict((row['label'], row['value']) for row in videoRows)
+ck.check('11.18: the video rows carry the date of the metadata, the '
+         'duration, the codec, the camera and the size in MB',
+         videoLabels[1:] == ['Дата съёмки', 'Камера', 'Разрешение',
+                             'Длительность', 'Кодек', 'Размер'] and
+         videoLabels[0] in ('Альбом', 'Альбомы') and
+         'Подробности' in videoValues.get(videoLabels[0], '') and
+         videoValues.get('Дата съёмки') == '09.07.2016 12:34:56' and
+         videoValues.get('Камера') == 'Nikon D3100' and
+         videoValues.get('Разрешение') == '1280×720' and
+         videoValues.get('Длительность') == '1:23' and
+         videoValues.get('Кодек') == 'H.264' and
+         videoValues.get('Размер') == '1.0 МБ', videoRows)
+ck.check('11.18: the date, the duration, the codec and the camera are '
+         'formatted as on the site',
+         preview.dateText('2017-10-23T20:16:54') == '23.10.2017 20:16:54' and
+         preview.dateText('2017-10-23') == '23.10.2017' and
+         preview.dateText('') == '' and preview.dateText('давно') == '' and
+         preview.durationText(83) == '1:23' and
+         preview.durationText(3723) == '1:02:03' and
+         preview.durationText(0) == '' and
+         preview.codecLabel('hevc') == 'H.265' and
+         preview.codecLabel('') == '' and
+         preview.cameraLabel('OLYMPUS IMAGING CORP.', 'XZ-1') ==
+         'Olympus XZ-1' and
+         preview.cameraLabel('Canon', 'Canon EOS 5D') == 'Canon EOS 5D' and
+         preview.cameraLabel('', 'XZ-1') == 'XZ-1' and
+         preview.cameraLabel('DJI', '') == 'DJI')
+
+# 11.18: the photos and the videos of an album go by the shooting date
+sortAlbum = albums.createAlbum('', 'Порядок', createdBy=1)
+sortUndated = albums.uploadPhoto(sortAlbum.path(), 'a-nodate.png', PNG,
+                                 'image/png', createdBy=1)
+sortDated = albums.uploadPhoto(sortAlbum.path(), 'z-dated.jpg', EXIF_JPG,
+                               'image/jpeg', createdBy=1)
+sortDict = albums.albumDict(sortAlbum, access=None)
+sortNames = [row['name'] for row in sortDict['photos']]
+sortPresenter = sortAlbum.presenter()
+ck.check('11.18: the photos go by the exif date, the earliest first, the '
+         'files without a date at the end',
+         sortNames == ['z-dated.jpg', 'a-nodate.png'] and
+         sortPresenter.mediaDate(sortAlbum, 'z-dated.jpg') ==
+         '2017-10-23T20:16:54' and
+         sortPresenter.mediaDate(sortAlbum, 'a-nodate.png') == '' and
+         sortPresenter.mediaSortKey(sortAlbum, 'a-nodate.png')[0] == 1 and
+         sortPresenter.mediaSortKey(sortAlbum, 'z-dated.jpg')[0] == 0,
+         sortNames)
+shareSortToken = albums.shareEnable(sortAlbum.path(), True)
+publicSort = albums.publicAlbumDict(sortAlbum, '')
+ck.check('11.18: the public page has the same order',
+         bool(shareSortToken) and
+         [row['name'] for row in publicSort.get('photos') or []] ==
+         sortNames,
+         [row['name'] for row in publicSort.get('photos') or []])
+albums.shareDisable(sortAlbum.path())
+sortAlbum.delete()
+infoAlbum.delete()
+
 # ===== 21.19: the template engine of the server lib/StrontiumTpl.py ====
 
 ck.section('21.19: the template engine lib/StrontiumTpl.py')
@@ -3699,10 +3805,11 @@ ck.check('21.19: a broken template and a missing block raise our error',
 ck.check('21.19: a template is opened from a file and gives its blocks',
          sorted(tplGetBlocks(os.path.join(HERE, '..', 'www',
                                           'preview.html'))) ==
-         ['caption', 'link', 'meta', 'photo', 'text', 'video'] and
+         ['caption', 'description', 'info', 'link', 'meta', 'photo',
+          'text', 'video'] and
          StrontiumTpl(os.path.join(HERE, '..', 'www', 'preview.html'))
-         .blockNames() == ['meta', 'photo', 'video', 'caption', 'text',
-                           'link'],
+         .blockNames() == ['meta', 'photo', 'video', 'caption',
+                           'description', 'info', 'text', 'link'],
          StrontiumTpl().openFile(os.path.join(
              HERE, '..', 'www', 'preview.html')).keys())
 # 21.19: the INSERT blocks and the static ASSIGN of the PHP engine

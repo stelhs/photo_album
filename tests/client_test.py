@@ -1611,4 +1611,111 @@ ck.check('11.15: список интервалов лежит в корне пр
          '.viewer_autoplay_item_on {' in cssAuto and
          '.pswp .viewer_autoplay_menu.pswp__hide-on-close {' in cssAuto)
 
+# ===== 11.16/12.12: клавиатура просмотрщиков =====
+
+ck.section('11.16: клавиатура просмотрщика фото и стрелки в видео')
+viewerJsKeys = open(os.path.join(JS, 'PhotoViewer.js'),
+                    encoding='utf-8').read()
+videoJsKeys = open(os.path.join(JS, 'PhotoViewer_Video.js'),
+                   encoding='utf-8').read()
+ck.check('11.16: +/- меняют масштаб, стрелки двигают увеличенное фото, '
+         'F — полный экран',
+         'export function zoomSlideBy' in viewerJsKeys and
+         'export function panSlideBy' in viewerJsKeys and
+         'export function toggleViewerFullscreen' in viewerJsKeys and
+         'export function registerKeyboardControls' in viewerJsKeys and
+         "key == '+' || key == '='" in viewerJsKeys and
+         "key == '-' || key == '_'" in viewerJsKeys and
+         "key == 'f' || key == 'F'" in viewerJsKeys and
+         "key == 'ArrowLeft'" in viewerJsKeys and
+         'slide.zoomTo(next, null, 200)' in viewerJsKeys and
+         'slide.panTo(slide.pan.x, slide.pan.y)' in viewerJsKeys and
+         'document.fullscreenElement' in viewerJsKeys and
+         'if (panSlideBy(pswp, dx, dy))' in viewerJsKeys and
+         'registerKeyboardControls(lightbox, pswp, provider)' in
+         viewerJsKeys)
+videoOnKey = ''
+if 'this.onKey = (e) => {' in videoJsKeys:
+    videoOnKey = videoJsKeys.split('this.onKey = (e) => {', 1)[1]
+    videoOnKey = videoOnKey.split(
+        "document.addEventListener('keydown', this.onKey)", 1)[0]
+ck.check('12.12: в видео стрелки двигают позицию (полосу прокрутки), '
+         'а не переключают видео',
+         'const SEEK_SECONDS = 5' in videoJsKeys and
+         'seekBy(seconds) {' in videoJsKeys and
+         'video.currentTime = time' in videoJsKeys and
+         "this.seekBy(-SEEK_SECONDS)" in videoOnKey and
+         'this.seekBy(SEEK_SECONDS)' in videoOnKey and
+         'this.prev()' not in videoOnKey and
+         'this.next()' not in videoOnKey and
+         "$$('video_nav_left')" in videoJsKeys and
+         "$$('video_nav_right')" in videoJsKeys)
+
+# ===== 11.17: копирование фото в другую папку из просмотрщика =====
+
+ck.section('11.17: копирование фото в другую папку из просмотрщика')
+modBaseJs2 = open(os.path.join(JS, 'ModuleBase.js'),
+                  encoding='utf-8').read()
+ck.check('11.17: круглая кнопка копирования в папку есть в просмотрщике',
+         'START BLOCK: copy_icon' in viewerTplAuto and
+         'export function registerCopyButton' in viewerJsKeys and
+         "provider.tplRender('photo_viewer.html', 'copy_icon')" in
+         viewerJsKeys and
+         "name: 'copy-button'" in viewerJsKeys and
+         "'onCopyToFolder': (data) => this.copySlidePhoto(data)" in
+         modBaseJs2 and
+         'registerCopyButton(lightbox, pswp, provider, options)' in
+         viewerJsKeys and
+         'provider && provider.sharePage' in viewerJsKeys)
+ck.check('11.17: виджет выбора папки открывается поверх просмотрщика и '
+         'фото копируется в выбранную папку',
+         'async copySlidePhoto(data) {' in modBaseJs2 and
+         "'overModal': true" in modBaseJs2 and
+         'holdViewerInput(() => picker.finish(null))' in modBaseJs2 and
+         "'/api/folder/photos/copy'" in modBaseJs2 and
+         'export function holdViewerInput' in viewerJsKeys and
+         "document.addEventListener('keydown', onKey, true)" in
+         viewerJsKeys and
+         "document.addEventListener('focusin', onFocus, true)" in
+         viewerJsKeys and
+         'import { FolderPicker } from' in modBaseJs2)
+
+# ===== 9.2.1/11.20: скролл в виджете папок и строка статуса =====
+
+ck.section('9.2.1/11.20: скролл виджета папок и строка статуса вверху')
+pickerJs = open(os.path.join(JS, 'FolderPicker.js'),
+                encoding='utf-8').read()
+bodyTpl = open(os.path.join(TPL, 'body.html'), encoding='utf-8').read()
+uiJs5 = open(os.path.join(JS, 'Ui.js'), encoding='utf-8').read()
+folderJs3 = open(os.path.join(JS, 'ModFolder.js'),
+                 encoding='utf-8').read()
+cardJs2 = open(os.path.join(JS, 'PhotoCard.js'), encoding='utf-8').read()
+taskJs2 = open(os.path.join(JS, 'TaskWindow.js'), encoding='utf-8').read()
+ck.check('9.2.1: выбор папки внизу списка не проматывает скролл наверх',
+         'const oldTree = this.overlay.querySelector(\'.fp_tree\')' in
+         pickerJs and
+         'const scrollTop = oldTree ? oldTree.scrollTop : 0' in pickerJs and
+         'tree.scrollTop = scrollTop' in pickerJs and
+         'if (tree && !this.scrollToSelected)' in pickerJs)
+ck.check('11.20: итог копирования/переноса пишется в строку статуса '
+         'вверху, а не в alert',
+         'id="topbar_status"' in bodyTpl and
+         '.topbar .topbar_status {' in cssAuto and
+         'static TOP_STATUS_MS = 20000' in uiJs5 and
+         '    topStatus(text) {' in uiJs5 and
+         'this.topStatusApply()' in uiJs5 and
+         "sprintf('Скопировано объектов: %d'" in folderJs3 and
+         "sprintf('Перенесено объектов: %d'" in folderJs3 and
+         'this.ui.topStatus(msg)' in folderJs3 and
+         'alert(msg)' not in folderJs3 and
+         'this.ui.topStatus(\'Фотография добавлена в папку «\'' in
+         cardJs2 and
+         'alert(\'Фотография добавлена' not in cardJs2)
+ck.check('12.13: вверху окна задачи видна скорость передачи данных',
+         'function speedText(el, task) {' in taskJs2 and
+         "formatSize(smooth) + '/с'" in taskJs2 and
+         'const speed = speedText(el, task)' in taskJs2 and
+         'overallText(el, task, percent)' in taskJs2 and
+         'overallText(task, percent)' not in taskJs2)
+
 ck.finish('client checks')

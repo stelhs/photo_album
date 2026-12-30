@@ -995,7 +995,10 @@ export class ModFolder extends ModuleBase {
         try {
             const resp = await this.ui.requestPost('/api/photos/tags',
                 {'hashes': hashes, 'tags': tags})
-            alert(sprintf('Обновлено фото: %d', resp['updated'] || 0))
+            // 11.20: the news of the work goes to the status line of the
+            // top bar, not to an alert with the OK button
+            this.ui.topStatus(sprintf('Обновлено фото: %d',
+                                      resp['updated'] || 0))
             await this.ui.render()
         } catch (err) {
             if (err instanceof Ui.AuthError)
@@ -1033,13 +1036,16 @@ export class ModFolder extends ModuleBase {
                 'targetPath': target['path'],
                 'linkNames': linkNames})
             const skipped = (resp['skipped'] || []).length
+            // 11.20: the result is written to the status line of the top
+            // bar (it stays 20 seconds and goes away by itself), not to
+            // a browser alert with the OK button
             if (move) {
-                let msg = sprintf('Перенесено фото: %d',
+                let msg = sprintf('Перенесено объектов: %d',
                                   resp['moved'] || 0)
                 if (skipped)
                     msg += sprintf('; уже были в целевой папке: %d',
                                    skipped)
-                alert(msg)
+                this.ui.topStatus(msg)
                 if (resp['sourceEmpty']) {
                     if (confirm(sprintf(
                             'В папке «%s» не осталось ни фотографий, ' +
@@ -1051,12 +1057,12 @@ export class ModFolder extends ModuleBase {
                 }
                 await this.ui.render()
             } else {
-                let msg = sprintf('Скопировано фото: %d',
+                let msg = sprintf('Скопировано объектов: %d',
                                   resp['copied'] || 0)
                 if (skipped)
                     msg += sprintf('; уже были в целевой папке: %d',
                                    skipped)
-                alert(msg)
+                this.ui.topStatus(msg)
                 await this.ui.render()
             }
         } catch (err) {

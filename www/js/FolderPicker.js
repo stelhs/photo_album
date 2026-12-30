@@ -135,6 +135,11 @@ export class FolderPicker {
     render() {
         if (!this.overlay)
             return
+        // 9.2.1: the tree is drawn from scratch (innerHTML), so the scroll
+        // position of the list is kept by hand: choosing a folder in the
+        // lower part of a long list must not jump back to the top
+        const oldTree = this.overlay.querySelector('.fp_tree')
+        const scrollTop = oldTree ? oldTree.scrollTop : 0
         let selectedText
         if (this.selectedPath)
             selectedText = 'Выбрано: ' + this.displayPathOf(this.selectedPath)
@@ -155,6 +160,9 @@ export class FolderPicker {
             tpl.assign('create_btn')
         this.overlay.innerHTML = tpl.result()
 
+        const tree = this.overlay.querySelector('.fp_tree')
+        if (tree && !this.scrollToSelected)
+            tree.scrollTop = scrollTop
         const newBtn = this.overlay.querySelector('#fp_new')
         if (newBtn)
             newBtn.addEventListener('click', () => this.onCreate())

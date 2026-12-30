@@ -1,4 +1,7 @@
-import { applyViewerMeta, mediaHashOfUrl } from './PhotoViewer.js'
+import { applyViewerMeta, holdViewerInput, mediaHashOfUrl, notify }
+    from './PhotoViewer.js'
+import { FolderPicker } from './FolderPicker.js'
+import { Ui } from './Ui.js'
 
 
 /**
@@ -39,13 +42,15 @@ export class ModuleBase {
     stopLightbox() {}
 
     // 11.3.2: the options the module gives to the viewer: the pencil
-    // opens the card of the photo on the screen, the bin deletes it
+    // opens the card of the photo on the screen, the bin deletes it,
+    // the folder button copies it into another folder (11.17)
     // 'photoLink' - 11.12: the address of the photo inside this folder
     // (the viewer copies it to the clipboard)
     viewerOptions() {
         return {
             'onEdit': (data) => this.openSlideCard(data),
             'onDelete': (data) => this.deleteSlidePhoto(data),
+            'onCopyToFolder': (data) => this.copySlidePhoto(data),
             'photoLink': (hash) => this.slideLinkUrl(hash)}
     }
 
@@ -76,6 +81,50 @@ export class ModuleBase {
             (saved) => this.onSlideCardSaved(saved),
             {'path': this.path || '',
              'linkName': data['photoName'] || ''})
+    }
+
+    // 11.17: the "copy into another folder" button of the viewer: the
+    // folder picker opens above the viewer; after "Выбрать" the photo is
+    // added to that folder too, the picker closes and the viewer stays on
+    // the same photo
+    async copySlidePhoto(data) {
+        const linkName = String((data && data['photoName']) || '')
+        if (!linkName)
+            return
+        if (!this.folderPicker)
+            this.folderPicker = new FolderPicker(this.ui)
+        const picker = this.folderPicker
+        const pending = picker.open({
+            'title': 'Скопировать в папку...',
+            'selectedPath': this.path || '',
+            'rootSelectable': false,
+            'overModal': true})
+        // 11.17: the keys and the focus stay with the picker: the viewer
+        // under it would flip the photos and close on Escape
+        const release = holdViewerInput(() => picker.finish(null))
+        const target = await pending
+        release()
+        if (!target)
+            return
+        const source = this.path || ''
+        if (target['path'] === source) {
+            notify('Фотография уже в этой папке')
+            return
+        }
+        try {
+            await this.ui.requestPost('/api/folder/photos/copy', {
+                'path': source,
+                'targetPath': target['path'],
+                'linkNames': [linkName]})
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            notify('Не удалось скопировать: ' + (err.message || err))
+            return
+        }
+        notify(sprintf('Фотография скопирована в папку «%s»',
+                       target['displayPath'] || target['name'] ||
+                       target['path']))
     }
 
     // 11.9: the card of a photo of the viewer was saved: the caption of

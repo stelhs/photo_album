@@ -11,6 +11,8 @@ import { layerClose, layerPush } from './NavLayers.js'
 
 const SWIPE_MIN = 50
 const EDGE = 20
+// 12.12: how many seconds one press of the arrow keys moves the video
+const SEEK_SECONDS = 5
 
 
 // Video duration: "1:23" or "1:02:03"
@@ -289,11 +291,15 @@ class VideoViewer {
                 e.preventDefault()
                 this.toggleFullscreen()
             } else if (key == 'ArrowLeft') {
+                // 12.12: the arrows move the position of the video (its
+                // scroll bar) instead of switching the videos (the
+                // owner's requirement); the arrows on the screen and a
+                // swipe still go to the previous / next video
                 e.preventDefault()
-                this.prev()
+                this.seekBy(-SEEK_SECONDS)
             } else if (key == 'ArrowRight') {
                 e.preventDefault()
-                this.next()
+                this.seekBy(SEEK_SECONDS)
             }
         }
         document.addEventListener('keydown', this.onKey)
@@ -464,6 +470,25 @@ class VideoViewer {
             this.next()
         else
             this.prev()
+    }
+
+    // 12.12: moves the video forward (or back) by the given number of
+    // seconds; does nothing while the duration is not known yet
+    seekBy(seconds) {
+        const video = this.video
+        if (!video)
+            return
+        const duration = Number(video.duration)
+        if (!isFinite(duration) || duration <= 0)
+            return
+        let time = Number(video.currentTime || 0) + seconds
+        if (time < 0)
+            time = 0
+        if (time > duration)
+            time = duration
+        try {
+            video.currentTime = time
+        } catch (err) {}
     }
 
     // 12.8: the full screen of the viewer (the video with its caption

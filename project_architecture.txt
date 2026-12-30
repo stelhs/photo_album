@@ -380,6 +380,14 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   Строка медиа несёт три адреса: thumb (плитка, ?size=thumb), preview
   (просмотрщик, ?size=preview) и url (оригинал). JSON корня (rootDict) и панель
   «Сведения» по блобу (mediaInfo) — в Albums: это уже не один альбом.
+  Порядок медиа (10.8, требование владельца): фото и видео идут по дате
+  съёмки файла, самые ранние первыми. mediaDate(album, linkName) — ISO-дата
+  из exif.dateTaken (фото) или video.dateRecorded (видео), mediaSortKey
+  (album, linkName) — ключ сортировки (0/1 дата/нет даты, дата, имя в
+  нижнем регистре), orderedLinks(linkNames, album=None) — отсортированный
+  список ссылок. Им сортируются albumDict (photoLinks/videoLinks),
+  albumCover (первое видимое фото — самое раннее) и публичная страница
+  (Albums.publicAlbumDict -> current.presenter().orderedLinks).
   Albums.Summary (src/Albums_Summary.py) — данные «Статуса»: summary
   (сводка хранилища), videosTop (топ видео), heavyFolders (тяжёлые
   папки), statusWarnings (квоты/место), saveStatsSnapshot (история
@@ -689,10 +697,18 @@ pa.search(text), pa.warnings(), pa.statusInfo(), pa.summary() — чтобы
   экранированы escape()); render(fields) собирает страницу шаблонизатором
   lib/StrontiumTpl.py (4.7): метка title — заголовок вкладки, блок meta —
   одна строка мета-тега (assign зовётся на каждую строку), блоки photo
-  (src/alt), video (src/poster), caption (text), text (text) и link
-  (href/text) — то, что видно на странице; невыделенные блоки шаблона в
+  (src/alt), video (src/poster), caption (text), description (text —
+  описание файла, если задано), info (label/value — строка свойств файла,
+  12.11.6), text (text) и link (href/text) — то, что видно на странице;
+  невыделенные блоки шаблона в
   результат не попадают, поэтому страница фото и страница видео — один и
-  тот же www/preview.html. Кто зовёт: UiHttpHandlers.photoAddress (робот
+  тот же www/preview.html. Свойства файла на странице собирает
+  fileInfoRows(meta, kind, hash) (порядок: Альбом — blobAlbums(hash),
+  Даты съёмки — dateText(info.dateTaken|dateRecorded), Камера —
+  cameraLabel(make, model) по правилу www/js/Caption.js, Разрешение,
+  Длительность — durationText, Кодек — codecLabel (CODEC_LABELS, как в
+  PhotoViewer_Video.js), Размер — humanSize, Теги). Кто зовёт:
+  UiHttpHandlers.photoAddress (робот
   или вкладка браузера по /photos/...) и UiShareHandlers.sharePage (робот
   по /s/...; браузер получает share.html SPA); изображения og:image
   открывает UiHttpHandlers.posterAddress (GET /posters/<hash>.jpg, без
@@ -955,10 +971,17 @@ START BLOCK / END BLOCK).
 Главные объекты:
   Ui (Ui.js) — ядро: маршруты по hash, render() страницы (шаблон
       body.html + html модуля), запросы requestGet/requestPost (CSRF),
-      уведомления, загрузка, буфер обмена, tplOpen/tplRender.
+      уведомления, загрузка, буфер обмена, tplOpen/tplRender; строка
+      статуса верхней панели (#topbar_status в body.html): topStatus(text)
+      пишет итог операции на 20 с (TOP_STATUS_MS), topStatusApply() кладёт
+      её в панель (зовётся и из contentSetPage — текст переживает
+      перерисовку страницы), 24.12.
   ModuleBase (ModuleBase.js) — базовый класс страницы: имя, заголовок,
       аргументы маршрута, опрос по таймеру, uiEventHandler (события
-      кнопок шапки и элементов страницы).
+      кнопок шапки и элементов страницы); viewerOptions() отдаёт
+      просмотрщику onEdit (карточка фото), onDelete (удаление),
+      onCopyToFolder (copySlidePhoto — копирование фото в выбранную папку
+      через FolderPicker поверх просмотрщика, 11.17) и photoLink (11.12).
   Страницы-модули: ModLogin, ModAlbumTree, ModFolder, ModSearch, ModStatus,
       ModUsers, ModRecent (17.17, #recent: 20 последних папок, «+»
       раскрывает файлы, файл открывается обычным просмотрщиком папки по
@@ -972,7 +995,10 @@ START BLOCK / END BLOCK).
       (порядок загрузки картинок просмотрщика — 21.7), FolderPicker
       (выбор папки; из карточки фото и из окна загрузки открывается поверх
       них — класс fp_over_modal; после создания новой папки дерево
-      прокручивается к ней — scrollSelectedIntoView, 9.2.1), NavLayers
+      прокручивается к ней — scrollSelectedIntoView, 9.2.1; скролл списка
+      после выбора папки сохраняется: render() запоминает scrollTop у
+      .fp_tree и возвращает его после innerHTML — иначе выбор папки внизу
+      длинного списка отбрасывал список наверх), NavLayers
       (24.9: слои сайта и история браузера — layerPush/layerClose/
       layerTop), Caption (Caption.js: fmtShortDate, cameraLabel
       «Olympus XZ-1», captionMetaText, tileCaption/assignTileCaption —
@@ -993,7 +1019,9 @@ START BLOCK / END BLOCK).
       своими полосами/счётчиками/размером/файлом/маршрутом «откуда →
       куда», сообщение только когда оно не повторяет фазу, у замка
       клиента — «Сайт откроется сам: не позднее чем через N с»; 17.5,
-      17.12; строки фаз обновляются на месте, box._rows), SharePage (публичная
+      17.12; строки фаз обновляются на месте, box._rows; в общей строке
+      сверху — скорость передачи speedText (байты фаз за время между
+      опросами, сглаживание, formatSize(байт/с)+'/с', 17.19)), SharePage (публичная
       страница), ThumbQueue (очередь миниатюр плиток: только видимые, по
       2 одновременно; сбрасывается в Ui.render и Share.render, чтобы
       переход не ждал картинок — 21.3; pause()/resume() на время
@@ -1099,6 +1127,27 @@ START BLOCK / END BLOCK).
       прячутся) закрывает список. registerViewerUi зовёт
       registerAutoplayButton — кнопка есть в папке, в «Альбомах» и на
       публичной странице (Share).
+  Клавиатура просмотрщика фото (11.16, PhotoViewer.js):
+      registerKeyboardControls вешает pswp.on('keydown') ДО разбора клавиш
+      PhotoSwipe (ev.preventDefault() гасит его обработку): «+»/«-» (и
+      «=»/«_») — zoomSlideBy (slide.zoomTo(next, null, 200), шаг ×1.25,
+      в пределах [fit, max]); стрелки — panSlideBy (slide.pan -> panTo,
+      шаг 80 px, с Shift 240) только когда фото увеличено (currZoomLevel >
+      fit; иначе событие не гасится и стрелки PhotoSwipe листают фото);
+      F / «а» — toggleViewerFullscreen (pswp.element.requestFullscreen),
+      Escape в полном экране сначала выходит из него (как в видео, 12.9);
+      Escape без полного экрана остаётся PhotoSwipe).
+  Копирование фото в другую папку (11.17): круглая кнопка copy_icon в
+      панели (registerCopyButton, order 16; только когда модуль дал
+      options.onCopyToFolder — на публичной странице кнопки нет); зовёт
+      ModuleBase.copySlidePhoto: FolderPicker.open({title,
+      selectedPath, rootSelectable: false, overModal: true}) — виджет
+      выше просмотрщика (fp_over_modal, z-index 100300), на время выбора
+      holdViewerInput() глушит keydown/focusin в фазе перехвата (клавиши и
+      фокус не уходят в просмотрщик, Escape закрывает виджет), затем
+      POST /api/folder/photos/copy {path, targetPath, linkNames}; страница
+      не перерисовывается, просмотрщик остаётся на том же фото, notify
+      пишет «Фотография скопирована в папку «Имя»».
   Карточка фотографии (11.9, www/js/PhotoCard.js — ui.photoCard):
       модальное окно поверх всего сайта (w_photo_card.html, #photo_card,
       .modal_overlay .photo_card_overlay, z-index 100200 — выше PhotoSwipe):
@@ -1178,7 +1227,10 @@ START BLOCK / END BLOCK).
       длительность. Клавиша F (и «а» русской раскладки) —
       VideoViewer.toggleFullscreen (element.requestFullscreen), Escape
       сначала выходит из полноэкранного режима; #video_viewer получает
-      фокус при открытии (tabindex="-1"). В просмотрщике фото Delete
+      фокус при открытии (tabindex="-1"). Стрелки ←/→ двигают позицию
+      видео на ±5 с (VideoViewer.seekBy: video.currentTime, 12.12), а не
+      переключают видео (переключение — video_nav_left/right, свайп).
+      В просмотрщике фото Delete
       (registerDeleteButton -> pswp.on('keydown')) делает то же, что
       корзина: спрашивает подтверждение (Enter — удалить, Escape —
       оставить) и переводит на следующее фото (11.14). Когда браузер не
