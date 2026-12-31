@@ -1580,6 +1580,7 @@ export function applyViewerRotated(pswp, oldHash, resp) {
     if (!pswp || !resp || !resp['hash'])
         return
     const holders = pswp.mainScroll ? (pswp.mainScroll.itemHolders || []) : []
+    let rebuilt = []
     for (let holder of holders) {
         const slide = holder ? holder.slide : null
         if (!slide || !slide.data)
@@ -1587,27 +1588,69 @@ export function applyViewerRotated(pswp, oldHash, resp) {
         if (mediaHash(slide.data) != oldHash)
             continue
         const data = slide.data
-        if (resp['preview'])
-            data.src = priorityUrl(resp['preview'])
-        if (resp['url'])
-            data.photoOriginal = resp['url']
-        if (resp['blobUrl'])
-            data['blobUrl'] = resp['blobUrl']
-        if (resp['width'])
-            data.width = resp['width']
-        if (resp['height'])
-            data.height = resp['height']
+        patchRotatedData(data, resp)
+        const index = slide.index
+        // 11.23: the slides of the "view all" mode come from the array
+        // of the options, not from the page: its item is patched too
+        const source = pswp.options ? pswp.options.dataSource : null
+        if (source && source[index] && source[index] !== data)
+            patchRotatedData(source[index], resp)
         // the original of the old blob is gone: the HD button shows the
         // preview again
         slide.pswpOriginalShown = false
         slide.pswpOriginalLoading = false
-        const img = slideImage(pswp, slide)
-        if (img)
-            img.src = data.src
-        syncOriginalButton(pswp, slide)
-        if (pswp.captionUpdate)
-            pswp.captionUpdate()
+        rebuilt.push(index)
     }
+    if (!rebuilt.length)
+        return
+    // 11.23: PhotoSwipe measures the picture once, when the slide is built
+    // (zoom levels, pan area, the box of the image): with the new width
+    // and height the old numbers stretch the turned photo, so every slide
+    // of that photo is built again from its (patched) data
+    for (let index of rebuilt) {
+        if (pswp.refreshSlideContent) {
+            pswp.refreshSlideContent(index)
+        } else {
+            const holders = pswp.mainScroll ?
+                (pswp.mainScroll.itemHolders || []) : []
+            for (let holder of holders) {
+                const slide = holder ? holder.slide : null
+                if (slide && slide.index === index && slide.data) {
+                    const img = slideImage(pswp, slide)
+                    if (img)
+                        img.src = slide.data.src
+                }
+            }
+        }
+    }
+    const current = pswp.currSlide
+    if (current) {
+        current.pswpOriginalShown = false
+        current.pswpOriginalLoading = false
+        syncOriginalButton(pswp, current)
+    }
+    if (pswp.updateSize)
+        pswp.updateSize(true)
+    if (pswp.captionUpdate)
+        pswp.captionUpdate()
+}
+
+
+// 11.23: the addresses and the sizes of the turned photo in one item of
+// the viewer (its own data and the item of the "view all" array)
+export function patchRotatedData(data, resp) {
+    if (!data || !resp)
+        return
+    if (resp['preview'])
+        data.src = priorityUrl(resp['preview'])
+    if (resp['url'])
+        data.photoOriginal = resp['url']
+    if (resp['blobUrl'])
+        data['blobUrl'] = resp['blobUrl']
+    if (resp['width'])
+        data.width = resp['width']
+    if (resp['height'])
+        data.height = resp['height']
 }
 
 

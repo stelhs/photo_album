@@ -2839,15 +2839,21 @@ try:
              (pa.status.maintenanceTask() or {}).get('name') == 'actualize')
 finally:
     actGate['sleep'] = False
+# the task itself goes through the gate (8 s), then does the real
+# actualization and only 2 s after its end the request is looked at:
+# the wait has to cover all of it (the check used to cut it at 12 s)
 applied = False
-for i in range(60):
+for i in range(200):
     time.sleep(0.2)
     if not os.path.isfile(reqPath):
         applied = True
         break
 ck.check('17.23: the pending request is applied after the task itself',
          applied)
-for i in range(100):
+# the request starts its own actualization: let it end before anything
+# else asks the server (a running task answers 503)
+time.sleep(0.5)
+for i in range(200):
     if pa.status.maintenanceTask() is None:
         break
     time.sleep(0.2)

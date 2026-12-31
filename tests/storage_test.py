@@ -4138,6 +4138,49 @@ ck.check('11.23: the file itself is upright and carries no orientation',
          _RotImage.open(_rotIo.BytesIO(turnedBytes)).getexif().get(0x0112,
                                                                   1) == 1,
          (upright, upTop, upBottom))
+# 11.23: the EXIF of a phone/camera photo is not lost by the turn: the
+# new file carries the camera, the date, the exposure and the GPS point;
+# only the orientation tag drops out (the picture is upright now)
+exifTiff6 = bytearray(fx.exifTiff())
+_orientAt = exifTiff6.find(struct.pack('<H', 0x0112))
+exifTiff6[_orientAt + 8:_orientAt + 10] = struct.pack('<H', 6)
+exifJpg = fx.jpegWithExif(rotJpeg(), bytes(exifTiff6))
+exifUpload = albums.uploadPhoto(rotPath, 'with_exif.jpg', exifJpg,
+                                'image/jpeg')
+exifBefore = blobs.exif.fromBody(exifJpg)
+exifTurned = albums.rotatePhoto(exifUpload['hash'], 'cw')
+with open(blobs.blobPath(exifTurned['blob'], kind='photo'), 'rb') as f:
+    exifAfterBytes = f.read()
+exifAfter = blobs.exif.fromBody(exifAfterBytes)
+ck.check('11.23: the turn keeps the camera, date, exposure, ISO, lens '
+         'and GPS of the EXIF',
+         exifBefore.get('cameraMake') == 'OLYMPUS IMAGING CORP.' and
+         exifAfter.get('cameraMake') == exifBefore.get('cameraMake') and
+         exifAfter.get('cameraModel') == exifBefore.get('cameraModel') and
+         exifAfter.get('dateTaken') == exifBefore.get('dateTaken') and
+         exifAfter.get('dateTakenRaw') == exifBefore.get('dateTakenRaw') and
+         exifAfter.get('software') == exifBefore.get('software') and
+         exifAfter.get('lens') == exifBefore.get('lens') and
+         exifAfter.get('exposure') == exifBefore.get('exposure') and
+         exifAfter.get('fnumber') == exifBefore.get('fnumber') and
+         exifAfter.get('iso') == exifBefore.get('iso') and
+         exifAfter.get('focalLength') == exifBefore.get('focalLength') and
+         exifAfter.get('focalLength35') ==
+         exifBefore.get('focalLength35') and
+         exifAfter.get('flash') == exifBefore.get('flash') and
+         exifAfter.get('gps') == exifBefore.get('gps') and
+         exifBefore.get('orientation') == 6 and
+         'orientation' not in exifAfter, (exifBefore, exifAfter))
+exifMeta = blobs.meta(exifTurned['hash'], kind='photo')
+ck.check('11.23: the metadata block of the turned photo keeps the EXIF '
+         'without the orientation',
+         (exifMeta.get('exif') or {}).get('cameraMake') ==
+         'OLYMPUS IMAGING CORP.' and
+         (exifMeta.get('exif') or {}).get('dateTaken') ==
+         '2017-10-23T20:16:54' and
+         (exifMeta.get('exif') or {}).get('gps', {}).get('alt') == 240.5 and
+         'orientation' not in (exifMeta.get('exif') or {}) and
+         exifMeta.get('rotatedFrom') == exifUpload['hash'], exifMeta)
 videoHash = albums.uploadPhoto(rotPath, 'clip.mp4', CLIP,
                                'video/mp4')['hash']
 try:

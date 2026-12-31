@@ -110,6 +110,12 @@ export class ModAlbumTree extends ModuleBase {
              'videos': folder['videoCount'] || 0})
         if (folders.length) {
             tpl.assign('folders_section')
+            // 11.24: the card "Смотреть всё" goes first: the viewer of
+            // the photos of all subfolders of this folder (the same tile
+            // as on the folder page)
+            if ((folder['allPhotosCount'] || 0) > 0)
+                tpl.assign('folder_row',
+                           {'html': this.allCardHtml(folder)})
             for (let row of folders)
                 tpl.assign('folder_row',
                            {'html': this.folderCardHtml(row)})
@@ -668,6 +674,8 @@ export class ModAlbumTree extends ModuleBase {
             return this.onFolderShare(evData)
         case 'folderShareClose':
             return this.onFolderShareClose()
+        case 'viewAll':
+            return this.onViewAll()
         }
     }
 

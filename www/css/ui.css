@@ -3365,3 +3365,23 @@ body.busy {
     font-size: 14px;
     color: #b7d8f2;
 }
+
+/* 11.24: the card "Смотреть всё" of the "Albums" page: the same look as
+   the folder card, with a blue border so it is easy to find */
+.album_card_all {
+    border: 1px solid rgba(90,170,235,0.55);
+}
+
+.album_card_all .folder_all_cover {
+    position: relative;
+}
+
+.album_card_all .folder_all_cover::after {
+    content: '';
+    position: absolute;
+    left: 0px;
+    top: 0px;
+    right: 0px;
+    bottom: 0px;
+    background-color: rgba(8,16,24,0.35);
+}

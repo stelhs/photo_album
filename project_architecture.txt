@@ -1667,24 +1667,39 @@ START BLOCK / END BLOCK).
       просмотрщика (ModuleBase.applyPhotoRotated — href, data-photo-*,
       data-pswp-width/height, thumb, подпись .photo_edit; в режиме правки
       ещё плитка .photo_tile[data-hash]; PhotoViewer.applyViewerRotated —
-      src, оригинал, размеры и подпись слайда), а
+      patchRotatedData правит данные слайда (src, оригинал, blobUrl,
+      width, height) и элемент pswp.options.dataSource с тем же индексом в
+      режиме «Смотреть всё», затем цикл pswp.refreshSlideContent(index)
+      пересобирает слайд с новыми размерами и pswp.updateSize(true):
+      PhotoSwipe измеряет картинку один раз при сборке слайда, и без
+      пересборки повёрнутое фото рисовалось искажённым до повторного
+      открытия; затем обновляются кнопка HD и подпись), а
       ModFolder.onPhotoCardRotated после своего applyPhotoRotated ещё и
       перестраивает страницу (карточка живёт в body и остаётся сверху) и
       обновляет большое фото правки (#edit_viewer_img), если оно открыто
       на этом снимке.
-  Режим «Смотреть всё» и Random (11.24, ModFolder + PhotoViewer):
+  Режим «Смотреть всё» и Random (11.24, ModuleBase + ModFolder +
+      ModAlbumTree + PhotoViewer):
       если у папки есть подпапки с фото (albumDict отдаёт allPhotosCount и
       allCover — Album.deepPhotosInfo обходит подпапки без построения
-      строк), среди плиток подпапок первой стоит плитка w_folder_all_tile.
-      html («Смотреть всё», фон — миниатюра первого снимка). Нажатие
-      (pushUiEvent 'viewAll' -> ModFolder.onViewAll) забирает
-      GET /api/folder/all-photos?path=&offset=&limit= порциями по 500
-      (Albums.deepPhotos -> Album.deepPhotoLinks: сначала фото самой
-      папки, затем подпапки по алфавиту, внутри — по дате съёмки, только
-      фото, невидимые папки пропускаются; в строке folderPath/folderName) и
-      открывает просмотрщик без DOM-плиток: lightboxOpen(null, onRegister,
-      items) кладёт слайды в options.dataSource PhotoSwipe
-      (ModFolder.slideDataFromRow — те же поля, что даёт плитка). В этом
+      строк), то и на странице «Альбомы» (#album_tree?path=..., ModAlbumTree
+      вставляет карточку в блок folder_row перед карточками папок), и на
+      странице папки (ModFolder, блок folder_tile) первой стоит плитка
+      «Смотреть всё»: ModuleBase.allCardHtml рисует w_folder_all_card.html
+      (.album_card.album_card_all, id folder_all_card — карточка в стиле
+      карточек папок), ModuleBase.allTileHtml — w_folder_all_tile.html
+      (.folder_tile.folder_all_tile, id folder_all_tile); фон — миниатюра
+      первого снимка, подпись «Смотреть всё» и строка «N фото в подпапках».
+      Общий код обеих страниц — в ModuleBase (allTileHtml/allCardHtml,
+      onViewAll, slideDataFromRow): нажатие (pushUiEvent 'viewAll' ->
+      onViewAll) забирает GET /api/folder/all-photos?path=&offset=&limit=
+      порциями по 500 (Albums.deepPhotos -> Album.deepPhotoLinks: сначала
+      фото самой папки, затем подпапки по алфавиту, внутри — по дате
+      съёмки, только фото, невидимые папки пропускаются; в строке
+      folderPath/folderName) и открывает просмотрщик без DOM-плиток:
+      lightboxOpen(null, onRegister, items) кладёт слайды в
+      options.dataSource PhotoSwipe (ModuleBase.slideDataFromRow — те же
+      поля, что даёт плитка). В этом
       режиме (options.viewAll) registerViewerUi включает
       registerRandomButton: кнопка «Random» в верхней панели (random_icon,
       .viewer_random_btn; серая, с классом viewer_random_on — зелёная),
@@ -2382,9 +2397,18 @@ LinkNotFound, BlobNotFound, UploadError, ...): их текст сам говор
     pa.albums.photoFolders(hash)       # папки этого фото: path, name,
                                 #   displayPath, linkName, breadcrumbs
     # 11.23: повернуть снимок на 90° (пиксели файла, новый блоб, все
-    # ссылки всех папок переезжают на него; JPEG q=100, без orientation)
+    # ссылки всех папок переезжают на него; JPEG q=100, без orientation,
+    # остальные поля EXIF — камера, дата, экспозиция, ISO, GPS — остаются)
     res = pa.albums.rotatePhoto(hash, 'cw')     # или 'ccw'
     res['hash'], res['blob'], res['links'], res['meta']['width']
+    res['meta']['exif']['cameraModel'], res['meta']['exif'].get('gps')
+    res['meta']['exif'].get('orientation')      # None — тег снят
+    # EXIF самого файла нового блоба (то же, что читает актуализация)
+    from Albums_Blobs_Exif import AlbumsBlobsExif
+    exif = AlbumsBlobsExif(pa.albums.blobs)
+    with open(pa.albums.blobs.blobPath(res['blob'], kind='photo'),
+              'rb') as f:
+        exif.fromBody(f.read())   # cameraMake, dateTaken, exposure, gps...
     # 11.24: фото всех подпапок для «Смотреть всё»
     pa.albums.byName('bunkery').deepPhotosInfo()   # (сколько фото, обложка)
     [(a.path(), n) for a, n in pa.albums.byName('bunkery')

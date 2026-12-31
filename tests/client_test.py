@@ -1815,6 +1815,10 @@ baseJsAuto = open(os.path.join(JS, 'ModuleBase.js'), encoding='utf-8').read()
 folderJsAuto = open(os.path.join(JS, 'ModFolder.js'), encoding='utf-8').read()
 allTileTpl = open(os.path.join(TPL, 'w_folder_all_tile.html'),
                   encoding='utf-8').read()
+allCardTpl = open(os.path.join(TPL, 'w_folder_all_card.html'),
+                  encoding='utf-8').read()
+treeJsAuto = open(os.path.join(JS, 'ModAlbumTree.js'),
+                  encoding='utf-8').read()
 ck.check('11.23: в карточке фото две кнопки поворота, поворот сохраняется',
          'photo_card_rotate' in cardTplAuto and
          "ui.photoCard.onRotate('ccw')" in cardTplAuto and
@@ -1829,6 +1833,16 @@ ck.check('11.23: в карточке фото две кнопки поворот
          'onRotated' in cardJsAuto and
          'async open(photo, onSaved=null, context=null, onRotated=null)' in
          cardJsAuto)
+ck.check('11.23: поворот пересобирает слайд просмотрщика с новыми '
+         'размерами (без искажения пропорций)',
+         'export function patchRotatedData(data, resp)' in viewerJsKeys and
+         'patchRotatedData(data, resp)' in viewerJsKeys and
+         'const source = pswp.options ? pswp.options.dataSource : null' in
+         viewerJsKeys and
+         'patchRotatedData(source[index], resp)' in viewerJsKeys and
+         'pswp.refreshSlideContent(index)' in viewerJsKeys and
+         'pswp.updateSize(true)' in viewerJsKeys and
+         'rebuilt.push(index)' in viewerJsKeys)
 ck.check('11.23: повёрнутое фото обновляет плитки страницы и просмотрщик',
          'export function applyViewerRotated(pswp, oldHash, resp)' in
          viewerJsKeys and
@@ -1847,23 +1861,37 @@ ck.check('11.24: плитка «Смотреть всё» есть в шабло
          'START BLOCK: cover_img' in allTileTpl and
          'Смотреть всё' in allTileTpl and
          "ui.pushUiEvent('viewAll')" in allTileTpl and
+         'allTileHtml(folder)' in baseJsAuto and
          'allTileHtml(folder)' in folderJsAuto and
          "if (folder['allPhotosCount'] > 0)" in folderJsAuto and
          "case 'viewAll':" in folderJsAuto and
-         'async onViewAll()' in folderJsAuto and
-         "'/api/folder/all-photos'" in folderJsAuto and
-         'slideDataFromRow(row)' in folderJsAuto and
+         'async onViewAll()' in baseJsAuto and
+         "'/api/folder/all-photos'" in baseJsAuto and
+         'slideDataFromRow(row)' in baseJsAuto and
          '.folder_all_tile {' in cssAuto and
          '.folder_all_label {' in cssAuto)
+ck.check('11.24: карточка «Смотреть всё» есть и на странице «Альбомы»',
+         os.path.isfile(os.path.join(TPL, 'w_folder_all_card.html')) and
+         'START BLOCK: cover_img' in allCardTpl and
+         'Смотреть всё' in allCardTpl and
+         "ui.pushUiEvent('viewAll')" in allCardTpl and
+         'album_card_all' in allCardTpl and
+         'allCardHtml(folder)' in baseJsAuto and
+         "this.ui.tplOpen('w_folder_all_card.html')" in baseJsAuto and
+         'allCardHtml(folder)' in treeJsAuto and
+         "if ((folder['allPhotosCount'] || 0) > 0)" in treeJsAuto and
+         "case 'viewAll':" in treeJsAuto and
+         'return this.onViewAll()' in treeJsAuto and
+         '.album_card_all {' in cssAuto)
 ck.check('11.24: режим «Смотреть всё» открывает просмотрщик без DOM-плиток',
          'export async function lightboxOpen(gallery, onRegister=null, ' \
          'items=null)' in viewerJsKeys and
          'options.dataSource = items' in viewerJsKeys and
-         'lightboxOpen(null, (lightbox, pswp) =>' in folderJsAuto and
+         'lightboxOpen(null, (lightbox, pswp) =>' in baseJsAuto and
          'registerViewerUi(lightbox, pswp, this.ui, options), items)' in
-         folderJsAuto and
-         "options['viewAll'] = true" in folderJsAuto and
-         "'folderPath': row['folderPath'] || ''" in folderJsAuto and
+         baseJsAuto and
+         "options['viewAll'] = true" in baseJsAuto and
+         "'folderPath': row['folderPath'] || ''" in baseJsAuto and
          "'photoLink': (hash, path) =>" in baseJsAuto)
 ck.check('11.24: кнопка Random есть только в этом режиме и зелёная когда '
          'включена',
