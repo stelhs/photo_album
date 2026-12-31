@@ -17,8 +17,10 @@
                        screen" button in the bottom right corner of the
                        photo viewer (11.22); in full screen the corners
                        look inwards (viewer_fs_exit)
-       random_icon   - the "Random" button of the "view all" mode
-                       (11.24): grey when off, green when on
+       random_icon   - the round icon of the "Random" button of the
+                       "view all" mode (11.24): grey when off, green when
+                       on; the caption under the icon shows on hover
+                       ("Случайный порядок фотографий")
        edit_icon     - the pencil in a circle: the photo card (11.3.2)
        delete_icon   - the bin in a circle: delete the photo (11.3.2)
        link_icon     - the chain links in a circle: copy the address of
@@ -155,7 +157,19 @@
      is picked at random; the round label turns green while the mode
      is on -->
 <!-- START BLOCK: random_icon -->
-    <span class="viewer_random">Random</span>
+    <span class="viewer_circle viewer_random_circle">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+             width="17" height="17" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round">
+            <path d="M16 3h5v5"/>
+            <path d="M4 20L21 3"/>
+            <path d="M21 16v5h-5"/>
+            <path d="M15 15l6 6"/>
+            <path d="M4 4l5 5"/>
+        </svg>
+        <span class="viewer_random_tip">Случайный порядок фотографий</span>
+    </span>
 <!-- END BLOCK: random_icon -->
 
 <!-- The pencil of the viewer: opens the card of the photo (11.3.2) -->

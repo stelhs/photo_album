@@ -743,6 +743,27 @@ ck.check('the tile circle selects the photo instead of opening it (11.8)',
              cssJs.index('.photo_tile.selectable.selected .photo_check')] and
          'data-name="{name}"' in editTileTpl and
          '<span class="photo_check" data-name="{name}"' in videoEditTpl)
+ck.check('весь ряд фото в правке папки отмечается одной птичкой слева '
+         '(11.24)',
+         'photo_grid photo_edit_rows' in folderTpl2 and
+         'id="photo_edit_grid"' in folderTpl2 and
+         '.photo_edit_rows {' in cssJs and
+         'padding-left: 34px;' in cssJs and
+         '.row_check {' in cssJs and
+         '.row_check_all {' in cssJs and
+         '.row_check_part {' in cssJs and
+         'editGridRows()' in folderJs2 and
+         'applyRowChecks()' in folderJs2 and
+         'onRowSelect(names)' in folderJs2 and
+         'attachRowChecks()' in folderJs2 and
+         'this.rowCheckResize' in folderJs2 and
+         "tick.className = 'row_check'" in folderJs2 and
+         'this.applyRowChecks()' in folderJs2 and
+         'this.attachRowChecks()' in folderJs2 and
+         "tick.classList.add('row_check_all')" in folderJs2 and
+         "tick.classList.add('row_check_part')" in folderJs2 and
+         "window.addEventListener('resize', this.rowCheckResize)" in
+         folderJs2)
 ck.check('a warning of the status page deletes its file (17.10.1)',
          'warningDelete' in warnTpl and
          '{index}' in warnTpl and
@@ -1819,6 +1840,10 @@ allCardTpl = open(os.path.join(TPL, 'w_folder_all_card.html'),
                   encoding='utf-8').read()
 treeJsAuto = open(os.path.join(JS, 'ModAlbumTree.js'),
                   encoding='utf-8').read()
+albumTreeTpl = open(os.path.join(TPL, 'mod_album_tree.html'),
+                    encoding='utf-8').read()
+folderTpl = open(os.path.join(TPL, 'mod_folder.html'),
+                 encoding='utf-8').read()
 ck.check('11.23: в карточке фото две кнопки поворота, поворот сохраняется',
          'photo_card_rotate' in cardTplAuto and
          "ui.photoCard.onRotate('ccw')" in cardTplAuto and
@@ -1870,6 +1895,23 @@ ck.check('11.24: плитка «Смотреть всё» есть в шабло
          'slideDataFromRow(row)' in baseJsAuto and
          '.folder_all_tile {' in cssAuto and
          '.folder_all_label {' in cssAuto)
+ck.check('11.24: «Смотреть всё» обособлена — своя строка над остальными, '
+         'отступ и линия под ней',
+         'START BLOCK: folder_all_section' in albumTreeTpl and
+         'folder_all_box folder_all_box_cards' in albumTreeTpl and
+         'START BLOCK: folder_all_section' in folderTpl and
+         'folder_all_box folder_all_box_tiles' in folderTpl and
+         "tpl.assign('folder_all_section'," in treeJsAuto and
+         "tpl.assign('folder_all_section'," in folderJsAuto and
+         albumTreeTpl.index('folder_all_section') <
+         albumTreeTpl.index('id="folder_list"') and
+         folderTpl.index('folder_all_section') <
+         folderTpl.index('class="folder_tiles"') and
+         '.folder_all_box {' in cssAuto and
+         'border-bottom: 1px solid rgba(90,170,235,0.3);' in cssAuto and
+         'margin-bottom: 16px;' in cssAuto and
+         '.folder_all_box_tiles {' in cssAuto and
+         '.folder_all_box_cards {' in cssAuto)
 ck.check('11.24: карточка «Смотреть всё» есть и на странице «Альбомы»',
          os.path.isfile(os.path.join(TPL, 'w_folder_all_card.html')) and
          'START BLOCK: cover_img' in allCardTpl and
@@ -1896,7 +1938,6 @@ ck.check('11.24: режим «Смотреть всё» открывает пр�
 ck.check('11.24: кнопка Random есть только в этом режиме и зелёная когда '
          'включена',
          'START BLOCK: random_icon' in viewerTplAuto and
-         'Random' in viewerTplAuto and
          'export function registerRandomButton(lightbox, pswp, provider, ' \
          'options)' in viewerJsKeys and
          'if (!options || !options.viewAll)' in viewerJsKeys and
@@ -1911,7 +1952,26 @@ ck.check('11.24: кнопка Random есть только в этом режи�
          'pswp.randomHistory.push(from)' in viewerJsKeys and
          'pswp.randomHistory.pop()' in viewerJsKeys and
          'pswp.randomHistory = pswp.randomOn ?' in viewerJsKeys and
-         '.viewer_random_on .viewer_random {' in cssAuto and
+         '.viewer_random_on .viewer_random_circle {' in cssAuto and
          'background-color: #35b46c;' in cssAuto)
+ck.check('11.24: Random — круглая пиктограмма, подпись всплывает снизу при '
+         'наведении',
+         'viewer_circle viewer_random_circle' in viewerTplAuto and
+         '<svg' in viewerTplAuto.split('START BLOCK: random_icon')[1] and
+         'viewer_random_tip' in viewerTplAuto and
+         'Случайный порядок фотографий' in viewerTplAuto and
+         'Random' not in viewerTplAuto.split('START BLOCK: random_icon')[1]
+         .split('END BLOCK: random_icon')[0] and
+         "el.style.overflow = 'visible'" in viewerJsKeys and
+         'el.title' not in viewerJsKeys.split(
+             'export function syncRandomButton')[1].split('export function')[0]
+         and
+         'el.setAttribute(\'aria-label\', \'Случайный порядок '
+         'фотографий\')' in viewerJsKeys and
+         '.viewer_random_circle {' in cssAuto and
+         '.viewer_random_tip {' in cssAuto and
+         'top: 38px;' in cssAuto and
+         '.viewer_random_btn:hover .viewer_random_tip,' in cssAuto and
+         '.viewer_random_btn:focus .viewer_random_tip {' in cssAuto)
 
 ck.finish('client checks')

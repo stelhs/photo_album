@@ -26,6 +26,8 @@
        archive_video_ready - a ready video archive frame
        download_subfolders - the "with subfolders" checkbox (packing)
        folders_section     - subfolders section, folder_row repeats
+       folder_all_section  - the card "Смотреть всё" (11.24): its own row
+                             above the cards, {html} of w_folder_all_card
        photos_section      - photos section, photo_row repeats
        videos_section      - videos section, video_row repeats
        empty_folder        - stub "the folder has no media yet"
@@ -96,6 +98,13 @@
                     </svg></a>
             </span>
         </div>
+        <!-- 11.24: "Смотреть всё" stands apart from the folder cards:
+             its own row above them, a gap and a separating line under it -->
+        <!-- START BLOCK: folder_all_section -->
+            <div class="folder_all_box folder_all_box_cards">
+                {html}
+            </div>
+        <!-- END BLOCK: folder_all_section -->
         <div class="album_list album_cols_{cols}" id="folder_list">
             <!-- START BLOCK: folder_row -->
                 {html}

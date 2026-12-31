@@ -53,6 +53,8 @@ export class ModFolder extends ModuleBase {
         this.moreObserver = null
         // 11.7: the big photo of the edit mode (null when it is closed)
         this.editViewer = null
+        // 11.24: the listener of the window size for the row ticks
+        this.rowCheckResize = null
         // the overlay is closed when the page is left or Escape is hit
         window.addEventListener('hashchange', () => this.closeEditViewer())
         document.addEventListener('keydown', (e) => {
@@ -177,9 +179,11 @@ export class ModFolder extends ModuleBase {
         const children = folder['folders'] || []
         if (children.length) {
             tpl.assign('folders_section')
-            // 11.24: the tile "Смотреть всё" of the subfolder photos
+            // 11.24: the tile "Смотреть всё" of the subfolder photos is
+            // the first one and apart from the rest: its own row above
+            // the tiles (with a gap and a separating line)
             if (folder['allPhotosCount'] > 0)
-                tpl.assign('folder_tile',
+                tpl.assign('folder_all_section',
                            {'html': this.allTileHtml(folder)})
             for (let row of children)
                 tpl.assign('folder_tile',
@@ -243,6 +247,9 @@ export class ModFolder extends ModuleBase {
                 this.initLightbox(openPhotoHash, openIndex)
                 this.initVideos(videos, openVideoHash, shareMaxSize)
                 this.watchMore()
+            } else {
+                // 11.24: the tick of a whole row of the photo grid
+                this.attachRowChecks()
             }
             if (inProgress) {
                 const boxEl = $$('archive_status')
@@ -649,6 +656,103 @@ export class ModFolder extends ModuleBase {
             boxChk.textContent = on ? '\u2713' : ''
             boxChk.classList.toggle('selected', on)
         }
+        // 11.24: the ticks of the rows show how much of each row is marked
+        this.applyRowChecks()
+    }
+
+    // 11.24: the tick of a whole row of the photo grid in edit mode. The
+    // grid is a flowing set of tiles (the number of the columns depends
+    // on the width of the screen), so the rows are read from the layout:
+    // the tiles with the same top belong to one row
+    editGridRows() {
+        const grid = $$('photo_edit_grid')
+        if (!grid)
+            return []
+        const rows = []
+        let row = null
+        let rowTop = null
+        for (let tile of grid.querySelectorAll('.photo_tile')) {
+            const top = tile.offsetTop
+            if (!row || Math.abs(top - rowTop) > 2) {
+                row = []
+                rowTop = top
+                rows.push(row)
+            }
+            row.push(tile)
+        }
+        return rows
+    }
+
+    // 11.24: builds the ticks of the rows again (after the page is drawn
+    // and when the window changes its width) and shows the marks of the
+    // selected photos: the whole row is marked, a part of it, or nothing
+    applyRowChecks() {
+        const grid = $$('photo_edit_grid')
+        if (!grid)
+            return
+        for (let old of Array.from(grid.querySelectorAll('.row_check')))
+            old.remove()
+        for (let row of this.editGridRows()) {
+            const names = row.map(tile => tile.dataset.name)
+            let top = Infinity
+            let bottom = -Infinity
+            let marked = 0
+            for (let tile of row) {
+                top = Math.min(top, tile.offsetTop)
+                bottom = Math.max(bottom,
+                                  tile.offsetTop + tile.offsetHeight)
+                if (this.selected.has(tile.dataset.name))
+                    marked += 1
+            }
+            const whole = marked > 0 && marked === row.length
+            const tick = document.createElement('span')
+            tick.className = 'row_check'
+            if (whole)
+                tick.classList.add('row_check_all')
+            else if (marked > 0)
+                tick.classList.add('row_check_part')
+            tick.textContent = whole ? '\u2713' :
+                (marked > 0 ? '\u2013' : '')
+            tick.title = whole ? 'Снять отметку с ряда' :
+                'Отметить весь ряд'
+            tick.style.top = Math.round(top + (bottom - top - 26) / 2) +
+                'px'
+            tick.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                this.onRowSelect(names)
+            })
+            grid.appendChild(tick)
+        }
+    }
+
+    // 11.24: a click on the tick of a row marks the whole row at once;
+    // when the whole row is marked already, the click unmarks it
+    onRowSelect(names) {
+        if (!names || !names.length)
+            return
+        const whole = names.every(name => this.selected.has(name))
+        for (let name of names) {
+            if (whole)
+                this.selected.delete(name)
+            else
+                this.selected.add(name)
+        }
+        this.selectionError('')
+        this.applySelectionDom()
+    }
+
+    // 11.24: the rows depend on the width of the screen, so the ticks
+    // are built again when the window changes its size
+    attachRowChecks() {
+        this.applyRowChecks()
+        if (this.rowCheckResize)
+            return
+        this.rowCheckResize = () => {
+            if ($$('photo_edit_grid'))
+                this.applyRowChecks()
+        }
+        window.addEventListener('resize', this.rowCheckResize)
     }
 
     // ----- 11.7: the big photo of the folder edit mode -----

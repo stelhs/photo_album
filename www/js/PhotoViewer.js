@@ -1101,10 +1101,9 @@ export function syncRandomButton(pswp) {
         return
     const on = !!pswp.randomOn
     el.classList.toggle('viewer_random_on', on)
-    const title = on ? 'Случайный порядок включён' :
-                       'Показывать фото в случайном порядке'
-    el.title = title
-    el.setAttribute('aria-label', 'Random')
+    // 11.24: the caption of the button is a tooltip of its own (below the
+    // icon, on hover), so the browser's title is not used
+    el.setAttribute('aria-label', 'Случайный порядок фотографий')
 }
 
 
@@ -1122,6 +1121,9 @@ export function registerRandomButton(lightbox, pswp, provider, options) {
         onInit: (el, pswp) => {
             el.style.color = '#fff'
             el.style.padding = '8px'
+            // 11.24: the caption under the icon is drawn outside the
+            // button box (the button clips its content by itself)
+            el.style.overflow = 'visible'
             el.classList.add('viewer_random_btn')
             pswp.randomButton = el
             pswp.randomOn = false

@@ -110,11 +110,11 @@ export class ModAlbumTree extends ModuleBase {
              'videos': folder['videoCount'] || 0})
         if (folders.length) {
             tpl.assign('folders_section')
-            // 11.24: the card "Смотреть всё" goes first: the viewer of
-            // the photos of all subfolders of this folder (the same tile
-            // as on the folder page)
+            // 11.24: the card "Смотреть всё" goes FIRST and apart from
+            // the folder cards: its own row above them (with a gap and a
+            // separating line), then the cards of the subfolders
             if ((folder['allPhotosCount'] || 0) > 0)
-                tpl.assign('folder_row',
+                tpl.assign('folder_all_section',
                            {'html': this.allCardHtml(folder)})
             for (let row of folders)
                 tpl.assign('folder_row',

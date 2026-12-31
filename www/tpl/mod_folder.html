@@ -20,11 +20,14 @@
        share_box         - the view link block (subblocks below)
        edit_box          - the folder edit form
        folders_section   - subfolders (folder_tile repeats)
+       folder_all_section - the tile "Смотреть всё" (11.24): its own row
+                           above the tiles, {html} of w_folder_all_tile
        selection_toolbar - bulk operations bar (edit mode): select
                            all, select none, copy, move, tags and
                            "Удалить выбранные"
        photo_grid        - photo grid (photo_row repeats)
-       photo_edit_grid   - photo grid in edit mode (photo_edit_row)
+       photo_edit_grid   - photo grid in edit mode (photo_edit_row),
+                           with the tick of a whole row on the left
        video_grid        - video grid (video_row repeats)
        video_edit_grid   - video grid in edit mode (video_edit_row)
        no_photos         - stub "no photos and videos"
@@ -261,6 +264,13 @@
     <!-- Subfolders -->
     <!-- START BLOCK: folders_section -->
         <div class="section_title">Подпапки</div>
+        <!-- 11.24: "Смотреть всё" is not mixed with the subfolder tiles:
+             its own row above them, a gap and a separating line under it -->
+        <!-- START BLOCK: folder_all_section -->
+            <div class="folder_all_box folder_all_box_tiles">
+                {html}
+            </div>
+        <!-- END BLOCK: folder_all_section -->
         <div class="folder_tiles">
             <!-- START BLOCK: folder_tile -->
                 {html}
@@ -312,9 +322,11 @@
         </div>
     <!-- END BLOCK: video_grid -->
 
-    <!-- Photo grid (edit mode): select, delete, metadata -->
+    <!-- Photo grid (edit mode): select, delete, metadata.
+         11.24: the grid keeps a column on the left for the tick of a
+         whole row (photo_edit_rows -> span.row_check, made by the page) -->
     <!-- START BLOCK: photo_edit_grid -->
-        <div class="photo_grid" id="photo_edit_grid">
+        <div class="photo_grid photo_edit_rows" id="photo_edit_grid">
             <!-- START BLOCK: photo_edit_row -->
                 {html}
             <!-- END BLOCK: photo_edit_row -->
