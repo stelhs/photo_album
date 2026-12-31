@@ -1678,6 +1678,22 @@ ck.check('11.16: +/- меняют масштаб, стрелки двигают 
          'if (panSlideBy(pswp, dx, dy))' in viewerJsKeys and
          'registerKeyboardControls(lightbox, pswp, provider)' in
          viewerJsKeys)
+ck.check('11.16: * вписывает фото в экран, / показывает пиксель в пиксель '
+         '(1:1), и после * стрелки снова листают фото',
+         'export function fitSlide(pswp)' in viewerJsKeys and
+         'export function actualSizeSlide(pswp)' in viewerJsKeys and
+         'const fit = levels.fit || levels.initial || 1' in viewerJsKeys and
+         'slide.zoomTo(fit, null, 200)' in viewerJsKeys and
+         'const next = Math.min(1, max)' in viewerJsKeys and
+         "if (key == '*' || e.code == 'NumpadMultiply' ||" in viewerJsKeys and
+         "(e.code == 'Digit8' && e.shiftKey))" in viewerJsKeys and
+         'fitSlide(pswp)' in viewerJsKeys and
+         "if (key == '/' || e.code == 'Slash' || "
+         "e.code == 'NumpadDivide')" in viewerJsKeys and
+         'actualSizeSlide(pswp)' in viewerJsKeys and
+         # the arrows pan only a photo that is bigger than the screen:
+         # after "*" the photo fits, so they switch the photos again
+         '!(slide.currZoomLevel > slide.zoomLevels.fit)' in viewerJsKeys)
 videoOnKey = ''
 if 'this.onKey = (e) => {' in videoJsKeys:
     videoOnKey = videoJsKeys.split('this.onKey = (e) => {', 1)[1]

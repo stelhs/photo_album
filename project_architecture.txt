@@ -1611,9 +1611,13 @@ START BLOCK / END BLOCK).
       registerKeyboardControls вешает pswp.on('keydown') ДО разбора клавиш
       PhotoSwipe (ev.preventDefault() гасит его обработку): «+»/«-» (и
       «=»/«_») — zoomSlideBy (slide.zoomTo(next, null, 200), шаг ×1.25,
-      в пределах [fit, max]); стрелки — panSlideBy (slide.pan -> panTo,
+      в пределах [fit, max]); «*» — fitSlide (вписать в экран:
+      zoomTo(zoomLevels.fit)), «/» — actualSizeSlide (пиксель в пиксель:
+      zoomTo(1); клавиши ловятся и по e.code: NumpadMultiply, Shift+Digit8,
+      Slash, NumpadDivide); стрелки — panSlideBy (slide.pan -> panTo,
       шаг 80 px, с Shift 240) только когда фото увеличено (currZoomLevel >
-      fit; иначе событие не гасится и стрелки PhotoSwipe листают фото);
+      fit; иначе событие не гасится и стрелки PhotoSwipe листают фото —
+      после «*» это снова так);
       F / «а» — toggleViewerFullscreen (pswp.element.requestFullscreen),
       Escape в полном экране сначала выходит из него (как в видео, 12.9);
       Escape без полного экрана остаётся PhotoSwipe).

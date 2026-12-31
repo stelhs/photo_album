@@ -895,9 +895,10 @@ export function registerAutoplayButton(lightbox, pswp, provider) {
 
 
 // 11.16: the keyboard of the photo viewer (the owner's requirement):
-// "+"/"-" change the zoom, the arrow keys move the photo when it is
-// bigger than the screen (when it fits, the arrows switch the photos as
-// before), F makes the viewer full screen and Escape leaves the full
+// "+"/"-" change the zoom, "*" fits the photo into the screen and "/"
+// shows it pixel to pixel (1:1), the arrow keys move the photo when it
+// is bigger than the screen (when it fits, the arrows switch the photos
+// as before), F makes the viewer full screen and Escape leaves the full
 // screen first (as the video viewer does, 12.8)
 const KEY_ZOOM_STEP = 1.25
 const KEY_PAN_STEP = 80
@@ -918,6 +919,39 @@ export function zoomSlideBy(pswp, factor) {
         next = max
     if (next < min)
         next = min
+    if (Math.abs(next - current) < 0.001)
+        return
+    slide.zoomTo(next, null, 200)
+}
+
+
+// 11.16: "*": the photo is fitted into the screen again (the smallest
+// zoom level of the slide). A photo that fits the screen is panned by
+// nobody, so the arrows switch the photos again
+export function fitSlide(pswp) {
+    const slide = pswp ? pswp.currSlide : null
+    if (!slide || !slide.isZoomable || !slide.isZoomable())
+        return
+    const levels = slide.zoomLevels || {}
+    const fit = levels.fit || levels.initial || 1
+    const current = slide.currZoomLevel || fit
+    if (Math.abs(fit - current) < 0.001)
+        return
+    slide.zoomTo(fit, null, 200)
+}
+
+
+// 11.16: "/": the photo pixel to pixel (1:1) - the zoom level 1 of
+// PhotoSwipe shows one pixel of the picture as one pixel of the screen
+// (a strong zoom, so the viewer loads the original file by itself)
+export function actualSizeSlide(pswp) {
+    const slide = pswp ? pswp.currSlide : null
+    if (!slide || !slide.isZoomable || !slide.isZoomable())
+        return
+    const levels = slide.zoomLevels || {}
+    const max = levels.max || 1
+    const next = Math.min(1, max)
+    const current = slide.currZoomLevel || levels.fit || next
     if (Math.abs(next - current) < 0.001)
         return
     slide.zoomTo(next, null, 200)
@@ -1184,6 +1218,20 @@ export function registerKeyboardControls(lightbox, pswp, provider) {
         if (key == '-' || key == '_') {
             ev.preventDefault()
             zoomSlideBy(pswp, 1 / KEY_ZOOM_STEP)
+            return
+        }
+        // 11.16: "*" fits the photo into the screen, "/" shows it pixel
+        // to pixel (1:1). The keys are also read by their place on the
+        // keyboard (e.code): on the Russian layout the key "/" types "."
+        if (key == '*' || e.code == 'NumpadMultiply' ||
+                (e.code == 'Digit8' && e.shiftKey)) {
+            ev.preventDefault()
+            fitSlide(pswp)
+            return
+        }
+        if (key == '/' || e.code == 'Slash' || e.code == 'NumpadDivide') {
+            ev.preventDefault()
+            actualSizeSlide(pswp)
             return
         }
         if (key != 'ArrowLeft' && key != 'ArrowRight' &&
