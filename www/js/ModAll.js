@@ -3,6 +3,7 @@ import { Ui } from './Ui.js'
 import { assignTileCaption, cameraLabel } from './Caption.js'
 import { tagsHtml } from './Tags.js'
 import { ThumbQueue } from './ThumbQueue.js'
+import { busyEnd, busyStart } from './Busy.js'
 import { mediaHashOfUrl } from './PhotoViewer.js'
 import { openVideoViewer, videoItemsFromRows, videoTileHtml }
     from './PhotoViewer_Video.js'
@@ -34,6 +35,14 @@ export class ModAll extends ModuleBase {
         // 11.25: the videos of the whole subtree handed to the video
         // viewer on the first click (null until then)
         this.videoItems = null
+        // 11.25: the photos of the whole subtree for the viewer: asked
+        // for once and kept (a click on the next photo opens the viewer
+        // at once, without asking the server again)
+        this.photosCache = null
+        this.photosLoading = null
+        // 11.25: the photo to open after the page is drawn again (the
+        // viewer after a photo was deleted from it)
+        this.pendingOpenHash = null
         this.lightbox = null
     }
 
@@ -47,6 +56,8 @@ export class ModAll extends ModuleBase {
         this.loaded = 0
         this.loadingMore = false
         this.videoItems = null
+        this.photosCache = null
+        this.photosLoading = null
         const resp = await this.ui.requestGet('/api/folder/all-media', {
             'path': this.path, 'offset': 0, 'limit': ModAll.PAGE})
         this.path = resp['path'] || this.path
@@ -68,15 +79,112 @@ export class ModAll extends ModuleBase {
         if (this.loaded < this.total)
             tpl.assign('more_btn')
         const result = tpl.result()
-        const openHash = args['photo'] || null
+        const openHash = args['photo'] || this.pendingOpenHash || null
+        this.pendingOpenHash = null
         setTimeout(() => {
             this.bindGroups()
             this.updateMore()
             this.watchMore()
-            if (openHash)
+            if (openHash) {
                 this.onViewAll(openHash)
+            } else {
+                // 11.25: the photos of the whole subtree are asked for in
+                // the background, quietly: the click on a tile then opens
+                // the viewer at once
+                this.allPhotos(true).catch((err) => {})
+            }
         }, 0)
         return result
+    }
+
+    // 11.25: the photos of the whole subtree for the viewer. The rows are
+    // kept for the next clicks, and the portions after the first are
+    // asked for in parallel (a big subtree is several portions)
+    async allPhotos(quiet=false) {
+        if (this.photosCache)
+            return this.photosCache
+        if (this.photosLoading)
+            return await this.photosLoading
+        this.photosLoading = this.fetchAllPhotos(quiet)
+        try {
+            const rows = await this.photosLoading
+            this.photosCache = rows
+            return rows
+        } finally {
+            this.photosLoading = null
+        }
+    }
+
+    async fetchAllPhotos(quiet=false) {
+        const first = await this.ui.requestGet('/api/folder/all-photos', {
+            'path': this.path, 'offset': 0, 'limit': 500}, quiet)
+        const total = Math.min(first['total'] || 0, 10000)
+        const rows = (first['photos'] || []).slice()
+        const rest = []
+        for (let offset = rows.length; offset < total; offset += 500) {
+            rest.push(this.ui.requestGet('/api/folder/all-photos', {
+                'path': this.path, 'offset': offset, 'limit': 500}, quiet))
+        }
+        if (rest.length) {
+            const pages = await Promise.all(rest)
+            for (let page of pages) {
+                for (let row of (page['photos'] || []))
+                    rows.push(row)
+            }
+        }
+        return rows
+    }
+
+    // 11.25: the viewer of the page takes the cached rows of the subtree;
+    // while they are on their way the spinner shows that the click went
+    // through
+    async viewAllRows() {
+        if (this.photosCache)
+            return this.photosCache
+        busyStart(this.ui, 250)
+        try {
+            return await this.allPhotos()
+        } finally {
+            busyEnd()
+        }
+    }
+
+    // 11.25: the bin of the viewer of the page "Смотреть всё": the photo
+    // is deleted from ITS folder (the folderPath of the slide), the list
+    // of the slides is dropped and the viewer opens the photo that took
+    // its place
+    async deleteSlidePhoto(data) {
+        const linkName = data['photoName'] || ''
+        const folderPath = data['folderPath'] || ''
+        if (!linkName || !folderPath)
+            return
+        if (!confirm(sprintf('Удалить фотографию «%s»?', linkName)))
+            return
+        const pswp = this.lightbox ? this.lightbox.pswp : null
+        const index = pswp ? pswp.currIndex : 0
+        const items = (pswp && pswp.options &&
+                       pswp.options.dataSource) ?
+            pswp.options.dataSource : []
+        let nextHash = ''
+        for (let i = index + 1; i < items.length; i++) {
+            if (items[i] && items[i].photoHash) {
+                nextHash = items[i].photoHash
+                break
+            }
+        }
+        try {
+            await this.ui.requestPost('/api/folder/photo/delete', {
+                'path': folderPath, 'linkName': linkName})
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            alert(err.message || err)
+            return
+        }
+        this.photosCache = null
+        this.pendingOpenHash = nextHash || null
+        this.stopLightbox()
+        await this.ui.render()
     }
 
     // 11.25: the counts of the whole walk in the header of the page
@@ -305,20 +413,57 @@ export class ModAll extends ModuleBase {
                     group['photos'] || [])
                 last['videos'] = (last['videos'] || []).concat(
                     group['videos'] || [])
-                const el = box.lastElementChild
-                if (el && el.parentNode)
-                    el.parentNode.removeChild(el)
-                box.insertAdjacentHTML('beforeend', this.groupHtml(last))
+                // 11.25: only the new tiles are added to the group: the
+                // tiles that are already on the page stay (they are not
+                // built again and their thumbnails are not lost)
+                this.appendToGroup(box.lastElementChild, group)
             } else {
                 this.groups.push(group)
                 box.insertAdjacentHTML('beforeend', this.groupHtml(group))
+                ThumbQueue.attach(box.lastElementChild)
             }
         }
-        const fresh = box.lastElementChild
-        if (fresh)
-            ThumbQueue.attach(fresh)
         this.bindGroups()
         return added
+    }
+
+    // 11.25: the rows of a folder that a portion cut in the middle go to
+    // the grids of its group
+    appendToGroup(el, group) {
+        if (!el)
+            return
+        const photos = group['photos'] || []
+        const videos = group['videos'] || []
+        if (photos.length) {
+            let grid = el.querySelector('.all_group_grid:not(.video_grid)')
+            if (!grid) {
+                grid = document.createElement('div')
+                grid.className = 'photo_grid all_group_grid'
+                const videoGrid = el.querySelector('.video_grid')
+                if (videoGrid)
+                    el.insertBefore(grid, videoGrid)
+                else
+                    el.appendChild(grid)
+            }
+            const html = []
+            for (let row of photos)
+                html.push(this.photoTileHtml(row))
+            grid.insertAdjacentHTML('beforeend', html.join(''))
+            ThumbQueue.attach(grid)
+        }
+        if (videos.length) {
+            let grid = el.querySelector('.video_grid')
+            if (!grid) {
+                grid = document.createElement('div')
+                grid.className = 'photo_grid video_grid all_group_grid'
+                el.appendChild(grid)
+            }
+            const html = []
+            for (let row of videos)
+                html.push(videoTileHtml(this.ui, row))
+            grid.insertAdjacentHTML('beforeend', html.join(''))
+            ThumbQueue.attach(grid)
+        }
     }
 
     updateMore() {

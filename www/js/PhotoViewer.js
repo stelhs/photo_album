@@ -1039,7 +1039,9 @@ export function registerFullscreenButton(lightbox, pswp, provider) {
         html: provider.tplRender('photo_viewer.html', 'fullscreen_icon'),
         onInit: (el, pswp) => {
             el.style.color = '#fff'
-            el.style.padding = '8px'
+            // 11.25: a square of its own (the size is in the CSS), not a
+            // round button: nothing to pad
+            el.style.padding = '0px'
             el.classList.add('viewer_fs_btn')
             el.setAttribute('role', 'button')
             pswp.fullscreenButton = el

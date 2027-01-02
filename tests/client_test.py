@@ -1816,8 +1816,16 @@ ck.check('11.22: круглая кнопка full screen внизу справа
          viewerJsKeys and
          "el.classList.toggle('viewer_fs_on', on)" in viewerJsKeys and
          '.pswp .viewer_fs_btn {' in cssAuto and
-         'right: 16px;' in cssAuto and
+         'right: 12px;' in cssAuto and
          'bottom: 12px;' in cssAuto and
+         # 11.25: a square with the four corners (as on YouTube), not a
+         # circle, the size of a top button
+         'viewer_fs_box' in viewerTplAuto and
+         'viewer_circle viewer_fs_circle' not in viewerTplAuto and
+         '.viewer_fs_box {' in cssAuto and
+         'width: 44px;' in cssAuto and
+         'width: 52px;' in cssAuto and
+         '.viewer_fs_box svg {' in cssAuto and
          '.viewer_fs_btn .viewer_fs_exit {' in cssAuto and
          '.viewer_fs_btn.viewer_fs_on .viewer_fs_enter {' in cssAuto and
          # a tap on the photo toggles the panel with the buttons in the
@@ -1869,6 +1877,7 @@ allCardShareTpl = open(os.path.join(TPL, 'w_folder_all_card_share.html'),
                        encoding='utf-8').read()
 allJs = open(os.path.join(JS, 'ModAll.js'), encoding='utf-8').read()
 uiJsAll = open(os.path.join(JS, 'Ui.js'), encoding='utf-8').read()
+thumbJs = open(os.path.join(JS, 'ThumbQueue.js'), encoding='utf-8').read()
 ck.check('11.23: в карточке фото две кнопки поворота, поворот сохраняется',
          'photo_card_rotate' in cardTplAuto and
          "ui.photoCard.onRotate('ccw')" in cardTplAuto and
@@ -2023,6 +2032,38 @@ ck.check('11.25: страница «Смотреть всё» — папки п�
          '.all_groups {' in cssAuto and
          '.all_group_head {' in cssAuto and
          '.all_group_path.breadcrumbs {' in cssAuto)
+ck.check('11.25: в просмотрщике «Смотреть всё» есть корзина (фото из '
+         'его папки), список слайдов кэшируется и просится параллельно',
+         "'photoCanDelete': !!row['canDelete']" in baseJsAuto and
+         "'photoHash': row['hash'] || ''" in baseJsAuto and
+         "delete options['onDelete']" not in baseJsAuto and
+         'async deleteSlidePhoto(data)' in allJs and
+         "'/api/folder/photo/delete'" in allJs and
+         "'path': folderPath, 'linkName': linkName" in allJs and
+         'this.pendingOpenHash = nextHash || null' in allJs and
+         'this.pendingOpenHash = null' in allJs and
+         'args[\'photo\'] || this.pendingOpenHash' in allJs and
+         'async viewAllRows()' in baseJsAuto and
+         'async allPhotos(quiet=false)' in allJs and
+         'async fetchAllPhotos(quiet=false)' in allJs and
+         'this.photosCache = rows' in allJs and
+         'Promise.all(rest)' in allJs and
+         'busyStart(this.ui, 250)' in allJs and
+         'this.allPhotos(true).catch' in allJs and
+         'async viewAllRows() {' in allJs)
+ck.check('11.25: порция, разрезавшая папку, дописывает плитки, а не '
+         'пересобирает группу (плитки не теряют картинки), и очередь '
+         'миниатюр не встаёт из-за пропавшей картинки',
+         'appendToGroup(el, group)' in allJs and
+         'this.appendToGroup(box.lastElementChild, group)' in allJs and
+         'box.removeChild' not in allJs and
+         'el.parentNode.removeChild' not in allJs and
+         'appendToGroup(el, group)' in shareJs and
+         'this.appendToGroup(box.lastElementChild, group)' in shareJs and
+         'static TIMEOUT = 20000' in thumbJs and
+         'setTimeout(done, ThumbQueue.TIMEOUT)' in thumbJs and
+         'img.isConnected === false' in thumbJs and
+         'let finished = false' in thumbJs)
 ck.check('11.25: «Смотреть всё» у публичной ссылки — тоже страница с '
          'группами (и своя карточка-ссылка)',
          os.path.isfile(os.path.join(TPL, 'share_all.html')) and

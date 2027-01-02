@@ -22,6 +22,10 @@
 export class ThumbQueue {
     // 21.3: how many thumbnails are loading at the same time
     static LIMIT = 2
+    // 11.25: an image that never answers (a dropped connection, a tile
+    // taken off the page while it was loading) lets the next one go after
+    // this time: one lost picture must not hold the whole queue
+    static TIMEOUT = 20000
     static queue = []
     static active = 0
     static gen = 0
@@ -71,6 +75,8 @@ export class ThumbQueue {
     static push(img) {
         if (!img || img.dataset.thumbQueued || img.dataset.thumbDone)
             return
+        if (img.isConnected === false)
+            return
         if (ThumbQueue.paused) {
             // 21.7: not now: the observer looks at it again on resume()
             img.dataset.thumbSeen = ''
@@ -103,6 +109,9 @@ export class ThumbQueue {
                 ThumbQueue.active < ThumbQueue.LIMIT &&
                 ThumbQueue.queue.length) {
             const img = ThumbQueue.queue.shift()
+            // 11.25: a tile taken off the page is not loaded any more
+            if (img.isConnected === false)
+                continue
             const url = img.dataset.thumb || ''
             if (!url) {
                 img.dataset.thumbDone = '1'
@@ -110,7 +119,11 @@ export class ThumbQueue {
             }
             const gen = ThumbQueue.gen
             ThumbQueue.active++
+            let finished = false
             const done = () => {
+                if (finished)
+                    return
+                finished = true
                 // 21.3: a queue dropped by cancel() is not counted
                 if (gen != ThumbQueue.gen)
                     return
@@ -120,6 +133,9 @@ export class ThumbQueue {
             }
             img.addEventListener('load', done, {'once': true})
             img.addEventListener('error', done, {'once': true})
+            // 11.25: the browser may never tell about an image that is
+            // gone (a tile removed from the page): the queue goes on
+            setTimeout(done, ThumbQueue.TIMEOUT)
             // 21.7: a tile is the background: it never goes before the
             // photo the user is looking at
             img.fetchPriority = 'low'

@@ -770,26 +770,61 @@ class SharePage {
                         group['photos'] || [])
                     last['videos'] = (last['videos'] || []).concat(
                         group['videos'] || [])
-                    const el = box.lastElementChild
-                    if (el && el.parentNode)
-                        el.parentNode.removeChild(el)
-                    box.insertAdjacentHTML('beforeend',
-                                           this.groupHtml(last))
+                    // 11.25: only the new tiles are added to the group: the
+                    // tiles that are already on the page stay
+                    this.appendToGroup(box.lastElementChild, group)
                 } else {
                     this.groups.push(group)
                     box.insertAdjacentHTML('beforeend',
                                            this.groupHtml(group))
+                    ThumbQueue.attach(box.lastElementChild)
                 }
             }
             this.allLoaded += added
-            const fresh = box.lastElementChild
-            if (fresh)
-                ThumbQueue.attach(fresh)
             this.bindGroups()
         } catch (err) {
         } finally {
             this.loadingMore = false
             this.updateMore()
+        }
+    }
+
+    // 11.25: the rows of a folder that a portion cut in the middle go to
+    // the grids of its group
+    appendToGroup(el, group) {
+        if (!el)
+            return
+        const photos = group['photos'] || []
+        const videos = group['videos'] || []
+        if (photos.length) {
+            let grid = el.querySelector('.all_group_grid:not(.video_grid)')
+            if (!grid) {
+                grid = document.createElement('div')
+                grid.className = 'photo_grid all_group_grid'
+                const videoGrid = el.querySelector('.video_grid')
+                if (videoGrid)
+                    el.insertBefore(grid, videoGrid)
+                else
+                    el.appendChild(grid)
+            }
+            const html = []
+            for (let row of photos)
+                html.push(this.photoTileHtml(row))
+            grid.insertAdjacentHTML('beforeend', html.join(''))
+            ThumbQueue.attach(grid)
+        }
+        if (videos.length) {
+            let grid = el.querySelector('.video_grid')
+            if (!grid) {
+                grid = document.createElement('div')
+                grid.className = 'photo_grid video_grid all_group_grid'
+                el.appendChild(grid)
+            }
+            const html = []
+            for (let row of videos)
+                html.push(videoTileHtml(this, row))
+            grid.insertAdjacentHTML('beforeend', html.join(''))
+            ThumbQueue.attach(grid)
         }
     }
 

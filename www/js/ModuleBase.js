@@ -100,28 +100,15 @@ export class ModuleBase {
         return tpl.result()
     }
 
-    // 11.24/11.25: the viewer of the whole subtree of this folder (the
-    // photos of all folders of it, one after another and around the
-    // circle); startHash opens the viewer on that very photo (a click on
-    // a tile of the page "Смотреть всё"). The photos are asked for in
-    // portions of 500 rows and handed to the viewer as its slides
-    async onViewAll(startHash=null) {
-        if (!this.path)
-            return
+    // 11.24/11.25: the rows of the viewer of the whole subtree of this
+    // folder: the photos of all folders of it, one after another (in
+    // portions of 500 rows)
+    async viewAllRows() {
         const rows = []
         let offset = 0
         while (true) {
-            let resp = null
-            try {
-                resp = await this.ui.requestGet('/api/folder/all-photos', {
-                    'path': this.path, 'offset': offset, 'limit': 500})
-            } catch (err) {
-                if (err instanceof Ui.AuthError)
-                    throw err
-                this.ui.topStatus('Не удалось открыть фотографии: ' +
-                                  (err.message || err))
-                return
-            }
+            const resp = await this.ui.requestGet('/api/folder/all-photos', {
+                'path': this.path, 'offset': offset, 'limit': 500})
             const page = resp['photos'] || []
             const total = resp['total'] || 0
             for (let row of page)
@@ -129,6 +116,27 @@ export class ModuleBase {
             offset += page.length
             if (!page.length || offset >= total || offset >= 10000)
                 break
+        }
+        return rows
+    }
+
+    // 11.24/11.25: the viewer of the whole subtree of this folder (the
+    // photos of all folders of it, one after another and around the
+    // circle); startHash opens the viewer on that very photo (a click on
+    // a tile of the page "Смотреть всё"). The rows are handed to the
+    // viewer as its slides
+    async onViewAll(startHash=null) {
+        if (!this.path)
+            return
+        let rows = []
+        try {
+            rows = await this.viewAllRows()
+        } catch (err) {
+            if (err instanceof Ui.AuthError)
+                throw err
+            this.ui.topStatus('Не удалось открыть фотографии: ' +
+                              (err.message || err))
+            return
         }
         if (!rows.length) {
             this.ui.topStatus('В подпапках пока нет фотографий')
@@ -138,10 +146,10 @@ export class ModuleBase {
         const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
         const options = this.viewerOptions()
         // 11.24: the mode of the viewer: random next photo and the way
-        // back along the shown ones; the pencil and the link of a photo
-        // know its own folder
+        // back along the shown ones; the pencil, the bin and the link
+        // of a photo know its own folder (folderPath). 11.25: the bin
+        // works here too (the photo is deleted from its own folder)
         options['viewAll'] = true
-        delete options['onDelete']
         delete options['onCopyToFolder']
         const items = rows.map(row => this.slideDataFromRow(row))
         const lightbox = await lightboxOpen(null, (lightbox, pswp) =>
@@ -181,7 +189,10 @@ export class ModuleBase {
             'photoOriginal': row['url'] || '',
             'photoBytes': row['size'] ? row['size'] : 0,
             'photoCanEdit': !!row['canEdit'],
-            'photoCanDelete': false,
+            'photoCanDelete': !!row['canDelete'],
+            // 11.25: the hash of the slide: the bin finds the photo that
+            // takes its place after the deletion
+            'photoHash': row['hash'] || '',
             'blobUrl': row['blobUrl'] || '',
             'folderPath': row['folderPath'] || ''}
     }

@@ -1623,8 +1623,10 @@ START BLOCK / END BLOCK).
       F / «а» — toggleViewerFullscreen (pswp.element.requestFullscreen),
       Escape в полном экране сначала выходит из него (как в видео, 12.9);
       Escape без полного экрана остаётся PhotoSwipe).
-  Кнопка «Во весь экран» у фото (11.22, PhotoViewer.js): на телефоне F
-      нет, поэтому есть круглая кнопка в правом нижнем углу
+  Кнопка «Во весь экран» у фото (11.22/11.25, PhotoViewer.js): на телефоне F
+      нет, поэтому есть квадратная кнопка в правом нижнем углу (квадрат
+      .viewer_fs_box 44×44, без кружка, четыре уголка — как на YouTube;
+      зона нажатия 52×52)
       (registerFullscreenButton, order 17, appendTo: 'root' — в корне
       просмотрщика, в углу экрана; класс viewer_fs_btn; иконка
       fullscreen_icon в photo_viewer.html, уголки внутрь при
@@ -1735,6 +1737,19 @@ START BLOCK / END BLOCK).
       data-all="1"; GET /api/share/<token>/all, /all-photos, /all-videos
       -> Albums.shareDeepMedia/shareDeepPhotos/shareDeepVideos;
       mediaHashOfUrl понимает и /api/share/<token>/photo/<hash>).
+      02.01.27 (скорость/устойчивость): список слайдов кэшируется
+      (ModAll.photosCache, allPhotos/fetchAllPhotos; после отрисовки
+      страницы он просится в фоне тихими запросами, порции после первой —
+      параллельно через Promise.all; viewAllRows показывает спиннер
+      busyStart, пока идёт загрузка); корзина в этом просмотрщике —
+      ModAll.deleteSlidePhoto (удаляет ссылку из data.folderPath,
+      сбрасывает кэш, ставит pendingOpenHash следующего слайда, страница
+      перерисовывается и просмотрщик открывается снова); порция,
+      разрезавшая папку, ДОПИСЫВАЕТ плитки в сетки группы
+      (appendToGroup), а не перерисовывает её узел; в ThumbQueue —
+      ThumbQueue.TIMEOUT (20 с) и проверка isConnected, чтобы пропавшая
+      картинка не заклинила очередь навсегда; то же дописывание в
+      Share.loadMoreAll.
       onViewAll (его теперь зовёт клик по фото страницы) забирает
       GET /api/folder/all-photos?path=&offset=&limit=
       порциями по 500 (Albums.deepPhotos -> Album.deepPhotoLinks: сначала
