@@ -3484,3 +3484,46 @@ body.busy {
     bottom: 0px;
     background-color: rgba(8,16,24,0.35);
 }
+
+/* 11.25: the page "Смотреть всё": every folder of the subtree one after
+   another - the path of the folder (its crumbs, every level a link),
+   then its photos, then its videos */
+.all_groups {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.all_group_head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding-bottom: 6px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid rgba(90,170,235,0.3);
+}
+
+.all_group_path.breadcrumbs {
+    margin-bottom: 0px;
+    font-size: 15px;
+}
+
+.all_group_path .breadcrumb,
+.all_group_path .breadcrumb_current,
+.all_group_path .breadcrumb_sep {
+    font-size: 15px;
+    padding: 2px 2px;
+    min-height: 0px;
+}
+
+.all_group_path .breadcrumb_current {
+    font-weight: 700;
+}
+
+.all_group_meta {
+    font-size: 12px;
+    opacity: 0.7;
+    white-space: nowrap;
+}

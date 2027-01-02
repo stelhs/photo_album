@@ -179,10 +179,10 @@ export class ModFolder extends ModuleBase {
         const children = folder['folders'] || []
         if (children.length) {
             tpl.assign('folders_section')
-            // 11.24: the tile "Смотреть всё" of the subfolder photos is
-            // the first one and apart from the rest: its own row above
-            // the tiles (with a gap and a separating line)
-            if (folder['allPhotosCount'] > 0)
+            // 11.24/11.25: the tile "Смотреть всё" of the subfolder
+            // photos and videos is the first one and apart from the rest:
+            // its own row above the tiles (with a gap and a line)
+            if ((folder['allMediaCount'] || 0) > 0)
                 tpl.assign('folder_all_section',
                            {'html': this.allTileHtml(folder)})
             for (let row of children)
@@ -1295,8 +1295,6 @@ export class ModFolder extends ModuleBase {
 
     uiEventHandler(evType, evData={}) {
         switch (evType) {
-        case 'viewAll':
-            return this.onViewAll()
         case 'archiveDelete':
             return this.onArchiveDelete(evData)
         case 'photoMore':

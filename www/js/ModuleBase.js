@@ -58,36 +58,54 @@ export class ModuleBase {
                 this.slideLinkUrl(hash, path || this.path || '')}
     }
 
-    // 11.24: the tile "Смотреть всё" (the folder page): the viewer of
-    // the photos of all subfolders of this folder, one after another and
-    // around the circle, with the "Random" button on top
+    // 11.25: how many photos and videos the subfolders keep: the line of
+    // the tile "Смотреть всё" ("N фото · M видео в подпапках")
+    allMediaText(folder) {
+        const photos = folder['allPhotosCount'] || 0
+        const videos = folder['allVideosCount'] || 0
+        let text = sprintf('%d фото', photos)
+        if (videos)
+            text += sprintf(' \u00b7 %d видео', videos)
+        return text + ' в подпапках'
+    }
+
+    // 11.25: the address of the page "Смотреть всё" of this folder
+    allPageLink() {
+        return mklink('all', {'path': this.path || ''})
+    }
+
+    // 11.24/11.25: the tile "Смотреть всё" (the folder page): a link to
+    // the page of all media of the subfolders of this folder
     allTileHtml(folder) {
         const tpl = this.ui.tplOpen('w_folder_all_tile.html')
-        const count = folder['allPhotosCount'] || 0
         tpl.assign(null, {
             'cover': escapeHtml(folder['allCover'] || ''),
-            'meta': escapeHtml(sprintf('%d фото в подпапках', count))})
+            'all_link': escapeHtml(this.allPageLink()),
+            'meta': escapeHtml(this.allMediaText(folder))})
         if (folder['allCover'])
             tpl.assign('cover_img', {'cover': escapeHtml(folder['allCover'])})
         return tpl.result()
     }
 
-    // 11.24: the card "Смотреть всё" (the "Albums" page): the same
-    // viewer, as the first card among the folder cards
+    // 11.24/11.25: the card "Смотреть всё" (the "Albums" page): the same
+    // page, as the first card apart from the folder cards
     allCardHtml(folder) {
         const tpl = this.ui.tplOpen('w_folder_all_card.html')
-        const count = folder['allPhotosCount'] || 0
         tpl.assign(null, {
             'cover': escapeHtml(folder['allCover'] || ''),
-            'meta': escapeHtml(sprintf('%d фото в подпапках', count))})
+            'all_link': escapeHtml(this.allPageLink()),
+            'meta': escapeHtml(this.allMediaText(folder))})
         if (folder['allCover'])
             tpl.assign('cover_img', {'cover': escapeHtml(folder['allCover'])})
         return tpl.result()
     }
 
-    // 11.24: the whole set of the photos of the subfolders is asked for
-    // in portions of 500 rows and handed to the viewer as its slides
-    async onViewAll() {
+    // 11.24/11.25: the viewer of the whole subtree of this folder (the
+    // photos of all folders of it, one after another and around the
+    // circle); startHash opens the viewer on that very photo (a click on
+    // a tile of the page "Смотреть всё"). The photos are asked for in
+    // portions of 500 rows and handed to the viewer as its slides
+    async onViewAll(startHash=null) {
         if (!this.path)
             return
         const rows = []
@@ -133,7 +151,14 @@ export class ModuleBase {
             return
         }
         this.lightbox = lightbox
-        lightbox.loadAndOpen(0)
+        let start = 0
+        if (startHash) {
+            const index = rows.findIndex(
+                row => (row['hash'] || '') == startHash)
+            if (index >= 0)
+                start = index
+        }
+        lightbox.loadAndOpen(start)
     }
 
     // 11.24: a row of /api/folder/all-photos as a slide of the viewer:

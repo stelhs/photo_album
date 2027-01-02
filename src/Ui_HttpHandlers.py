@@ -86,6 +86,12 @@ class UiHttpHandlers():
         # 11.24: all photos of a folder and its subfolders ("Смотреть всё")
         s.httpServer.setReqHandler("GET", "/api/folder/all-photos",
                                    s.folderAllPhotos)
+        # 11.25: the page "Смотреть всё": the folders of the subtree with
+        # their photos and videos, and the videos of the whole subtree
+        s.httpServer.setReqHandler("GET", "/api/folder/all-media",
+                                   s.folderAllMedia)
+        s.httpServer.setReqHandler("GET", "/api/folder/all-videos",
+                                   s.folderAllVideos)
         # 17.17: the "Recently added" section: the last folders and their
         # newest files
         s.httpServer.setReqHandler("GET", "/api/recent", s.recent)
@@ -1345,6 +1351,73 @@ class UiHttpHandlers():
         folder = s.visibleFolder(access, path)
         offset, limit = s.pageArgs(args)
         page = s.albums.deepPhotos(folder, access, offset=offset,
+                                   limit=limit)
+        page['path'] = path
+        return page
+
+    def folderAllMedia(s, args, conn):
+        """The folders of a subtree with their photos and videos (11.25).
+
+        GET /api/folder/all-media?path=&offset=&limit= is the page
+        "Смотреть всё": the folders of the subtree one after another (the
+        folder itself first, then the subfolders by their names), every
+        folder with the path (breadcrumbs), its photos by the shooting
+        date and then its videos by their date. The rows come in portions
+        of 100 (like the folder page); a portion may cut a folder in the
+        middle - the client joins the rows of one folder path together.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: {'groups': [group rows], 'total': N, 'offset': offset,
+                'path': the folder, 'folder': the header of the folder}.
+        """
+        user, access = s.userAccess(conn)
+        path = s.albums.normalizePath(args.get('path', ''))
+        if not path:
+            return {'groups': [], 'total': 0, 'offset': 0, 'path': '',
+                    'folder': {'path': '', 'name': 'Альбомы',
+                               'displayPath': '/', 'breadcrumbs': []}}
+        folder = s.visibleFolder(access, path)
+        offset, limit = s.pageArgs(args)
+        page = s.albums.deepMedia(folder, access, offset=offset,
+                                  limit=limit)
+        page['path'] = path
+        page['folder'] = {'path': folder.path(),
+                          'name': folder.title(),
+                          'displayPath': s.albums.displayPath(folder.path()),
+                          'breadcrumbs': folder.breadcrumbs()}
+        return page
+
+    def folderAllVideos(s, args, conn):
+        """The videos of a folder and all its subfolders (11.25).
+
+        GET /api/folder/all-videos?path=&offset=&limit= feeds the video
+        viewer of the "Смотреть всё" page: the same rows as the video
+        tiles of the folder page, the folders of the subtree one after
+        another, the videos of each folder by their date; every row
+        remembers its folder (folderPath/folderName).
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: {'videos': [rows], 'total': N, 'path': the folder}.
+        """
+        user, access = s.userAccess(conn)
+        path = s.albums.normalizePath(args.get('path', ''))
+        if not path:
+            return {'videos': [], 'total': 0, 'path': ''}
+        folder = s.visibleFolder(access, path)
+        offset, limit = s.pageArgs(args)
+        page = s.albums.deepVideos(folder, access, offset=offset,
                                    limit=limit)
         page['path'] = path
         return page

@@ -2758,6 +2758,144 @@ st, out = carol.json('GET', '/api/folder/all-photos?path=%s' %
 ck.check('11.24: a stranger is not given the photos of a foreign folder',
          st == 404 or not (out.get('photos') or []), (st, out))
 
+# 11.25: страница «Смотреть всё» — папки подряд, фото, потом видео
+st, out = admin.json('GET', '/api/folder/all-media?path=%s&offset=0'
+                     '&limit=100' % quote(allPath))
+allGroups = out.get('groups') or []
+ck.check('11.25: the page gives the folders of the subtree with photos '
+         'and videos',
+         st == 200 and out.get('total') == 5 and
+         out.get('photosTotal') == 4 and out.get('videosTotal') == 1 and
+         [g.get('path') for g in allGroups] ==
+         [allPath, allChild2, allDeep, allChild1] and
+         [r.get('name') for r in allGroups[0].get('photos') or []] ==
+         ['own.png'] and
+         [r.get('name') for r in allGroups[2].get('photos') or []] ==
+         ['c.png'] and
+         [r.get('name') for r in allGroups[2].get('videos') or []] ==
+         ['clip.mp4'] and
+         (allGroups[2].get('photos') or [{}])[0].get('folderPath') ==
+         allDeep and
+         out.get('folder', {}).get('path') == allPath, out.get('total'))
+ck.check('11.25: every group of the page carries its path (crumbs) and '
+         'the counts',
+         all(g.get('breadcrumbs') and g.get('name') for g in allGroups) and
+         [c.get('path') for c in allGroups[2].get('breadcrumbs')] ==
+         [allPath, allChild2, allDeep] and
+         allGroups[2].get('photosTotal') == 1 and
+         allGroups[2].get('videosTotal') == 1 and
+         allGroups[0].get('photosTotal') == 1, allGroups[2])
+st, out = admin.json('GET', '/api/folder/all-media?path=%s&offset=2'
+                     '&limit=2' % quote(allPath))
+ck.check('11.25: the page comes in portions (the photo of a folder and '
+         'its video in one group)',
+         st == 200 and out.get('total') == 5 and
+         [(g.get('path'), [r.get('name') for r in g.get('photos') or []],
+           [r.get('name') for r in g.get('videos') or []])
+          for g in out.get('groups') or []] ==
+         [(allDeep, ['c.png'], ['clip.mp4'])], out)
+st, out = admin.json('GET', '/api/folder/all-media?path=%s&offset=2'
+                     '&limit=1' % quote(allPath))
+ck.check('11.25: a portion that cuts a folder in the middle keeps the '
+         'counts of the whole folder',
+         st == 200 and
+         [(g.get('path'), [r.get('name') for r in g.get('photos') or []],
+           [r.get('name') for r in g.get('videos') or []],
+           g.get('photosTotal'), g.get('videosTotal'))
+          for g in out.get('groups') or []] ==
+         [(allDeep, ['c.png'], [], 1, 1)], out)
+st, out = admin.json('GET', '/api/folder/all-videos?path=%s&offset=0'
+                     '&limit=0' % quote(allPath))
+ck.check('11.25: the videos of the whole subtree for the video viewer',
+         st == 200 and out.get('total') == 1 and
+         (out.get('videos') or [{}])[0].get('name') == 'clip.mp4' and
+         (out.get('videos') or [{}])[0].get('folderPath') == allDeep,
+         out)
+st, out = admin.json('GET', '/api/folder?path=%s' % quote(allPath))
+allFolder2 = out.get('folder') or {}
+ck.check('11.25: the tile counts photos and videos of the subfolders',
+         allFolder2.get('allPhotosCount') == 3 and
+         allFolder2.get('allVideosCount') == 1 and
+         allFolder2.get('allMediaCount') == 4, allFolder2)
+st, out = carol.json('GET', '/api/folder/all-media?path=%s' %
+                     quote(allPath))
+ck.check('11.25: a stranger is not given the page of a foreign folder',
+         st == 404 and not (out.get('groups') or []), (st, out))
+st, out = carol.json('GET', '/api/folder/all-videos?path=%s' %
+                     quote(allPath))
+ck.check('11.25: a stranger is not given the videos of a foreign folder',
+         st == 404 and not (out.get('videos') or []), (st, out))
+
+# 11.25: страница «Смотреть всё» по публичной ссылке
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': allPath, 'subfolders': True})
+allToken = out.get('shareToken') or ''
+st, out = anon.json('GET', '/api/share/%s' % allToken)
+shareFolder = out.get('folder') or {}
+ck.check('11.25: the share page knows the media of its subfolders',
+         st == 200 and shareFolder.get('allPhotosCount') == 3 and
+         shareFolder.get('allVideosCount') == 1 and
+         shareFolder.get('allMediaCount') == 4 and
+         (shareFolder.get('allCover') or '').startswith('/api/share/'),
+         shareFolder.get('allMediaCount'))
+st, out = anon.json('GET', '/api/share/%s/all?offset=0&limit=100' %
+                    allToken)
+shareGroups = out.get('groups') or []
+ck.check('11.25: the share link gives the same groups of the subtree',
+         st == 200 and out.get('total') == 5 and
+         [g.get('path') for g in shareGroups] ==
+         ['', 'vtoraya', 'vtoraya/glubokaya', 'pervaya'] and
+         [r.get('name') for r in shareGroups[2].get('videos') or []] ==
+         ['clip.mp4'] and
+         all((r.get('url') or '').startswith('/api/share/%s/' % allToken)
+             for r in (shareGroups[0].get('photos') or []) +
+             (shareGroups[2].get('videos') or [])) and
+         'createdByLogin' not in (shareGroups[0].get('photos') or [{}])[0],
+         [g.get('path') for g in shareGroups])
+ck.check('11.25: the paths of the share groups are inside the share',
+         [c.get('path') for c in shareGroups[2].get('breadcrumbs')] ==
+         ['', 'vtoraya', 'vtoraya/glubokaya'] and
+         shareGroups[2].get('breadcrumbs', [{}])[0].get('name') ==
+         'Смотреть всё', shareGroups[2].get('breadcrumbs'))
+st, out = anon.json('GET', '/api/share/%s/all-photos?offset=0&limit=2' %
+                    allToken)
+ck.check('11.25: the share link gives the photos of the whole subtree',
+         st == 200 and out.get('total') == 4 and
+         [r.get('name') for r in out.get('photos') or []] ==
+         ['own.png', 'b.png'], out)
+st, out = anon.json('GET', '/api/share/%s/all-videos?offset=0&limit=0' %
+                    allToken)
+ck.check('11.25: the share link gives the videos of the whole subtree',
+         st == 200 and out.get('total') == 1 and
+         (out.get('videos') or [{}])[0].get('url', '')
+         .startswith('/api/share/%s/' % allToken), out)
+st, out = anon.json('GET', '/api/share/%s/all?path=pervaya' % allToken)
+ck.check('11.25: the share page can be opened on a subfolder',
+         st == 200 and [(g.get('path'), len(g.get('photos') or []))
+                        for g in out.get('groups') or []] ==
+         [('pervaya', 1)] and
+         out.get('folder', {}).get('path') == 'pervaya', out)
+# 20.3.7: the settings of an active share are not changed - the link is
+# closed first and made again without the subfolders
+st, out = admin.json('POST', '/api/share/close', {'path': allPath})
+st, out = admin.json('POST', '/api/folder/share',
+                     {'path': allPath, 'subfolders': False})
+allToken2 = out.get('shareToken') or ''
+ck.check('11.25: the share can be made without subfolders again',
+         st == 200 and bool(allToken2) and allToken2 != allToken and
+         out.get('shareSubfolders') is False, out)
+st, out = anon.json('GET', '/api/share/%s/all?offset=0&limit=100' %
+                    allToken2)
+ck.check('11.25: a share without subfolders shows only the shared folder',
+         st == 200 and [g.get('path') for g in out.get('groups') or []] ==
+         [''] and
+         [r.get('name') for r in
+          (out.get('groups') or [{}])[0].get('photos') or []] ==
+         ['own.png'] and out.get('total') == 1, out)
+st, out = anon.json('GET', '/api/share/%s/all?path=pervaya' % allToken2)
+ck.check('11.25: a share without subfolders does not show a subfolder',
+         st == 404 and not (out.get('groups') or []), (st, out))
+
 # ===== 17.22: чужую актуализацию не видно и не отменить =====
 
 ck.section('17.22: the task of another user is nobody else business')

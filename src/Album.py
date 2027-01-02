@@ -467,6 +467,47 @@ class Album():
             rows.extend(child.subtree())
         return rows
 
+    def deepMediaLinks(s, access=None):
+        """All photos and videos of this album and its subfolders (11.25).
+
+        The walk of the "view all" page and of its viewer: this album
+        first, then the subfolders one by one (children sorted by their
+        names); inside a folder the photos go by the shooting date of
+        the file, then the videos by their date (the same order as the
+        folder page shows them). A folder the user cannot see (and its
+        whole subtree) is skipped.
+
+        Args:
+            access (AlbumsAccess or None): the visibility rules of the
+                user; None means full access.
+        Returns:
+            list: tuples (Album, "photo" or "video", linkName) in the
+                display order.
+        """
+        access = s.albums.accessFor(access)
+        rows = []
+
+        def walk(album):
+            if not access.visible(album):
+                return
+            byKind = {'photo': [], 'video': []}
+            for linkName in sorted(album.links.keys()):
+                if not access.photoVisible(album, linkName):
+                    continue
+                blobName = album.links.get(linkName) or ''
+                kind = s.albums.blobs.kindOfBlob(blobName)
+                if kind in byKind:
+                    byKind[kind].append(linkName)
+            presenter = album.presenter()
+            for kind in ('photo', 'video'):
+                for linkName in presenter.orderedLinks(byKind[kind]):
+                    rows.append((album, kind, linkName))
+            for child in album.children():
+                walk(child)
+
+        walk(s)
+        return rows
+
     def deepPhotoLinks(s, access=None):
         """All photos of this album and its subfolders (11.24).
 
@@ -483,27 +524,79 @@ class Album():
         Returns:
             list: tuples (Album, linkName) in the display order.
         """
-        access = s.albums.accessFor(access)
         rows = []
+        for album, kind, linkName in s.deepMediaLinks(access):
+            if kind == 'photo':
+                rows.append((album, linkName))
+        return rows
+
+    def deepVideoLinks(s, access=None):
+        """All videos of this album and its subfolders (11.25).
+
+        The same walk as deepMediaLinks (the folder first, the subfolders
+        by their names, the videos of a folder by their date), videos
+        only: the viewer of the "view all" page lists them.
+
+        Args:
+            access (AlbumsAccess or None): the visibility rules of the
+                user; None means full access.
+        Returns:
+            list: tuples (Album, linkName) in the display order.
+        """
+        rows = []
+        for album, kind, linkName in s.deepMediaLinks(access):
+            if kind == 'video':
+                rows.append((album, linkName))
+        return rows
+
+    def deepMediaInfo(s, access=None):
+        """How many photos and videos the subfolders keep and their cover
+        (11.25).
+
+        The light walk for the tile "Смотреть всё": no rows are built, only
+        the counts of the photos and of the videos of the subfolders (the
+        album itself is not counted - its own media are right there on the
+        page) and the thumbnail of the first found media of a subfolder,
+        which becomes the background of the tile.
+
+        Args:
+            access (AlbumsAccess or None): the visibility rules of the
+                user; None means full access.
+        Returns:
+            dict: {"photos": int, "videos": int, "cover": str or None}.
+        """
+        access = s.albums.accessFor(access)
+        found = {'photos': 0, 'videos': 0, 'album': None, 'name': None}
 
         def walk(album):
             if not access.visible(album):
                 return
-            names = []
             for linkName in sorted(album.links.keys()):
                 if not access.photoVisible(album, linkName):
                     continue
                 blobName = album.links.get(linkName) or ''
-                if s.albums.blobs.kindOfBlob(blobName) == 'video':
+                kind = s.albums.blobs.kindOfBlob(blobName)
+                if kind == 'photo':
+                    found['photos'] += 1
+                elif kind == 'video':
+                    found['videos'] += 1
+                else:
                     continue
-                names.append(linkName)
-            for linkName in album.presenter().orderedLinks(names):
-                rows.append((album, linkName))
+                if found['name'] is None:
+                    found['album'] = album
+                    found['name'] = linkName
             for child in album.children():
                 walk(child)
 
-        walk(s)
-        return rows
+        for child in s.children():
+            walk(child)
+        cover = None
+        if found['name'] is not None:
+            row = found['album'].presenter().photoDict(
+                found['name'], compact=True, access=access)
+            cover = row.get('thumb')
+        return {'photos': found['photos'], 'videos': found['videos'],
+                'cover': cover}
 
     def deepPhotosInfo(s, access=None):
         """How many photos the subfolders keep and the cover of them.

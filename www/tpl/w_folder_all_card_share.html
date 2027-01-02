@@ -1,0 +1,21 @@
+<!-- ============================================================
+     11.25: the card "Смотреть всё" of the share page (Share.js):
+     the same card as on the "Albums" page, a click opens the grouped
+     page of the shared subtree (shareGo with data-all="1").
+     Marks: cover, meta, rel (the shared folder shown now).
+     Blocks: cover_img (when a subfolder has a photo or a video).
+     Embedded into: share_page.html (folder_row block).
+     ============================================================ -->
+<div class="album_card album_card_all" id="folder_all_card"
+     data-rel="{rel}" data-all="1" onclick="shareGo(this, event)">
+    <div class="album_cover folder_all_cover">
+        <!-- START BLOCK: cover_img -->
+            <img data-thumb="{cover}" alt="">
+        <!-- END BLOCK: cover_img -->
+    </div>
+    <div class="album_info">
+        <div class="album_title">Смотреть всё</div>
+        <div class="album_desc">Фотографии и видео всех подпапок подряд</div>
+        <div class="album_meta">{meta}</div>
+    </div>
+</div>

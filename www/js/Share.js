@@ -1,6 +1,8 @@
 import { StrontiumTpl } from './StrontiumTpl.js'
-import { lightboxOpen, registerViewerUi } from './PhotoViewer.js'
-import { bindVideoTiles, videoItemsFromRows, videoTileHtml }
+import { lightboxOpen, mediaHashOfUrl, registerViewerUi }
+    from './PhotoViewer.js'
+import { bindVideoTiles, openVideoViewer, videoItemsFromRows,
+         videoTileHtml }
     from './PhotoViewer_Video.js'
 import { ArchiveBox } from './Archives_UI.js'
 import { tagsHtml } from './Tags.js'
@@ -35,16 +37,24 @@ function parseLocation() {
         })
         rel = decoded.join('/')
     }
-    return {'token': token, 'rel': rel}
+    // 11.25: ?all=1 is the page "Смотреть всё" of the share link
+    let all = false
+    try {
+        const params = new URLSearchParams(window.location.search)
+        all = params.get('all') == '1'
+    } catch (err) {}
+    return {'token': token, 'rel': rel, 'all': all}
 }
 
 
-function shareUrl(token, rel) {
+function shareUrl(token, rel, all=false) {
     let url = '/s/' + encodeURIComponent(token)
     if (rel) {
         const enc = rel.split('/').map(x => encodeURIComponent(x)).join('/')
         url += '/' + enc
     }
+    if (all)
+        url += '?all=1'
     return url
 }
 
@@ -53,7 +63,7 @@ function shareGo(el, event) {
     if (event)
         event.preventDefault()
     if (window.sharePage)
-        window.sharePage.go(el.dataset.rel || '')
+        window.sharePage.go(el.dataset.rel || '', !!el.dataset.all)
     return false
 }
 
@@ -75,11 +85,19 @@ class SharePage {
         const loc = parseLocation()
         this.token = loc.token
         this.rel = loc.rel
+        // 11.25: the page "Смотреть всё" of the share link
+        this.allMode = loc.all
         this.templates = null
         this.folder = null
         this.lightbox = null
         this.videoBinder = null
         this.archiveBox = null
+        // 11.25: the groups of the page "Смотреть всё"
+        this.groups = []
+        this.allTotal = 0
+        this.allLoaded = 0
+        this.allCounts = {'photos': 0, 'videos': 0}
+        this.videoItems = null
         // 17.21: the public page does NOT watch the maintenance state:
         // the share links are served while the storage is actualized or
         // synchronized, so there is nothing to wait out
@@ -87,6 +105,7 @@ class SharePage {
             const cur = parseLocation()
             this.token = cur.token
             this.rel = cur.rel
+            this.allMode = cur.all
             this.load()
         })
     }
@@ -185,6 +204,9 @@ class SharePage {
             try { this.videoBinder.destroy() } catch (err) {}
             this.videoBinder = null
         }
+        // 11.25: the videos of the whole subtree are asked for again when
+        // the page changes
+        this.videoItems = null
     }
 
     errorShow(msg) {
@@ -203,6 +225,10 @@ class SharePage {
             await this.obtainTemplates()
         } catch (err) {
             this.errorShow('Ошибка загрузки шаблонов: ' + err)
+            return
+        }
+        if (this.allMode) {
+            await this.loadAll()
             return
         }
         this.stopMore()
@@ -236,10 +262,15 @@ class SharePage {
         }
     }
 
-    // 21.3: the next portion of the rows of the shared folder
+    // 21.3: the next portion of the rows of the shared folder (11.25: of
+    // the groups of the page "Смотреть всё" in the all mode)
     async loadMore() {
         if (this.loadingMore || !this.folder)
             return
+        if (this.allMode) {
+            await this.loadMoreAll()
+            return
+        }
         const more = this.photoOffset < this.photosTotal ||
                      this.videoOffset < this.videosTotal
         if (!more)
@@ -298,8 +329,10 @@ class SharePage {
     }
 
     updateMore() {
-        const more = this.photoOffset < this.photosTotal ||
-                     this.videoOffset < this.videosTotal
+        const more = this.allMode ?
+            (this.allLoaded < this.allTotal) :
+            (this.photoOffset < this.photosTotal ||
+             this.videoOffset < this.videosTotal)
         const btn = document.getElementById('photos_more')
         if (btn && btn.parentNode)
             btn.parentNode.style.display = more ? '' : 'none'
@@ -329,12 +362,13 @@ class SharePage {
         }
     }
 
-    go(rel) {
-        const url = shareUrl(this.token, rel)
+    go(rel, all=false) {
+        const url = shareUrl(this.token, rel, all)
         try {
             history.pushState(null, '', url)
         } catch (err) {}
         this.rel = rel || ''
+        this.allMode = !!all
         this.load()
     }
 
@@ -401,6 +435,362 @@ class SharePage {
                 tpl.assign('tag', {'title': escapeHtml(tag)})
         }
         return tpl.result()
+    }
+
+    // 11.25: the card "Смотреть всё" of the share page: the same card as
+    // on the "Albums" page, a click opens the page of all media of the
+    // shared subtree
+    allCardHtml(folder) {
+        const tpl = this.tplOpen('w_folder_all_card_share.html')
+        tpl.assign(null, {
+            'cover': escapeHtml(folder.allCover || ''),
+            'rel': escapeHtml(this.rel || ''),
+            'meta': escapeHtml(this.allMediaText(folder))})
+        if (folder.allCover)
+            tpl.assign('cover_img',
+                       {'cover': escapeHtml(folder.allCover)})
+        return tpl.result()
+    }
+
+    // 11.25: how many photos and videos the subfolders of the share keep
+    allMediaText(folder) {
+        const photos = folder.allPhotosCount || 0
+        const videos = folder.allVideosCount || 0
+        let text = sprintf('%d фото', photos)
+        if (videos)
+            text += sprintf(' \u00b7 %d видео', videos)
+        return text + ' в подпапках'
+    }
+
+    // 11.25: the page "Смотреть всё" of the share link: the groups of the
+    // shared subtree (the same groups as on the site, with the public
+    // addresses of the media and the paths inside the share)
+    async loadAll() {
+        this.stopMore()
+        this.stopLightbox()
+        this.groups = []
+        this.allTotal = 0
+        this.allLoaded = 0
+        this.videoItems = null
+        try {
+            const params = new URLSearchParams({'offset': 0, 'limit': PAGE})
+            if (this.rel)
+                params.set('path', this.rel)
+            const url = '/api/share/' + encodeURIComponent(this.token) +
+                '/all?' + params.toString()
+            const resp = await fetch(url)
+            const data = await resp.json()
+            if (data['status'] != 'ok') {
+                this.errorShow(data['reason'] || 'Папка не найдена')
+                return
+            }
+            this.folder = data['folder'] || {}
+            this.groups = data['groups'] || []
+            this.allTotal = data['total'] || 0
+            this.allLoaded = this.rowCount(this.groups)
+            this.allCounts = {'photos': data['photosTotal'] || 0,
+                              'videos': data['videosTotal'] || 0}
+            document.title = 'Смотреть всё - ' +
+                (this.folder.name || '') + ' - Фотоальбом'
+            this.renderAll()
+        } catch (err) {
+            this.errorShow('Ошибка загрузки: ' + err)
+        }
+    }
+
+    // 11.25: how many rows (photos and videos) the groups hold
+    rowCount(groups) {
+        let count = 0
+        for (let group of (groups || []))
+            count += (group['photos'] || []).length +
+                (group['videos'] || []).length
+        return count
+    }
+
+    allMetaText() {
+        let text = sprintf('%d фото', this.allCounts.photos)
+        if (this.allCounts.videos)
+            text += sprintf(' \u00b7 %d видео', this.allCounts.videos)
+        if (this.allTotal)
+            text += ' в папках и подпапках'
+        return text
+    }
+
+    groupMeta(group) {
+        let meta = sprintf('%d фото', group['photosTotal'] || 0)
+        if (group['videosTotal'])
+            meta += sprintf(' \u00b7 %d видео', group['videosTotal'])
+        return meta
+    }
+
+    // 11.25: the path of a folder of the shared subtree: every level is
+    // a link inside the share link
+    groupPathHtml(group) {
+        const crumbs = (group['breadcrumbs'] || []).filter((crumb) => {
+            const name = String((crumb && crumb.name) || '').trim()
+            return name != '' && name != '/'
+        })
+        let html = ''
+        for (let i = 0; i < crumbs.length; i++) {
+            const crumb = crumbs[i]
+            if (i > 0)
+                html += this.tplRender('w_breadcrumbs_share.html',
+                                       'crumb_sep')
+            const title = escapeHtml(crumb.name)
+            const link = shareUrl(this.token, crumb.path || '')
+            html += this.tplRender('w_breadcrumbs_share.html', 'crumb_link', {
+                'link': escapeHtml(link),
+                'rel': escapeHtml(crumb.path || ''),
+                'title': title})
+        }
+        return html
+    }
+
+    // 11.25: one folder of the page: its path, its photos, its videos
+    groupHtml(group) {
+        const tpl = this.tplOpen('w_all_group.html')
+        tpl.assign(null, {
+            'breadcrumbs_html': this.groupPathHtml(group),
+            'meta': escapeHtml(this.groupMeta(group))})
+        const photos = group['photos'] || []
+        const videos = group['videos'] || []
+        if (photos.length) {
+            tpl.assign('photos')
+            for (let row of photos)
+                tpl.assign('photo_row', {'html': this.photoTileHtml(row)})
+        }
+        if (videos.length) {
+            tpl.assign('videos')
+            for (let row of videos)
+                tpl.assign('video_row',
+                           {'html': videoTileHtml(this, row)})
+        }
+        return tpl.result()
+    }
+
+    renderAll() {
+        ThumbQueue.cancel()
+        this.stopLightbox()
+        const tpl = this.tplOpen('share_all.html')
+        tpl.assign(null)
+        tpl.assign(null, {
+            'breadcrumbs_html': this.breadcrumbsHtml(),
+            'meta': escapeHtml(this.allMetaText())})
+        if (this.groups.length) {
+            tpl.assign('groups')
+            for (let group of this.groups)
+                tpl.assign('group_row', {'html': this.groupHtml(group)})
+        } else {
+            tpl.assign('empty')
+        }
+        if (this.allLoaded < this.allTotal)
+            tpl.assign('more_btn')
+        this.div.innerHTML = tpl.result()
+        ThumbQueue.attach(this.div)
+        this.bindGroups()
+        this.watchMore()
+    }
+
+    // 11.25: the clicks of the page "Смотреть всё": a photo opens the
+    // viewer of all photos of the shared subtree, a video - the video
+    // viewer of it
+    bindGroups() {
+        for (let box of this.div.querySelectorAll('#all_groups .all_group')) {
+            if (box.dataset.bound)
+                continue
+            box.dataset.bound = '1'
+            box.addEventListener('click', (e) => this.onGroupClick(e))
+        }
+    }
+
+    onGroupClick(e) {
+        const target = e.target
+        if (!target || !target.closest)
+            return
+        const videoTile = target.closest('.video_tile')
+        if (videoTile) {
+            e.preventDefault()
+            this.openVideo(videoTile.dataset.hash || '')
+            return
+        }
+        const tile = target.closest('.photo_tile')
+        if (!tile)
+            return
+        e.preventDefault()
+        const link = tile.querySelector('a.photo_link')
+        const hash = mediaHashOfUrl(link ? link.getAttribute('href') : '')
+        this.openPhotos(hash)
+    }
+
+    shareApiUrl(path, params) {
+        let url = '/api/share/' + encodeURIComponent(this.token) + path
+        const query = new URLSearchParams(params || {})
+        if (this.rel)
+            query.set('path', this.rel)
+        const text = query.toString()
+        return text ? (url + '?' + text) : url
+    }
+
+    // 11.25: the photo viewer of the whole shared subtree (the slides
+    // come from /api/share/<token>/all-photos, not from the tiles)
+    async openPhotos(startHash) {
+        this.stopLightbox()
+        const token = (this._lightboxToken = (this._lightboxToken || 0) + 1)
+        const rows = []
+        let offset = 0
+        try {
+            while (true) {
+                const resp = await fetch(this.shareApiUrl('/all-photos', {
+                    'offset': offset, 'limit': 500}))
+                const data = await resp.json()
+                if (data['status'] != 'ok')
+                    throw new Error(data['reason'] || 'ошибка запроса')
+                const page = data['photos'] || []
+                for (let row of page)
+                    rows.push(row)
+                offset += page.length
+                if (!page.length || offset >= (data['total'] || 0) ||
+                        offset >= 10000)
+                    break
+            }
+        } catch (err) {
+            this.errorShow('Ошибка загрузки: ' + (err.message || err))
+            return
+        }
+        if (token !== this._lightboxToken || !rows.length)
+            return
+        let start = 0
+        if (startHash) {
+            for (let i = 0; i < rows.length; i++) {
+                if ((rows[i]['hash'] || '') == startHash) {
+                    start = i
+                    break
+                }
+            }
+        }
+        const items = rows.map(row => this.slideDataFromRow(row))
+        const lightbox = await lightboxOpen(null, (lightbox, pswp) =>
+            registerViewerUi(lightbox, pswp, this), items)
+        if (token !== this._lightboxToken || !lightbox) {
+            try { if (lightbox) lightbox.destroy() } catch (err) {}
+            return
+        }
+        this.lightbox = lightbox
+        lightbox.loadAndOpen(start)
+    }
+
+    // 11.25: a row of /api/share/<token>/all-photos as a slide of the
+    // viewer: the same fields the tile of the page gives the viewer
+    slideDataFromRow(row) {
+        const tagsText = (row['tags'] || []).map(t => '#' + t).join(' ')
+        return {
+            'src': row['preview'] || row['url'] || '',
+            'width': row['width'] ? row['width'] : 0,
+            'height': row['height'] ? row['height'] : 0,
+            'msrc': row['thumb'] || '',
+            'caption': row['description'] || '',
+            'pswpTags': tagsText,
+            'photoName': row['name'] || '',
+            'photoOrig': row['origName'] || '',
+            'pswpMeta': row['hasMeta'] ? '1' : '',
+            'pswpDate': row['dateTaken'] || '',
+            'pswpCamera': cameraLabel(row['cameraMake'],
+                                      row['cameraModel']),
+            'photoOriginal': row['url'] || '',
+            'photoBytes': row['size'] ? row['size'] : 0,
+            'photoCanEdit': false,
+            'photoCanDelete': false,
+            'blobUrl': row['blobUrl'] || '',
+            'folderPath': ''}
+    }
+
+    // 11.25: the video viewer of the whole shared subtree
+    async openVideo(hash) {
+        if (!this.videoItems) {
+            const rows = []
+            let offset = 0
+            try {
+                while (true) {
+                    const resp = await fetch(this.shareApiUrl('/all-videos', {
+                        'offset': offset, 'limit': 500}))
+                    const data = await resp.json()
+                    if (data['status'] != 'ok')
+                        throw new Error(data['reason'] || 'ошибка запроса')
+                    const page = data['videos'] || []
+                    for (let row of page)
+                        rows.push(row)
+                    offset += page.length
+                    if (!page.length || offset >= (data['total'] || 0) ||
+                            offset >= 10000)
+                        break
+                }
+            } catch (err) {
+                this.errorShow('Ошибка загрузки: ' + (err.message || err))
+                return
+            }
+            this.videoItems = videoItemsFromRows(rows, '')
+        }
+        if (!this.videoItems.length)
+            return
+        let index = 0
+        for (let i = 0; i < this.videoItems.length; i++) {
+            if ((this.videoItems[i]['hash'] || '') == hash) {
+                index = i
+                break
+            }
+        }
+        openVideoViewer(this.videoItems, index, this, {})
+    }
+
+    // 11.25: the next portion of the groups of the page "Смотреть всё":
+    // a folder the portion cut in the middle joins its last group
+    async loadMoreAll() {
+        if (this.loadingMore || this.allLoaded >= this.allTotal)
+            return
+        const box = document.getElementById('all_groups')
+        if (!box)
+            return
+        this.loadingMore = true
+        try {
+            const resp = await fetch(this.shareApiUrl('/all', {
+                'offset': this.allLoaded, 'limit': PAGE}))
+            const data = await resp.json()
+            if (data['status'] != 'ok')
+                return
+            this.allTotal = data['total'] || this.allTotal
+            const groups = data['groups'] || []
+            let added = 0
+            for (let group of groups) {
+                added += this.rowCount([group])
+                const last = this.groups[this.groups.length - 1]
+                const same = last &&
+                    (last['path'] || '') == (group['path'] || '')
+                if (same) {
+                    last['photos'] = (last['photos'] || []).concat(
+                        group['photos'] || [])
+                    last['videos'] = (last['videos'] || []).concat(
+                        group['videos'] || [])
+                    const el = box.lastElementChild
+                    if (el && el.parentNode)
+                        el.parentNode.removeChild(el)
+                    box.insertAdjacentHTML('beforeend',
+                                           this.groupHtml(last))
+                } else {
+                    this.groups.push(group)
+                    box.insertAdjacentHTML('beforeend',
+                                           this.groupHtml(group))
+                }
+            }
+            this.allLoaded += added
+            const fresh = box.lastElementChild
+            if (fresh)
+                ThumbQueue.attach(fresh)
+            this.bindGroups()
+        } catch (err) {
+        } finally {
+            this.loadingMore = false
+            this.updateMore()
+        }
     }
 
     photoTileHtml(photo) {
@@ -476,6 +866,12 @@ class SharePage {
         }
         if (folders.length) {
             tpl.assign('folders_section')
+            // 11.25: the card "Смотреть всё" goes first and apart, as on
+            // the site: every folder of the shared subtree with its path,
+            // its photos and its videos
+            if ((folder.allMediaCount || 0) > 0)
+                tpl.assign('folder_row',
+                           {'html': this.allCardHtml(folder)})
             for (let row of folders) {
                 tpl.assign('folder_row',
                            {'html': this.folderCardHtml(row)})

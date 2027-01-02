@@ -1141,10 +1141,11 @@ export function syncRandomButton(pswp) {
 }
 
 
-// 11.24: the button "Random" of the "view all" mode (never in a plain
-// folder): off by default, a press turns the random order on or off
+// 11.24/11.25: the button "Random" of the photo viewer: it is in every
+// viewer now (the folder page, the "view all" page, the public share
+// page): off by default, a press turns the random order on or off
 export function registerRandomButton(lightbox, pswp, provider, options) {
-    if (!options || !options.viewAll)
+    if (options && options.noRandom)
         return
     pswp.ui.registerElement({
         name: 'random-button',
@@ -1616,9 +1617,11 @@ export function slideViewData(pswp, slide) {
 }
 
 
-// 11.9: the hash of a media address ("/api/media/<hash>?size=preview")
+// 11.9/11.25: the hash of a media address ("/api/media/<hash>?size=preview"
+// and the public one of a share link "/api/share/<token>/photo/<hash>")
 export function mediaHashOfUrl(url) {
-    const m = /\/api\/media\/([0-9a-f]{64})/.exec(String(url || ''))
+    const m = /\/api\/(?:media|share\/[0-9a-f]+\/photo)\/([0-9a-f]{64})/
+        .exec(String(url || ''))
     return m ? m[1] : ''
 }
 

@@ -3,6 +3,7 @@ import { ModuleBase } from './ModuleBase.js'
 import { ModLogin } from './ModLogin.js'
 import { ModAlbumTree } from './ModAlbumTree.js'
 import { ModFolder } from './ModFolder.js'
+import { ModAll } from './ModAll.js'
 import { ModSearch } from './ModSearch.js'
 import { ModRecent } from './ModRecent.js'
 import { ModStatus } from './ModStatus.js'
@@ -69,9 +70,9 @@ export class Ui {
         this.authSeq = 0
         this.config = {}
         this.modules = [new ModLogin(this), new ModAlbumTree(this),
-                        new ModFolder(this), new ModSearch(this),
-                        new ModRecent(this), new ModStatus(this),
-                        new ModUsers(this)]
+                        new ModFolder(this), new ModAll(this),
+                        new ModSearch(this), new ModRecent(this),
+                        new ModStatus(this), new ModUsers(this)]
         this.uploader = new Uploader(this)
         // 11.9: the modal card of one photo (the pencil of a tile and
         // the pencil of the viewer)

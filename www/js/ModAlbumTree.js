@@ -113,7 +113,7 @@ export class ModAlbumTree extends ModuleBase {
             // 11.24: the card "Смотреть всё" goes FIRST and apart from
             // the folder cards: its own row above them (with a gap and a
             // separating line), then the cards of the subfolders
-            if ((folder['allPhotosCount'] || 0) > 0)
+            if ((folder['allMediaCount'] || 0) > 0)
                 tpl.assign('folder_all_section',
                            {'html': this.allCardHtml(folder)})
             for (let row of folders)
@@ -674,8 +674,6 @@ export class ModAlbumTree extends ModuleBase {
             return this.onFolderShare(evData)
         case 'folderShareClose':
             return this.onFolderShareClose()
-        case 'viewAll':
-            return this.onViewAll()
         }
     }
 

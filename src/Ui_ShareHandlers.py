@@ -40,6 +40,15 @@ class UiShareHandlers():
                                    s.sharePage, retJson=False)
         s.httpServer.setReqHandler("GET", "/api/share/{shareToken}",
                                    s.folder)
+        # 11.25: the page "Смотреть всё" of a share link: the folders of
+        # the shared subtree with their photos and videos, and the videos
+        # of the whole subtree for the video viewer
+        s.httpServer.setReqHandler("GET", "/api/share/{shareToken}/all",
+                                   s.allMedia)
+        s.httpServer.setReqHandler("GET", "/api/share/{shareToken}/all-videos",
+                                   s.allVideos)
+        s.httpServer.setReqHandler("GET", "/api/share/{shareToken}/all-photos",
+                                   s.allPhotos)
         s.httpServer.setReqHandler(
             "GET", "/api/share/{shareToken}/photo/{hash}", s.media,
             retJson=False)
@@ -212,6 +221,92 @@ class UiShareHandlers():
             raise HttpHandlerError("folder is not found", "notFound")
         return {'folder': data}
 
+
+    def allMedia(s, args, conn):
+        """The folders of the shared subtree with their media (11.25).
+
+        GET /api/share/<token>/all?path=<rel>&offset=&limit= is the page
+        "Смотреть всё" of a share link: the same groups as
+        /api/folder/all-media, limited by the rules of the link and with
+        the public addresses of the rows.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: {'groups': [group rows], 'total': N, 'offset': offset,
+                'path': the shared folder, 'folder': the header of it}.
+        """
+        root = s.folderByToken(args['shareToken'], conn)
+        try:
+            relPath = s.albums.normalizePath(args.get('path', ''))
+            offset, limit = s.handlers().pageArgs(args)
+            page = s.albums.shareDeepMedia(root, relPath, offset=offset,
+                                           limit=limit)
+        except FolderNotFound:
+            raise HttpHandlerError("folder is not found", "notFound")
+        rootPath = root.path()
+        fullPath = ("%s/%s" % (rootPath, relPath)) if relPath else rootPath
+        try:
+            folder = s.albums.albumByPath(fullPath)
+        except FolderNotFound:
+            raise HttpHandlerError("folder is not found", "notFound")
+        page['folder'] = {'path': relPath, 'name': folder.title(),
+                          'displayPath': s.albums.displayPath(
+                              folder.path()),
+                          'breadcrumbs': s.albums.shareCrumbs(root, folder)}
+        return page
+
+    def allPhotos(s, args, conn):
+        """The photos of the shared subtree (11.25) for the photo viewer of
+        the page "Смотреть всё" of a share link.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: {'photos': [rows], 'total': N, 'path': the shared folder}.
+        """
+        root = s.folderByToken(args['shareToken'], conn)
+        try:
+            relPath = s.albums.normalizePath(args.get('path', ''))
+            offset, limit = s.handlers().pageArgs(args)
+            page = s.albums.shareDeepPhotos(root, relPath, offset=offset,
+                                            limit=limit)
+        except FolderNotFound:
+            raise HttpHandlerError("folder is not found", "notFound")
+        page['path'] = relPath
+        return page
+
+    def allVideos(s, args, conn):
+        """The videos of the shared subtree (11.25) for the video viewer of
+        the page "Смотреть всё" of a share link.
+
+        Args:
+            args (dict): the parameters of the HTTP request (the query string
+                         and the groups of the route) or the arguments of the
+                         call
+            conn (HttpServer.Connection): the client connection: the request
+                                          body, the cookies and the answer
+        Returns:
+            dict: {'videos': [rows], 'total': N, 'path': the shared folder}.
+        """
+        root = s.folderByToken(args['shareToken'], conn)
+        try:
+            relPath = s.albums.normalizePath(args.get('path', ''))
+            offset, limit = s.handlers().pageArgs(args)
+            page = s.albums.shareDeepVideos(root, relPath, offset=offset,
+                                            limit=limit)
+        except FolderNotFound:
+            raise HttpHandlerError("folder is not found", "notFound")
+        page['path'] = relPath
+        return page
 
     def photoVisibleInShare(s, root, folder, hash):
         """Returns the photo visible in share.

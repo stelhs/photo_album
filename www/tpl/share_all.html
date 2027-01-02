@@ -1,0 +1,33 @@
+<!-- ============================================================
+     11.25: the page "Смотреть всё" of a share link (Share.js): every
+     folder of the shared subtree with its path (inside the share),
+     its photos and its videos (w_all_group.html).
+     Marks: breadcrumbs_html (the path of the shared folder),
+     name, meta.
+     Blocks: groups / group_row, empty, more_btn.
+     Embedded into: www/share.html (#shareContent element).
+     ============================================================ -->
+<div class="page share_page all_page">
+    <div class="breadcrumbs" id="breadcrumbs">{breadcrumbs_html}</div>
+    <div class="share_header">
+        <h1>Смотреть всё</h1>
+        <div class="folder_meta">{meta}</div>
+    </div>
+    <!-- START BLOCK: groups -->
+        <div class="all_groups" id="all_groups">
+            <!-- START BLOCK: group_row -->
+                {html}
+            <!-- END BLOCK: group_row -->
+        </div>
+    <!-- END BLOCK: groups -->
+    <!-- START BLOCK: empty -->
+        <div class="empty_note">В этой папке и её подпапках пока нет
+            фотографий и видео</div>
+    <!-- END BLOCK: empty -->
+    <!-- START BLOCK: more_btn -->
+        <div class="load_more">
+            <a class="btn btn_small" id="all_more"
+               onclick="sharePage.loadMore()">Показать ещё</a>
+        </div>
+    <!-- END BLOCK: more_btn -->
+</div>

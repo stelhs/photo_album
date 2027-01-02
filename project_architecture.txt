@@ -362,7 +362,8 @@
   «Назад» работает как на обычном сайте. Крупные слои поверх страницы
   (просмотрщики, карточка фото, панели, выбор папки) создают свою запись
   истории сами (www/js/NavLayers.js).
-    - модули разделов: ModFolder, ModStatus, ModUsers, ModAlbumTree,
+    - модули разделов: ModFolder, ModAll (11.25: #all?path=... — страница
+      «Смотреть всё»), ModStatus, ModUsers, ModAlbumTree,
       ModSearch, ModRecent, ModLogin — наследники ModuleBase (общий
       разбор hash, запросы, шаблоны);
     - Ui (www/js/Ui.js) — ядро: маршруты, рендер страницы, request*,
@@ -1461,8 +1462,9 @@ START BLOCK / END BLOCK).
   Страницы-модули: ModLogin (24.13: Enter в поле логина или пароля —
       та же кнопка «Войти»: document keydown -> onKeyDown ->
       onLoginBtn, пока запрос идёт — повторный Enter гасится
-      this.logging), ModAlbumTree, ModFolder, ModSearch, ModStatus,
-      ModUsers, ModRecent (17.17, #recent: 20 последних папок, «+»
+      this.logging), ModAlbumTree, ModFolder, ModAll (11.25, #all?path=...:
+      папки поддерева подряд, путь крошками, фото, потом видео), ModSearch,
+      ModStatus, ModUsers, ModRecent (17.17, #recent: 20 последних папок, «+»
       раскрывает файлы, файл открывается обычным просмотрщиком папки по
       адресу #folder?path=...&photo=<hash>|&video=<hash> — тот же приём,
       что в поиске) — наследники ModuleBase.
@@ -1690,14 +1692,16 @@ START BLOCK / END BLOCK).
       перестраивает страницу (карточка живёт в body и остаётся сверху) и
       обновляет большое фото правки (#edit_viewer_img), если оно открыто
       на этом снимке.
-  Режим «Смотреть всё» и Random (11.24, ModuleBase + ModFolder +
-      ModAlbumTree + PhotoViewer):
-      если у папки есть подпапки с фото (albumDict отдаёт allPhotosCount и
-      allCover — Album.deepPhotosInfo обходит подпапки без построения
-      строк), то и на странице «Альбомы» (#album_tree?path=..., ModAlbumTree
-      вставляет карточку в блок folder_row перед карточками папок), и на
-      странице папки (ModFolder, блок folder_tile) первой стоит плитка
-      «Смотреть всё»: ModuleBase.allCardHtml рисует w_folder_all_card.html
+  Плитка «Смотреть всё», страница #all и Random (11.24/11.25,
+      ModuleBase + ModFolder + ModAlbumTree + ModAll + Share +
+      PhotoViewer):
+      если у папки есть подпапки с фото или видео (albumDict отдаёт
+      allPhotosCount/allVideosCount/allMediaCount/allCover —
+      Album.deepMediaInfo обходит подпапки без построения строк), то и на
+      странице «Альбомы» (#album_tree?path=..., ModAlbumTree вставляет
+      карточку в блок folder_all_section перед карточками папок), и на
+      странице папки (ModFolder, блок folder_all_section) первой стоит
+      плитка «Смотреть всё»: ModuleBase.allCardHtml рисует w_folder_all_card.html
       (.album_card.album_card_all, id folder_all_card — карточка в стиле
       карточек папок), ModuleBase.allTileHtml — w_folder_all_tile.html
       (.folder_tile.folder_all_tile, id folder_all_tile); фон — миниатюра
@@ -1709,8 +1713,30 @@ START BLOCK / END BLOCK).
       .folder_all_box_cards/.folder_all_box_tiles повторяют сетку своих
       карточек/плиток; карточка и плитка выделены цветом и синей рамкой.
       Общий код обеих страниц — в ModuleBase (allTileHtml/allCardHtml,
-      onViewAll, slideDataFromRow): нажатие (pushUiEvent 'viewAll' ->
-      onViewAll) забирает GET /api/folder/all-photos?path=&offset=&limit=
+      allMediaText, allPageLink, onViewAll, slideDataFromRow). 02.01.27:
+      плитка/карточка — ССЫЛКА на страницу «Смотреть всё» (allPageLink =
+      mklink('all', {'path'}); onclick="window.location.hash='{all_link}'"),
+      а не сразу просмотрщик: страницу рисует новый модуль ModAll
+      (www/js/ModAll.js, маршрут #all?path=..., шаблоны mod_all.html и
+      w_all_group.html): группы папок подряд (сама папка, потом подпапки
+      по алфавиту), у группы — путь крошками (pathHtml: все уровни
+      ссылки: «Альбомы» -> #album_tree, папка -> #folder?path=...),
+      счётчики, сетка фото и сетка видео; «Показать ещё» (allMore) и
+      подгрузка при прокрутке (watchMore) берут
+      GET /api/folder/all-media?path=&offset=&limit= (Albums.deepMedia ->
+      Album.deepMediaLinks/deepMediaGroupRow; порция может разрезать
+      папку — appendGroups дописывает строки в последнюю группу того же
+      path и перерисовывает её узел); клик по фото — onViewAll(hash)
+      (просмотрщик всех фото поддерева, старт на этом фото), клик по
+      видео — openVideo(hash) (GET /api/folder/all-videos ->
+      videoItemsFromRows -> openVideoViewer). То же у публичной ссылки
+      (Share.js: allMode по ?all=1, loadAll/renderAll, шаблон
+      share_all.html, карточка w_folder_all_card_share.html с
+      data-all="1"; GET /api/share/<token>/all, /all-photos, /all-videos
+      -> Albums.shareDeepMedia/shareDeepPhotos/shareDeepVideos;
+      mediaHashOfUrl понимает и /api/share/<token>/photo/<hash>).
+      onViewAll (его теперь зовёт клик по фото страницы) забирает
+      GET /api/folder/all-photos?path=&offset=&limit=
       порциями по 500 (Albums.deepPhotos -> Album.deepPhotoLinks: сначала
       фото самой папки, затем подпапки по алфавиту, внутри — по дате
       съёмки, только фото, невидимые папки пропускаются; в строке
@@ -1718,8 +1744,10 @@ START BLOCK / END BLOCK).
       lightboxOpen(null, onRegister, items) кладёт слайды в
       options.dataSource PhotoSwipe (ModuleBase.slideDataFromRow — те же
       поля, что даёт плитка). В этом
-      режиме (options.viewAll) registerViewerUi включает
-      registerRandomButton: кнопка «Random» в верхней панели (random_icon,
+      режиме registerViewerUi включает registerRandomButton (с 11.25
+      кнопка Random есть в ЛЮБОМ просмотрщике фото: папка, «Альбомы»,
+      «Смотреть всё», публичная ссылка; условие options.viewAll снято):
+      кнопка «Random» в верхней панели (random_icon,
       .viewer_random_btn; серая, с классом viewer_random_on — зелёная),
       по умолчанию выключена. 31.12: это круглая пиктограмма
       (.viewer_circle.viewer_random_circle, SVG «перемешать»), подпись

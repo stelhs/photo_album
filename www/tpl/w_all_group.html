@@ -1,0 +1,30 @@
+<!-- ============================================================
+     11.25: one folder of the "Смотреть всё" page (#all?path=..., the
+     share page's "all" view): the path of the folder (breadcrumbs,
+     every level is a link), then the photos of that folder, then its
+     videos.
+     Marks: breadcrumbs_html (ready crumbs of the folder), meta.
+     Blocks: photos (photo_row repeats), videos (video_row repeats).
+     Rows come from w_photo_tile.html and w_video_tile.html.
+     Embedded into: mod_all.html, share_all.html (group_row block).
+     ============================================================ -->
+<div class="all_group">
+    <div class="all_group_head">
+        <div class="breadcrumbs all_group_path">{breadcrumbs_html}</div>
+        <div class="all_group_meta">{meta}</div>
+    </div>
+    <!-- START BLOCK: photos -->
+        <div class="photo_grid all_group_grid">
+            <!-- START BLOCK: photo_row -->
+                {html}
+            <!-- END BLOCK: photo_row -->
+        </div>
+    <!-- END BLOCK: photos -->
+    <!-- START BLOCK: videos -->
+        <div class="photo_grid video_grid all_group_grid">
+            <!-- START BLOCK: video_row -->
+                {html}
+            <!-- END BLOCK: video_row -->
+        </div>
+    <!-- END BLOCK: videos -->
+</div>

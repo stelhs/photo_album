@@ -1860,6 +1860,15 @@ albumTreeTpl = open(os.path.join(TPL, 'mod_album_tree.html'),
                     encoding='utf-8').read()
 folderTpl = open(os.path.join(TPL, 'mod_folder.html'),
                  encoding='utf-8').read()
+allPageTpl = open(os.path.join(TPL, 'mod_all.html'), encoding='utf-8').read()
+allGroupTpl = open(os.path.join(TPL, 'w_all_group.html'),
+                   encoding='utf-8').read()
+shareAllTpl = open(os.path.join(TPL, 'share_all.html'),
+                   encoding='utf-8').read()
+allCardShareTpl = open(os.path.join(TPL, 'w_folder_all_card_share.html'),
+                       encoding='utf-8').read()
+allJs = open(os.path.join(JS, 'ModAll.js'), encoding='utf-8').read()
+uiJsAll = open(os.path.join(JS, 'Ui.js'), encoding='utf-8').read()
 ck.check('11.23: в карточке фото две кнопки поворота, поворот сохраняется',
          'photo_card_rotate' in cardTplAuto and
          "ui.photoCard.onRotate('ccw')" in cardTplAuto and
@@ -1897,16 +1906,18 @@ ck.check('11.23: повёрнутое фото обновляет плитки �
          baseJsAuto and
          '(oldHash, resp) => this.onPhotoCardRotated(oldHash, resp)' in
          folderJsAuto)
-ck.check('11.24: плитка «Смотреть всё» есть в шаблоне и в папке',
+ck.check('11.25: плитка «Смотреть всё» — ссылка на страницу #all?path=',
          os.path.isfile(os.path.join(TPL, 'w_folder_all_tile.html')) and
          'START BLOCK: cover_img' in allTileTpl and
          'Смотреть всё' in allTileTpl and
-         "ui.pushUiEvent('viewAll')" in allTileTpl and
+         "window.location.hash='{all_link}'" in allTileTpl and
          'allTileHtml(folder)' in baseJsAuto and
          'allTileHtml(folder)' in folderJsAuto and
-         "if (folder['allPhotosCount'] > 0)" in folderJsAuto and
-         "case 'viewAll':" in folderJsAuto and
-         'async onViewAll()' in baseJsAuto and
+         "if ((folder['allMediaCount'] || 0) > 0)" in folderJsAuto and
+         "case 'viewAll':" not in folderJsAuto and
+         'allPageLink()' in baseJsAuto and
+         "return mklink('all', {'path': this.path || ''})" in baseJsAuto and
+         'async onViewAll(startHash=null)' in baseJsAuto and
          "'/api/folder/all-photos'" in baseJsAuto and
          'slideDataFromRow(row)' in baseJsAuto and
          '.folder_all_tile {' in cssAuto and
@@ -1928,18 +1939,17 @@ ck.check('11.24: «Смотреть всё» обособлена — своя �
          'margin-bottom: 16px;' in cssAuto and
          '.folder_all_box_tiles {' in cssAuto and
          '.folder_all_box_cards {' in cssAuto)
-ck.check('11.24: карточка «Смотреть всё» есть и на странице «Альбомы»',
+ck.check('11.25: карточка «Смотреть всё» есть и на странице «Альбомы»',
          os.path.isfile(os.path.join(TPL, 'w_folder_all_card.html')) and
          'START BLOCK: cover_img' in allCardTpl and
          'Смотреть всё' in allCardTpl and
-         "ui.pushUiEvent('viewAll')" in allCardTpl and
+         "window.location.hash='{all_link}'" in allCardTpl and
          'album_card_all' in allCardTpl and
          'allCardHtml(folder)' in baseJsAuto and
          "this.ui.tplOpen('w_folder_all_card.html')" in baseJsAuto and
          'allCardHtml(folder)' in treeJsAuto and
-         "if ((folder['allPhotosCount'] || 0) > 0)" in treeJsAuto and
-         "case 'viewAll':" in treeJsAuto and
-         'return this.onViewAll()' in treeJsAuto and
+         "if ((folder['allMediaCount'] || 0) > 0)" in treeJsAuto and
+         "case 'viewAll':" not in treeJsAuto and
          '.album_card_all {' in cssAuto)
 ck.check('11.24: режим «Смотреть всё» открывает просмотрщик без DOM-плиток',
          'export async function lightboxOpen(gallery, onRegister=null, ' \
@@ -1951,12 +1961,13 @@ ck.check('11.24: режим «Смотреть всё» открывает пр�
          "options['viewAll'] = true" in baseJsAuto and
          "'folderPath': row['folderPath'] || ''" in baseJsAuto and
          "'photoLink': (hash, path) =>" in baseJsAuto)
-ck.check('11.24: кнопка Random есть только в этом режиме и зелёная когда '
-         'включена',
+ck.check('11.25: кнопка Random есть в любом просмотрщике фото и зелёная, '
+         'когда включена',
          'START BLOCK: random_icon' in viewerTplAuto and
          'export function registerRandomButton(lightbox, pswp, provider, ' \
          'options)' in viewerJsKeys and
-         'if (!options || !options.viewAll)' in viewerJsKeys and
+         'if (options && options.noRandom)' in viewerJsKeys and
+         'if (!options || !options.viewAll)' not in viewerJsKeys and
          'registerRandomButton(lightbox, pswp, provider, options)' in
          viewerJsKeys and
          "el.classList.add('viewer_random_btn')" in viewerJsKeys and
@@ -1990,4 +2001,47 @@ ck.check('11.24: Random — круглая пиктограмма, подпис�
          '.viewer_random_btn:hover .viewer_random_tip,' in cssAuto and
          '.viewer_random_btn:focus .viewer_random_tip {' in cssAuto)
 
+ck.check('11.25: страница «Смотреть всё» — папки подряд, путь с крошками, '
+         'фото и видео, «Показать ещё»',
+         os.path.isfile(os.path.join(TPL, 'mod_all.html')) and
+         os.path.isfile(os.path.join(TPL, 'w_all_group.html')) and
+         os.path.isfile(os.path.join(JS, 'ModAll.js')) and
+         'START BLOCK: group_row' in allPageTpl and
+         'START BLOCK: more_btn' in allPageTpl and
+         'START BLOCK: photos' in allGroupTpl and
+         'START BLOCK: videos' in allGroupTpl and
+         '{breadcrumbs_html}' in allGroupTpl and
+         'new ModAll(this)' in uiJsAll and
+         "super(ui, 'all', 'Смотреть всё')" in allJs and
+         "'/api/folder/all-media'" in allJs and
+         "'/api/folder/all-videos'" in allJs and
+         'all_group_path' in allGroupTpl and
+         'groupMeta(group)' in allJs and
+         'rowCount(groups)' in allJs and
+         'loadMore()' in allJs and
+         "case 'allMore':" in allJs and
+         '.all_groups {' in cssAuto and
+         '.all_group_head {' in cssAuto and
+         '.all_group_path.breadcrumbs {' in cssAuto)
+ck.check('11.25: «Смотреть всё» у публичной ссылки — тоже страница с '
+         'группами (и своя карточка-ссылка)',
+         os.path.isfile(os.path.join(TPL, 'share_all.html')) and
+         os.path.isfile(os.path.join(TPL, 'w_folder_all_card_share.html')) and
+         'START BLOCK: group_row' in shareAllTpl and
+         'data-all="1"' in allCardShareTpl and
+         "all = params.get('all') == '1'" in shareJs and
+         'async loadAll()' in shareJs and
+         'renderAll()' in shareJs and
+         'groupPathHtml(group)' in shareJs and
+         'async openPhotos(startHash)' in shareJs and
+         'slideDataFromRow(row)' in shareJs and
+         "'/all-photos'" in shareJs and
+         "'/all-videos'" in shareJs and
+         'async loadMoreAll()' in shareJs and
+         'allCardHtml(folder)' in shareJs and
+         'shareUrl(token, rel, all=false)' in shareJs and
+         'allCardHtml' in shareJs and
+         'mediaHashOfUrl' in shareJs and
+         '/\\/api\\/(?:media|share\\/[0-9a-f]+\\/photo)\\/'
+         '([0-9a-f]{64})/' in viewerJsKeys)
 ck.finish('client checks')

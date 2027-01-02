@@ -2658,6 +2658,112 @@ class Albums():
             rows.append(row)
         return {'photos': rows, 'total': len(links)}
 
+    def deepMedia(s, album, access=None, offset=0, limit=0):
+        """Groups of folders with their photos and videos for the "view all"
+        page (11.25).
+
+        The page shows every folder of the subtree in turn: the path of
+        the folder, its photos and then its videos. The rows are the same
+        as the tiles of the folder page (minus the fields the tile does
+        not read); the order of the walk is Album.deepMediaLinks: the
+        album itself first, then the subfolders by their names, and
+        inside a folder the photos by the shooting date, then the videos
+        by their date. A portion may cut a folder in the middle: the
+        client joins the rows of the same folder path together.
+
+        Args:
+            album (Album): the album the page was opened on.
+            access (AlbumsAccess or None): the visibility rules of the
+                user; None means full access.
+            offset (int): how many media rows to skip (0 for the first
+                portion).
+            limit (int): how many rows to return; 0 means all rows.
+        Returns:
+            dict: {"groups": [group rows], "total": N, "offset": offset}.
+        """
+        access = s.accessFor(access)
+        links = album.deepMediaLinks(access)
+        offset = max(int(offset or 0), 0)
+        limit = int(limit or 0)
+        page = links[offset:offset + limit] if limit else links[offset:]
+        totals = {}
+        counts = {'photos': 0, 'videos': 0}
+        for item, kind, linkName in links:
+            row = totals.setdefault(item.path(), {'photos': 0, 'videos': 0})
+            row[kind + 's'] += 1
+            counts[kind + 's'] += 1
+        groups = []
+        byPath = {}
+        for item, kind, linkName in page:
+            path = item.path()
+            group = byPath.get(path)
+            if group is None:
+                group = s.deepMediaGroupRow(item, totals.get(path) or {})
+                byPath[path] = group
+                groups.append(group)
+            row = item.presenter().photoDict(linkName, compact=True,
+                                             access=access)
+            row['folderPath'] = path
+            row['folderName'] = item.title()
+            group[kind + 's'].append(row)
+        return {'groups': groups, 'total': len(links), 'offset': offset,
+                'photosTotal': counts['photos'],
+                'videosTotal': counts['videos']}
+
+    def deepMediaGroupRow(s, album, totals):
+        """The header row of one folder of the "view all" page (11.25).
+
+        The path of the folder (the crumbs the page turns into links), its
+        name and the counts of its photos and videos in the whole walk.
+
+        Args:
+            album (Album): the album of the group.
+            totals (dict): {"photos": int, "videos": int} of the folder.
+        Returns:
+            dict: the group row with empty "photos" and "videos" lists.
+        """
+        return {'path': album.path(),
+                'name': album.title(),
+                'dirName': album.dirName(),
+                'displayPath': s.displayPath(album.path()),
+                'breadcrumbs': album.breadcrumbs(),
+                'photosTotal': int((totals or {}).get('photos') or 0),
+                'videosTotal': int((totals or {}).get('videos') or 0),
+                'photos': [],
+                'videos': []}
+
+    def deepVideos(s, album, access=None, offset=0, limit=0):
+        """The videos of an album and its subfolders for the viewer (11.25).
+
+        The rows of the viewer of the "view all" page: the same rows as
+        the video tiles of the folder page, the folders of the subtree
+        one after another, the videos of each folder by their date. Every
+        row remembers its folder.
+
+        Args:
+            album (Album): the album the mode was started from.
+            access (AlbumsAccess or None): the visibility rules of the
+                user; None means full access.
+            offset (int): how many rows to skip (0 for the first
+                portion).
+            limit (int): how many rows to return; 0 means all rows.
+        Returns:
+            dict: {"videos": [rows], "total": N}.
+        """
+        access = s.accessFor(access)
+        links = album.deepVideoLinks(access)
+        offset = max(int(offset or 0), 0)
+        limit = int(limit or 0)
+        page = links[offset:offset + limit] if limit else links[offset:]
+        rows = []
+        for item, linkName in page:
+            row = item.presenter().photoDict(linkName, compact=True,
+                                             access=access)
+            row['folderPath'] = item.path()
+            row['folderName'] = item.title()
+            rows.append(row)
+        return {'videos': rows, 'total': len(links)}
+
     def photoFolders(s, hash, access=None):
         """Returns the photo folders.
 
@@ -3352,6 +3458,279 @@ class Albums():
                 'childCount': len(children),
                 'cover': s.shareCover(root, album)}
 
+    def shareMediaRow(s, root, folder, kind, linkName):
+        """One media row of the public page of a share link (11.25).
+
+        The personal row of the album with the public addresses of the
+        share link (/api/share/<token>/photo/<hash>...): the share page
+        opens without a session cookie, so a personal /api/media/...
+        address would be answered with 401 outside the local network.
+        A stranger does not need to know who uploaded the file: the author
+        stays in the private API only.
+
+        Args:
+            root (Album): the album the share token belongs to.
+            folder (Album): the album of the link.
+            kind (str): "photo" or "video".
+            linkName (str): the name of the link in the album.
+        Returns:
+            dict: the public row of the tile (photoDict compact).
+        """
+        token = root.shareToken()
+        rootPath = root.path()
+        folderPath = folder.path()
+        rel = (folderPath[len(rootPath):].lstrip('/') if rootPath
+               else folderPath)
+        photoPath = urllib.parse.quote(rel, safe='')
+        row = s.photoDict(folder, linkName, compact=True)
+        row.pop('createdByLogin', None)
+        hash = row['hash']
+        suffix = ('?path=%s' % photoPath) if photoPath else ''
+        sep = '&' if suffix else '?'
+        row['url'] = '/api/share/%s/photo/%s%s' % (token, hash, suffix)
+        if kind == 'video':
+            if row.get('poster'):
+                row['poster'] = ('/api/share/%s/poster/%s%s' % (
+                    token, hash, suffix))
+            row['thumb'] = row.get('poster')
+            row['preview'] = row.get('poster')
+        else:
+            row['thumb'] = ('/api/share/%s/photo/%s%s%ssize=thumb'
+                            % (token, hash, suffix, sep))
+            row['preview'] = ('/api/share/%s/photo/%s%s%ssize=preview'
+                              % (token, hash, suffix, sep))
+        return row
+
+    def shareCrumbs(s, root, folder):
+        """The path of a folder of a share link from its shared root (11.25).
+
+        Args:
+            root (Album): the album the share token belongs to.
+            folder (Album): an album inside the shared tree.
+        Returns:
+            list: dictionaries {"name": display name, "path": the slug
+                path relative to the shared root} from the root down.
+        """
+        rootPath = root.path()
+        path = folder.path()
+        rel = (path[len(rootPath):].lstrip('/') if rootPath else path)
+        crumbs = [{'name': root.title(), 'path': ''}]
+        if rel:
+            parts = rel.split('/')
+            for i in range(len(parts)):
+                sub = '/'.join(parts[:i + 1])
+                row = s.albums.get("%s/%s" % (rootPath, sub)
+                                   if rootPath else sub)
+                crumbs.append({'name': row.title() if row else parts[i],
+                               'path': sub})
+        return crumbs
+
+    def shareMediaLinks(s, root, album):
+        """The visible photos and videos of a shared folder and its
+        subfolders in the display order (11.25).
+
+        The same walk as Album.deepMediaLinks, limited by the rules of the
+        share link: only what the link may show (shareAlbumVisible,
+        sharePhotoVisible), the subfolders only when the link is made
+        "with subfolders". Inside a folder the photos go first (by date),
+        then the videos (by date).
+
+        Args:
+            root (Album): the album the share token belongs to.
+            album (Album): the shared folder the walk starts from.
+        Returns:
+            list: tuples (Album, "photo" or "video", linkName).
+        """
+        rows = []
+        withSubfolders = bool(root.shareSubfolders())
+
+        def walk(folder, depth):
+            if depth > 0 and not withSubfolders:
+                return
+            if not s.shareAlbumVisible(root, folder):
+                return
+            byKind = {'photo': [], 'video': []}
+            for linkName in sorted(folder.links.keys()):
+                if not s.sharePhotoVisible(root, folder, linkName):
+                    continue
+                kind = s.blobs.kindOfBlob(folder.links.get(linkName) or '')
+                if kind in byKind:
+                    byKind[kind].append(linkName)
+            presenter = folder.presenter()
+            for kind in ('photo', 'video'):
+                for linkName in presenter.orderedLinks(byKind[kind]):
+                    rows.append((folder, kind, linkName))
+            for child in s.childAlbums(folder.path()):
+                walk(child, depth + 1)
+
+        walk(album, 0)
+        return rows
+
+    def shareDeepInfo(s, root, album):
+        """How many photos and videos the subfolders of a share link keep
+        and their cover (11.25).
+
+        The light walk for the tile "Смотреть всё" of the share page: the
+        subfolders are counted only when the link is made with subfolders.
+
+        Args:
+            root (Album): the album the share token belongs to.
+            album (Album): the shared folder shown now.
+        Returns:
+            dict: {"photos": int, "videos": int, "cover": str or None}.
+        """
+        info = {'photos': 0, 'videos': 0, 'cover': None}
+        if not root.shareSubfolders():
+            return info
+        for child in s.childAlbums(album.path()):
+            if not s.shareVisible(root, child):
+                continue
+            for item, kind, linkName in s.shareMediaLinks(root, child):
+                info[kind + 's'] += 1
+            if info['cover'] is None:
+                info['cover'] = s.shareCover(root, child)
+        return info
+
+    def shareDeepMedia(s, root, relPath='', offset=0, limit=0):
+        """The groups of folders for the "view all" page of a share link
+        (11.25).
+
+        The same answer as Albums.deepMedia, limited by the rules of the
+        share link and with the public addresses of the rows. The paths of
+        the groups are relative to the shared root (the share page lives
+        inside the shared folder).
+
+        Args:
+            root (Album): the album the share token belongs to.
+            relPath (str): the slug path of the shared folder relative to
+                the album of the token.
+            offset (int): how many media rows to skip.
+            limit (int): how many rows to return; 0 means all rows.
+        Returns:
+            dict: {"groups": [group rows], "total": N, "offset": offset,
+                "path": relPath}.
+        """
+        rootPath = root.path()
+        relPath = s.normalizePath(relPath)
+        fullPath = ("%s/%s" % (rootPath, relPath)) if relPath else rootPath
+        current = s.albumByPath(fullPath)
+        if not s.shareAlbumVisible(root, current) or \
+                not s.shareVisible(root, current):
+            raise FolderNotFound("album is not found in share")
+        links = s.shareMediaLinks(root, current)
+        offset = max(int(offset or 0), 0)
+        limit = int(limit or 0)
+        page = links[offset:offset + limit] if limit else links[offset:]
+        totals = {}
+        counts = {'photos': 0, 'videos': 0}
+        for item, kind, linkName in links:
+            row = totals.setdefault(item.path(), {'photos': 0, 'videos': 0})
+            row[kind + 's'] += 1
+            counts[kind + 's'] += 1
+        groups = []
+        byPath = {}
+        for item, kind, linkName in page:
+            path = item.path()
+            group = byPath.get(path)
+            if group is None:
+                folderRel = (path[len(rootPath):].lstrip('/')
+                             if rootPath else path)
+                group = {'path': folderRel,
+                         'rel': folderRel,
+                         'name': item.title(),
+                         'dirName': item.dirName(),
+                         'displayPath': s.displayPath(path),
+                         'breadcrumbs': s.shareCrumbs(root, item),
+                         'photosTotal': int((totals.get(path) or {})
+                                            .get('photos') or 0),
+                         'videosTotal': int((totals.get(path) or {})
+                                            .get('videos') or 0),
+                         'photos': [],
+                         'videos': []}
+                byPath[path] = group
+                groups.append(group)
+            row = s.shareMediaRow(root, item, kind, linkName)
+            row['folderPath'] = path
+            row['folderName'] = item.title()
+            group[kind + 's'].append(row)
+        return {'groups': groups, 'total': len(links), 'offset': offset,
+                'path': relPath, 'photosTotal': counts['photos'],
+                'videosTotal': counts['videos']}
+
+    def shareDeepPhotos(s, root, relPath='', offset=0, limit=0):
+        """The photos of a shared folder and its subfolders (11.25).
+
+        The rows of the photo viewer of the "view all" page of a share
+        link: the same rows as the photo tiles of the public page, the
+        folders of the shared subtree one after another, the photos of
+        each folder by their date. Every row remembers its folder.
+
+        Args:
+            root (Album): the album the share token belongs to.
+            relPath (str): the slug path of the shared folder.
+            offset (int): how many rows to skip.
+            limit (int): how many rows to return; 0 means all rows.
+        Returns:
+            dict: {"photos": [rows], "total": N}.
+        """
+        rootPath = root.path()
+        relPath = s.normalizePath(relPath)
+        fullPath = ("%s/%s" % (rootPath, relPath)) if relPath else rootPath
+        current = s.albumByPath(fullPath)
+        if not s.shareAlbumVisible(root, current) or \
+                not s.shareVisible(root, current):
+            raise FolderNotFound("album is not found in share")
+        links = [(item, linkName)
+                 for item, kind, linkName in s.shareMediaLinks(root, current)
+                 if kind == 'photo']
+        offset = max(int(offset or 0), 0)
+        limit = int(limit or 0)
+        page = links[offset:offset + limit] if limit else links[offset:]
+        rows = []
+        for item, linkName in page:
+            row = s.shareMediaRow(root, item, 'photo', linkName)
+            row['folderPath'] = item.path()
+            row['folderName'] = item.title()
+            rows.append(row)
+        return {'photos': rows, 'total': len(links)}
+
+    def shareDeepVideos(s, root, relPath='', offset=0, limit=0):
+        """The videos of a shared folder and its subfolders (11.25).
+
+        The rows of the viewer of the "view all" page of a share link: the
+        same rows as the video tiles of the public page, the folders of
+        the shared subtree one after another, the videos of each folder by
+        their date.
+
+        Args:
+            root (Album): the album the share token belongs to.
+            relPath (str): the slug path of the shared folder.
+            offset (int): how many rows to skip.
+            limit (int): how many rows to return; 0 means all rows.
+        Returns:
+            dict: {"videos": [rows], "total": N}.
+        """
+        rootPath = root.path()
+        relPath = s.normalizePath(relPath)
+        fullPath = ("%s/%s" % (rootPath, relPath)) if relPath else rootPath
+        current = s.albumByPath(fullPath)
+        if not s.shareAlbumVisible(root, current) or \
+                not s.shareVisible(root, current):
+            raise FolderNotFound("album is not found in share")
+        links = [(item, linkName)
+                 for item, kind, linkName in s.shareMediaLinks(root, current)
+                 if kind == 'video']
+        offset = max(int(offset or 0), 0)
+        limit = int(limit or 0)
+        page = links[offset:offset + limit] if limit else links[offset:]
+        rows = []
+        for item, linkName in page:
+            row = s.shareMediaRow(root, item, 'video', linkName)
+            row['folderPath'] = item.path()
+            row['folderName'] = item.title()
+            rows.append(row)
+        return {'videos': rows, 'total': len(links)}
+
     def publicAlbumDict(s, album, relPath='', offset=0, limit=0):
         """The public JSON of a shared album (one portion of its media).
 
@@ -3380,7 +3759,6 @@ class Albums():
         if not s.shareVisible(root, current):
             raise FolderNotFound("album is not found in share")
 
-        photoPath = urllib.parse.quote(relPath, safe='')
         photoLinks = []
         videoLinks = []
         for linkName in sorted(current.links.keys()):
@@ -3405,28 +3783,8 @@ class Albums():
                 ('video', videoLinks, videos)):
             for linkName in Album.Presenter.sliceRows(linkNames, offset,
                                                       limit):
-                row = s.photoDict(current, linkName, compact=True)
-                # 11.2: a stranger does not need to know who uploaded the
-                # file: the author stays in the private API only
-                row.pop('createdByLogin', None)
-                hash = row['hash']
-                suffix = ('?path=%s' % photoPath) if photoPath else ''
-                sep = '&' if suffix else '?'
-                row['url'] = ('/api/share/%s/photo/%s%s' % (
-                    token, hash, suffix))
-                if kind == 'video':
-                    if row.get('poster'):
-                        row['poster'] = ('/api/share/%s/poster/%s%s' % (
-                            token, hash, suffix))
-                    row['thumb'] = row.get('poster')
-                    row['preview'] = row.get('poster')
-                else:
-                    row['thumb'] = ('/api/share/%s/photo/%s%s%ssize=thumb'
-                                    % (token, hash, suffix, sep))
-                    row['preview'] = (
-                        '/api/share/%s/photo/%s%s%ssize=preview'
-                        % (token, hash, suffix, sep))
-                target.append(row)
+                target.append(s.shareMediaRow(root, current, kind,
+                                              linkName))
 
         breadcrumbs = [{'name': root.title(), 'path': ''}]
         if relPath:
@@ -3445,6 +3803,7 @@ class Albums():
                     for child in s.childAlbums(current.path())
                     if s.shareVisible(root, child)]
                    if root.shareSubfolders() else [])
+        info = s.shareDeepInfo(root, current)
         return {'name': current.title(),
                 'description': current.description(),
                 'tags': current.tags(),
@@ -3463,6 +3822,10 @@ class Albums():
                 'photoCount': len(photoLinks),
                 'videoCount': len(videoLinks),
                 'childCount': len(folders),
+                'allPhotosCount': info['photos'],
+                'allVideosCount': info['videos'],
+                'allMediaCount': info['photos'] + info['videos'],
+                'allCover': info['cover'],
                 'shareSubfolders': root.shareSubfolders(),
                 'folders': folders}
 
